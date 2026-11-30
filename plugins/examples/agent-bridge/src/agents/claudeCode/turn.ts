@@ -241,7 +241,7 @@ export function claudeIsWork(message: Record<string, unknown>): boolean {
 export async function runTurn(target: Target, turn: Turn, reply: Reply, token: Cancel, pathFor: (path: string) => string = p => p, files?: TurnFiles, controls?: TurnControls): Promise<TurnResult> {
 	const named = (view: ToolView | undefined) => files ? withUri(view, path => files.uriOf(path)) : view;
 	// Breezell's tools, as the MCP server this plugin hosts: Claude Code names each call (its tool_use id), and has
-	// asked for it already (can_use_tool) when it is one Breezell asks about. Loaded at the start: see EAGER_BREEZELL_TOOLS.
+	// asked for it already (can_use_tool) when it is one Breezell asks about. Loaded at the start: see loadsAtStart.
 	const host = createBreezellToolHost(controls, {
 		toolPathOf: files?.toolPathOf,
 		callIdOf: params => typeof (params?._meta as Record<string, unknown> | undefined)?.['claudecode/toolUseId'] === 'string' ? (params!._meta as Record<string, string>)['claudecode/toolUseId'] : undefined,

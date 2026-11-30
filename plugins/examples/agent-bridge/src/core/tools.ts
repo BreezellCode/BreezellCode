@@ -37,10 +37,23 @@ export const EAGER_BREEZELL_TOOLS: ReadonlySet<string> = new Set(['run_terminal_
 /** Breezell's tools that run without asking: a lookup, a wait, its language tools. A command is asked about as Breezell's own are. */
 export const UNASKED_BREEZELL_TOOLS: ReadonlySet<string> = new Set(['memories_recall', 'await', ...LANGUAGE_TOOLS]);
 
+/** Loaded at the agent's start: one of EAGER_BREEZELL_TOOLS, or one Breezell asks for there (its rules ask the agent to use it: memory boost). */
+export const loadsAtStart = (tool: BreezellTool): boolean => EAGER_BREEZELL_TOOLS.has(tool.name) || tool.loadAtStart === true;
+
+/** A memory lookup by file, when the Breezell running it takes one (its parameters say so). */
+const MEMORIES_BY_FILE = ' With file (a path or a name), it lists what Breezell remembers about that file: its past changes and what the conversations that made them left; worth a look before changing a file whose history you do not know.';
+
 /** What an agent is told of a Breezell tool: its description, and for run_terminal_cmd the shell its commands run in. */
-export const descriptionOf = (tool: { readonly name: string; readonly shell?: string }): string => tool.name === 'run_terminal_cmd' && tool.shell
+export const descriptionOf = (tool: { readonly name: string; readonly shell?: string; readonly inputSchema?: unknown }): string => tool.name === 'run_terminal_cmd' && tool.shell
 	? `${BREEZELL_TOOL_DESCRIPTIONS[tool.name]} Commands run in: ${tool.shell.slice(0, 200)}.`
-	: BREEZELL_TOOL_DESCRIPTIONS[tool.name];
+	: tool.name === 'memories_recall' && hasParameter(tool.inputSchema, 'file')
+		? `${BREEZELL_TOOL_DESCRIPTIONS[tool.name]}${MEMORIES_BY_FILE}`
+		: BREEZELL_TOOL_DESCRIPTIONS[tool.name];
+
+const hasParameter = (schema: unknown, name: string): boolean => {
+	const properties = (schema as { properties?: unknown } | undefined)?.properties;
+	return !!properties && typeof properties === 'object' && Object.prototype.hasOwnProperty.call(properties, name);
+};
 
 /** Which of Breezell's auto-approve settings decides a call of one of Breezell's tools. */
 export function breezellToolKind(name: string): 'edit' | 'command' | 'other' {
@@ -143,6 +156,8 @@ type Rpc = { id?: unknown; method?: unknown; params?: Record<string, unknown> & 
 export interface BreezellToolHost {
 	/** Breezell's tools offered (those it tells the agent of). */
 	readonly offered: readonly BreezellTool[];
+	/** The names of those loaded at the agent's start (loadsAtStart). */
+	readonly eager: ReadonlySet<string>;
 	/** The tools of the user's MCP servers in Breezell, by the name the agent knows them by (mcpToolNameOf). */
 	readonly mcpOffered: ReadonlyMap<string, BreezellTool>;
 	/** Every name it lists, Breezell's, the MCP servers' and its own. */
@@ -207,12 +222,13 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 		return result(ran);
 	};
 	const listTools = () => [
-		...offered.map(tool => ({ name: tool.name, description: descriptionOf(tool), inputSchema: tool.inputSchema, ...options.listed?.(tool.name, EAGER_BREEZELL_TOOLS.has(tool.name)) })),
+		...offered.map(tool => ({ name: tool.name, description: descriptionOf(tool), inputSchema: tool.inputSchema, ...options.listed?.(tool.name, loadsAtStart(tool)) })),
 		...[...mcpOffered].map(([name, tool]) => ({ name, description: `${tool.description?.trim() || tool.mcpTool}\n\n(Tool "${tool.mcpTool}" of the user's MCP server "${tool.mcpServer}" in Breezell.)`, inputSchema: tool.inputSchema })),
 		...own.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema, ...options.listed?.(tool.name, true) })),
 	];
 	return {
 		offered,
+		eager: new Set(offered.filter(loadsAtStart).map(tool => tool.name)),
 		mcpOffered,
 		names: [...offered.map(tool => tool.name), ...mcpOffered.keys(), ...own.map(tool => tool.name)],
 		listTools,

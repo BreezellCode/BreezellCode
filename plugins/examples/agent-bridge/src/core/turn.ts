@@ -85,7 +85,7 @@ export type ModelUsage = { model: string; inputTokens: number; outputTokens: num
 export type Usage = { context?: { tokens: number; window?: number }; models: ModelUsage[] };
 
 /** One of Breezell's tools an agent may call through this plugin (vscode.breezell.AgentBreezellTool, kept plain here). */
-export type BreezellTool = { readonly name: string; readonly inputSchema: unknown; readonly shell?: string; readonly mcpServer?: string; readonly mcpTool?: string; readonly description?: string };
+export type BreezellTool = { readonly name: string; readonly inputSchema: unknown; readonly shell?: string; readonly mcpServer?: string; readonly mcpTool?: string; readonly description?: string; readonly loadAtStart?: boolean };
 /** What a call of one of them returned (vscode.breezell.AgentBreezellToolResult). */
 export type BreezellToolResult = { text: string; isError?: boolean; resultType?: string; count?: number; answers?: readonly { question_id: string; selected: readonly string[] }[] };
 

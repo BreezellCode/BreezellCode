@@ -22,7 +22,7 @@ import type { Target } from '../../core/cli';
 import { withoutArg, type KeptProcess } from '../../core/keepAlive';
 import type { McpAnswer } from '../../core/mcpHttp';
 import { AgentChild, AgentProcess, type ChildListener } from '../../core/process';
-import { BREEZELL_MCP_SERVER, EAGER_BREEZELL_TOOLS, createBreezellToolHost, mcpToolViews, type OwnTool } from '../../core/tools';
+import { BREEZELL_MCP_SERVER, createBreezellToolHost, mcpToolViews, type OwnTool } from '../../core/tools';
 import { attachedOutside, firstLine, planCardOf, PLAN_SHOWN, promptOf, rulesTextOf, type Attachment, type Cancel, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
 import { hasTokens, tokenCount, usageRow } from '../../core/usage';
 import { memoriesViewOf, withUri, type ToolView } from '../../core/views';
@@ -271,7 +271,7 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 	const ownMcp = turn.autoApprove?.mcp === true;
 	const settings = agySettings(run.folders, attachedOutside(turn, pathFor).map(a => a.folder ? `${a.path.replace(/[\\/]+$/, '')}/` : a.path), { ownMcp });
 	const args = agyTurnArgs(turn, run, settings);
-	const eager = Object.fromEntries(host.names.filter(name => EAGER_BREEZELL_TOOLS.has(name) || own.some(tool => tool.name === name)).map(name => [name, { eager: true }]));
+	const eager = Object.fromEntries(host.names.filter(name => host.eager.has(name) || own.some(tool => tool.name === name)).map(name => [name, { eager: true }]));
 	// Its program kept between this conversation's turns: the kept one, when it was started just so (its session aside).
 	const keep = controls?.keepAlive?.pool.enabled ? controls.keepAlive : undefined;
 	const key = JSON.stringify({ args: withoutArg(args, '--conversation'), cwd: turn.cwd ?? '', tools: host.listTools(), eager });

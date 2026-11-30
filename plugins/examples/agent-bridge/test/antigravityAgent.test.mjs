@@ -193,6 +193,16 @@ test('Breezell\'s tools as agy calls them: an edit asked about on its row then r
 	rmSync(s.dir, { recursive: true, force: true });
 });
 
+test('Breezell\'s memory lookup loaded at the start when Breezell asks for it (its memory boost)', async () => {
+	const s = setup({ tools: TOOLS.map(t => t.name === 'memories_recall' ? { ...t, loadAtStart: true } : t) });
+	await startedOf(s);
+	assert.equal(s.config().mcpServers.breezell.tools.memories_recall?.eager, true);
+	s.child.say({ event: 'result', result: { status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
 test('Plan mode: the plan goes to Breezell\'s plan card, and the message says to plan and change nothing', async () => {
 	const s = setup({ turn: { mode: 'plan' }, tools: TOOLS.filter(t => !['run_terminal_cmd', 'edit_file', 'write_to_file', 'await'].includes(t.name)) });
 	await startedOf(s);

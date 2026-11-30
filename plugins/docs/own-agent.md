@@ -183,6 +183,9 @@ run its calls with `reply.callBreezellTool(name, input, toolUseId)`. Pass the ag
 
 - When you offer the terminal or the edit tools, turn the agent's own shell or edit tools off, so that
   every command and change goes through Breezell.
+- A tool listed with `loadAtStart: true` is one the rules Breezell gives the agent ask it to use (now
+  `memories_recall`, while the user's memory boost is on): have the agent load it at its start, not
+  behind a tool search of its own. Breezell newer than 1.4.697.
 - A failure comes back as a result with `isError`, never as a thrown error. Give its `text` to the agent.
 - Commands that end in the background come back as `turn.notices` with the next message. When one ends
   while the conversation is idle, Breezell starts a turn of its own: `text` is empty and `notices` says

@@ -438,6 +438,11 @@ declare module 'vscode' {
 			readonly mcpServer?: string;
 			readonly mcpTool?: string;
 			readonly description?: string;
+			/**
+			 * Load it at the agent's start, not behind a tool search of its own (Breezell newer than 1.4.697): the rules
+			 * Breezell gives the agent ask for it (`memories_recall` while the user's memory boost is on).
+			 */
+			readonly loadAtStart?: true;
 		}
 
 		/** What a call of one of Breezell's tools returned: the text for the agent's model; for its row the kind and count. */

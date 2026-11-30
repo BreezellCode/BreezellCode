@@ -527,6 +527,31 @@ test('Breezell\'s terminal offered to Claude Code: its own shell is off, a comma
 	await plainRun;
 });
 
+// Breezell's memory boost: its rules ask the agent to look things up, and Breezell marks the lookup to load at the start.
+test('Breezell\'s memory lookup: loaded at the start when Breezell asks for it, behind the tool search otherwise; told of its file lookups when it takes one', async () => {
+	const listedWith = async tools => {
+		const child = fakeChild();
+		const answers = [];
+		child.onSent = message => { if (message.type === 'control_response') answers.push(message.response); };
+		const running = agent.runTurn(target(child), { model: 'opus', text: 'go', attachments: [], cwd: '/w' }, replyLog().reply, token(), p => p, undefined, { breezellTools: tools, callBreezellTool: async () => ({ text: '' }) });
+		await tick();
+		child.say({ type: 'control_request', request_id: 'r1', request: { subtype: 'mcp_message', server_name: 'breezell', message: { jsonrpc: '2.0', id: 1, method: 'tools/list' } } });
+		await tick();
+		child.say({ type: 'result', subtype: 'success', session_id: 's-1' });
+		child.end(0);
+		await running;
+		return answers.find(r => r.request_id === 'r1').response.mcp_response.result.tools;
+	};
+	const plain = { type: 'object', properties: { query: { type: 'string' } }, required: [] };
+	const byFile = { type: 'object', properties: { query: { type: 'string' }, file: { type: 'string' } }, required: [] };
+	const [boosted] = await listedWith([{ name: 'memories_recall', inputSchema: byFile, loadAtStart: true }]);
+	assert.equal(boosted._meta?.['anthropic/alwaysLoad'], true, 'asked for: loaded at the start');
+	assert.match(boosted.description, /With file \(a path or a name\)/, 'its file lookups, which this Breezell takes');
+	const [quiet] = await listedWith([{ name: 'memories_recall', inputSchema: plain }]);
+	assert.equal(quiet._meta, undefined, 'not asked for: behind its tool search, as before');
+	assert.doesNotMatch(quiet.description, /With file/, 'an older Breezell, with no file parameter: not told of it');
+});
+
 test('Breezell\'s language tools: listed with what they do, loaded at the start, run without asking, and none of Claude Code\'s own tools turned off for them', async () => {
 	const child = fakeChild();
 	const calls = [];
