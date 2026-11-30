@@ -730,6 +730,95 @@ test('Breezell\'s Manual compress is Claude Code\'s /compact in its session, alo
 	assert.deepEqual(told2, [{ phase: 'started', trigger: 'auto' }, { phase: 'done', trigger: 'auto', preTokens: 180_000, postTokens: 30_000 }, { phase: 'started', trigger: 'auto' }, { phase: 'failed', trigger: 'auto' }]);
 });
 
+// Claude Code 2.1.332's answer to get_context_usage (a fresh session, Breezell's MCP server and another one, trimmed).
+const CONTEXT_REPORT = {
+	categories: [
+		{ id: 'system_prompt', name: 'System prompt', tokens: 2649, kind: 'used' },
+		{ id: 'system_tools', name: 'System tools', tokens: 3605, kind: 'used' },
+		{ id: 'mcp_tools', name: 'MCP tools', tokens: 1900, kind: 'used' },
+		{ id: 'mcp_instructions', name: 'MCP server instructions', tokens: 116, kind: 'used' },
+		{ id: 'mcp_tools_deferred', name: 'MCP tools (deferred)', tokens: 1620, isDeferred: true, kind: 'deferred' },
+		{ id: 'system_tools_deferred', name: 'System tools (deferred)', tokens: 15205, isDeferred: true, kind: 'deferred' },
+		{ id: 'custom_agents', name: 'Custom agents', tokens: 40, kind: 'used' },
+		{ id: 'memory_files', name: 'Memory files', tokens: 300, kind: 'used' },
+		{ id: 'skills', name: 'Skills', tokens: 7376, kind: 'used' },
+		{ id: 'messages', name: 'Messages', tokens: 12000, kind: 'used' },
+		{ id: 'autocompact_buffer', name: 'Autocompact buffer', tokens: 33000, kind: 'buffer' },
+		{ id: 'free_space', name: 'Free space', tokens: 940000, kind: 'free' },
+	],
+	totalTokens: 27986,
+	maxTokens: 1_000_000,
+	mcpTools: [
+		{ name: 'mcp__breezell__run_terminal_cmd', serverName: 'breezell', tokens: 900, isLoaded: true },
+		{ name: 'mcp__breezell__edit_file', serverName: 'breezell', tokens: 600 },
+		{ name: 'mcp__breezell__memories_recall', serverName: 'breezell', tokens: 500, isLoaded: false },
+		{ name: 'mcp__breezell__github__search_issues', serverName: 'breezell', tokens: 150, isLoaded: true },
+		{ name: 'mcp__ida__execute_python', serverName: 'ida', tokens: 250, isLoaded: true },
+	],
+};
+
+test('what Claude Code\'s context holds besides the conversation: Breezell\'s tools as tools, the user\'s MCP tools as MCP, nothing deferred', () => {
+	const own = new Set(['run_terminal_cmd', 'edit_file', 'memories_recall']);
+	assert.deepEqual(agent.contextPartsOf(CONTEXT_REPORT, 'breezell', own), { systemPrompt: 2649, tools: 3605 + 900 + 600, rules: 300, skills: 7376, mcp: 1900 - 1500 + 116, subagents: 40 });
+	assert.deepEqual(agent.contextPartsOf({ categories: [{ id: 'system_prompt', tokens: 10 }] }, 'breezell', own), { systemPrompt: 10, tools: 0, rules: 0, skills: 0, mcp: 0, subagents: 0 }, 'a part it does not name: none');
+	assert.equal(agent.contextPartsOf({ error: 'unknown request' }, 'breezell', own), undefined);
+	assert.equal(agent.contextPartsOf(undefined, 'breezell', own), undefined);
+});
+
+test('each turn asks Claude Code what its context holds (no model request), and tells it with the context from then on; a Manual compress does not ask', async () => {
+	const child = fakeChild();
+	const { reply } = replyLog();
+	const used = [];
+	reply.usage = usage => used.push(JSON.parse(JSON.stringify(usage)));
+	const sent = [];
+	child.onSent = message => sent.push(message);
+	const schema = { type: 'object', properties: {}, required: [] };
+	const running = agent.runTurn(target(child), { model: 'opus', text: 'go', attachments: [], cwd: '/w' }, reply, token(), p => p, undefined, { breezellTools: ['run_terminal_cmd', 'edit_file'].map(name => ({ name, inputSchema: schema })), callBreezellTool: async () => ({ text: '' }) });
+	await tick();
+	const asked = sent.find(m => m.type === 'control_request' && m.request?.subtype === 'get_context_usage');
+	assert.ok(asked, 'asked');
+	assert.ok(sent.indexOf(asked) > sent.findIndex(m => m.type === 'user'), 'after the message: the turn waits for nothing');
+	const usage = { input_tokens: 4, cache_read_input_tokens: 20_000, cache_creation_input_tokens: 9_000, output_tokens: 10 };
+	child.say({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm1', model: 'claude-opus-5-5', usage } } });
+	child.say({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'x' }], usage } });
+	child.say({ type: 'result', subtype: 'success', result: 'x', session_id: 's-1', usage, modelUsage: { 'claude-opus-5-5': { inputTokens: 4, outputTokens: 10, cacheReadInputTokens: 20_000, cacheCreationInputTokens: 9_000, contextWindow: 1_000_000 } } });
+	assert.equal(used.at(-1).context.parts, undefined, 'not answered yet');
+	child.end(0);
+	await running;
+	// The next turn: it answers after its first request, told at once with the context last told.
+	const second = fakeChild();
+	const r2 = replyLog().reply;
+	const used2 = [];
+	r2.usage = u => used2.push(JSON.parse(JSON.stringify(u)));
+	const sent2 = [];
+	second.onSent = message => sent2.push(message);
+	const run2 = agent.runTurn(target(second), { model: 'opus', text: 'more', attachments: [], cwd: '/w', session: 's-1' }, r2, token(), p => p, undefined, { breezellTools: ['run_terminal_cmd', 'edit_file'].map(name => ({ name, inputSchema: schema })), callBreezellTool: async () => ({ text: '' }) });
+	await tick();
+	second.say({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm2', model: 'claude-opus-5-5', usage } } });
+	second.say({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm2', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'y' }], usage } });
+	const id = sent2.find(m => m.request?.subtype === 'get_context_usage').request_id;
+	second.say({ type: 'control_response', response: { subtype: 'success', request_id: id, response: CONTEXT_REPORT } });
+	const parts = { systemPrompt: 2649, tools: 3605 + 900 + 600, rules: 300, skills: 7376, mcp: 1900 - 1500 + 116, subagents: 40 };
+	assert.deepEqual(used2.at(-1), { context: { tokens: 29_004, window: 1_000_000, parts }, models: [] }, 'told at once, with the context last told');
+	second.say({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_delta', usage } });
+	assert.deepEqual(used2.at(-1).context, { tokens: 29_004, window: 1_000_000, parts }, 'and with each context after');
+	second.say({ type: 'result', subtype: 'success', result: 'y', session_id: 's-1', usage, modelUsage: { 'claude-opus-5-5': { inputTokens: 8, outputTokens: 20, cacheReadInputTokens: 40_000, cacheCreationInputTokens: 18_000, contextWindow: 1_000_000 } } });
+	assert.deepEqual(used2.at(-1).context.parts, parts);
+	second.end(0);
+	await run2;
+	// Manual compress: no question (its /context says its size).
+	const compact = fakeChild();
+	const sent3 = [];
+	compact.onSent = message => sent3.push(message);
+	const r3 = replyLog().reply;
+	r3.usage = () => { };
+	const run3 = agent.runTurn(target(compact), { model: 'opus', text: '', attachments: [], cwd: '/w', session: 's-1', compact: true }, r3, token());
+	await tick();
+	assert.equal(sent3.some(m => m.request?.subtype === 'get_context_usage'), false);
+	compact.end(0);
+	await run3;
+});
+
 test('a server or watcher is never held for a wait Claude Code named; other commands go as they are', () => {
 	const of = input => agent.terminalInputOf(input);
 	assert.deepEqual(of({ command: 'npm run dev', purpose: 'serve', block_until_ms: 60_000 }), { command: 'npm run dev', purpose: 'serve' }, 'started as a server: at once to the background');

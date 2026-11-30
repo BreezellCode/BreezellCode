@@ -4,7 +4,37 @@
  * conversation takes of its model's window.
  */
 import { addUsage, hasTokens, USAGE_KEYS, usageBeyond, usageRow } from '../../core/usage';
-import type { ModelUsage } from '../../core/turn';
+import type { ContextParts, ModelUsage } from '../../core/turn';
+
+/**
+ * What Claude Code's context holds besides the conversation, from its answer to `get_context_usage` (no model
+ * request; what its /context shows): its system prompt, its tools, CLAUDE.md files (rules), skills, MCP tools with
+ * their servers' instructions, and its agents' definitions. Breezell's own tools come through this plugin's MCP server
+ * (`server`), named `ownTools`: they count as tools, the user's other MCP tools as MCP. A deferred tool (behind its tool
+ * search) takes no room until it is loaded, and is not counted. Undefined when the answer is not such a report.
+ */
+export function contextPartsOf(report: unknown, server: string, ownTools: ReadonlySet<string>): ContextParts | undefined {
+	const r = report && typeof report === 'object' ? report as { categories?: unknown; mcpTools?: unknown } : undefined;
+	if (!Array.isArray(r?.categories)) {
+		return undefined;
+	}
+	const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+	const of = (id: string) => (r.categories as { id?: unknown; tokens?: unknown }[]).reduce((sum, c) => sum + (c?.id === id ? count(c.tokens) : 0), 0);
+	const prefix = `mcp__${server}__`;
+	const breezells = (Array.isArray(r.mcpTools) ? r.mcpTools as { name?: unknown; serverName?: unknown; tokens?: unknown; isLoaded?: unknown }[] : [])
+		.filter(tool => tool?.serverName === server && tool.isLoaded !== false && typeof tool.name === 'string' && ownTools.has(tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name))
+		.reduce((sum, tool) => sum + count(tool.tokens), 0);
+	const mcpTools = of('mcp_tools');
+	const own = Math.min(breezells, mcpTools);
+	return {
+		systemPrompt: of('system_prompt'),
+		tools: of('system_tools') + own,
+		rules: of('memory_files'),
+		skills: of('skills'),
+		mcp: mcpTools - own + of('mcp_instructions'),
+		subagents: of('custom_agents'),
+	};
+}
 
 /**
  * The context size Claude Code's /context reports ("**Tokens:** 30.1k / 1m (3%)"): what the conversation takes of its

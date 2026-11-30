@@ -485,8 +485,22 @@ declare module 'vscode' {
 		}
 
 		/** What an agent's model requests used (AgentReply.usage). */
+		/**
+		 * What the context holds besides the conversation, in tokens, as the agent counts it (Breezell newer than 1.4.697):
+		 * its system prompt, its tools (Breezell's among them), its rules files, skills, MCP tools and their instructions,
+		 * and its subagents' definitions. Breezell's context panel shows them; the rest of `tokens` is the conversation.
+		 */
+		export interface AgentContextParts {
+			readonly systemPrompt?: number;
+			readonly tools?: number;
+			readonly rules?: number;
+			readonly skills?: number;
+			readonly mcp?: number;
+			readonly subagents?: number;
+		}
+
 		export interface AgentUsage {
-			readonly context?: { readonly tokens: number; readonly window?: number };
+			readonly context?: { readonly tokens: number; readonly window?: number; readonly parts?: AgentContextParts };
 			readonly models: readonly { readonly model: string; readonly inputTokens: number; readonly outputTokens: number; readonly cacheReadTokens: number; readonly cacheWriteTokens: number }[];
 		}
 

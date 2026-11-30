@@ -12,10 +12,10 @@ import type { Target } from '../../core/cli';
 import { withoutArg, type KeptProcess } from '../../core/keepAlive';
 import { AgentChild, AgentProcess, type ChildListener } from '../../core/process';
 import { BREEZELL_MCP_SERVER, UNASKED_BREEZELL_TOOLS, createBreezellToolHost, mcpToolViews } from '../../core/tools';
-import { attachedOutside, EFFORTS, firstLine, planCardOf, PLAN_SHOWN, promptOf, rulesTextOf, sentWithMessage, type Cancel, type ModelUsage, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
+import { attachedOutside, EFFORTS, firstLine, planCardOf, PLAN_SHOWN, promptOf, rulesTextOf, sentWithMessage, type Cancel, type ContextParts, type ModelUsage, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
 import { addUsage, hasTokens, tokenCount } from '../../core/usage';
 import { memoriesViewOf, withUri, type ToolView } from '../../core/views';
-import { contextOfReport, contextWindowOf, rememberContextWindows, requestRows, requestUsageOf, turnUsageOf, usageSince } from './tokens';
+import { contextOfReport, contextPartsOf, contextWindowOf, rememberContextWindows, requestRows, requestUsageOf, turnUsageOf, usageSince } from './tokens';
 import { BREEZELL_EDIT_TOOL, BREEZELL_TERMINAL_TOOL, BREEZELL_WRITE_TOOL, isSubagentTool, partialInput, UNSHOWN_TOOLS, viewOfResult, viewOfUse as ownViewOfUse, viewOfWrite } from './views';
 
 /**
@@ -42,6 +42,8 @@ export const AFTER_BACKGROUND_QUIET_MS = 10_000;
 export const MODEL_STALL_MS = 240_000;
 /** The ids of the stop_task requests this plugin sends (Claude Code's answer to them is not waited for). */
 const STOP_TASK = 'breezell-stop-task';
+/** The request id of a turn's question of what its context holds (get_context_usage). */
+const CONTEXT_ASK = 'breezell-context';
 
 /** Which of Breezell's auto-approve settings decides a tool of Claude Code's. */
 export function toolKind(name: string): 'edit' | 'command' | 'other' {
@@ -310,6 +312,8 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 		let compacted = false;
 		/** Its last request's context (not a subagent's), and the model it went to. */
 		let context: { tokens: number; model?: string } | undefined;
+		/** What its context holds besides the conversation (get_context_usage, asked as the turn starts): told with each context. */
+		let parts: ContextParts | undefined;
 		/** The lead's request under way: its model (message_start), told as a request record when it ends (message_delta). */
 		let leadModel: string | undefined;
 		/** The lead's requests told since the last result, per model; its subagents' requests since then, by message. */
@@ -510,7 +514,7 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 							toldSince.set(leadModel, sum ? addUsage(sum, row) : row);
 							const tokens = row.inputTokens + row.cacheReadTokens + row.cacheWriteTokens;
 							const window = contextWindowOf(leadModel);
-							reply.usage({ ...(window && tokens ? { context: { tokens, window } } : {}), models: [row] });
+							reply.usage({ ...(window && tokens ? { context: { tokens, window, ...(parts ? { parts } : {}) } } : {}), models: [row] });
 						}
 					}
 					// A call as Claude Code writes it: shown from its first words, growing (a file's content, a command).
@@ -642,6 +646,18 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 					}
 					return;
 				}
+				case 'control_response': {
+					// What its context holds (asked as the turn started): told now with the context last told, then with each.
+					const got = (message.response ?? {}) as { subtype?: unknown; request_id?: unknown; response?: unknown };
+					if (typeof got.request_id === 'string' && got.request_id.startsWith(CONTEXT_ASK) && got.subtype === 'success') {
+						parts = contextPartsOf(got.response, BREEZELL_MCP_SERVER, new Set(host.offered.map(tool => tool.name))) ?? parts;
+						const window = context?.model ? contextWindowOf(context.model) : undefined;
+						if (parts && context && window && reply.usage) {
+							reply.usage({ context: { tokens: context.tokens, window, parts }, models: [] });
+						}
+					}
+					return;
+				}
 				case 'control_request': {
 					const request = (message.request ?? {}) as { subtype?: string; tool_name?: string; input?: Record<string, unknown>; tool_use_id?: string; description?: string; decision_reason?: string };
 					const requestId = typeof message.request_id === 'string' ? message.request_id : undefined;
@@ -736,7 +752,7 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 					subagentRequests = new Map();
 					if (reply.usage && (rows.length || context)) {
 						const window = context?.model ? usage?.[context.model]?.contextWindow : undefined;
-						reply.usage({ ...(context ? { context: { tokens: context.tokens, ...(typeof window === 'number' && window > 0 ? { window } : {}) } } : {}), models: rows });
+						reply.usage({ ...(context ? { context: { tokens: context.tokens, ...(typeof window === 'number' && window > 0 ? { window } : {}), ...(parts ? { parts } : {}) } } : {}), models: rows });
 					}
 					if (typeof message.session_id === 'string') {
 						session = message.session_id;
@@ -834,5 +850,10 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 			write({ type: 'control_request', request_id: `breezell-init-${nextRequest++}`, request: { subtype: 'initialize', sdkMcpServers: [BREEZELL_MCP_SERVER] } });
 		}
 		write({ type: 'user', message: { role: 'user', content: contentOf(turn, pathFor) }, parent_tool_use_id: null });
+		// What its context holds besides the conversation, as its /context counts it: no model request, and asked
+		// beside the message, so the turn waits for nothing (its system prompt, tools and rules stay as they are).
+		if (reply.usage && !turn.compact) {
+			write({ type: 'control_request', request_id: `${CONTEXT_ASK}-${nextRequest++}`, request: { subtype: 'get_context_usage' } });
+		}
 	});
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.3
+
+- Breezell's context panel shows what a Claude Code conversation's context holds, not all of it as the conversation: Claude Code's system prompt, its tools (Breezell's among them), CLAUDE.md files and Breezell's rules, skills, MCP tools, its agents, and the memories Breezell gave the message. Claude Code counts them as its /context does, while the reply is written, with no model request. Needs a Breezell newer than 1.4.697.
+
 ## 1.2.2
 
 - With Breezell's memory boost on (Box › Experimental), Claude Code and Antigravity CLI have Breezell's memory lookup ready from the start of each message, so they look things up when it helps instead of first having to find the tool. Claude Code is also told it can look up what Breezell remembers about a file (its past changes and what came of them) before changing it. Needs a Breezell newer than 1.4.697.

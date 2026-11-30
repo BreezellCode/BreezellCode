@@ -82,7 +82,12 @@ export interface Reply {
 }
 
 export type ModelUsage = { model: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
-export type Usage = { context?: { tokens: number; window?: number }; models: ModelUsage[] };
+export type Usage = { context?: { tokens: number; window?: number; parts?: ContextParts }; models: ModelUsage[] };
+/**
+ * What the context holds besides the conversation, in tokens, as the agent counts it (vscode.breezell.AgentContextParts):
+ * Breezell counts the rest of `tokens` as the conversation.
+ */
+export type ContextParts = { systemPrompt?: number; tools?: number; rules?: number; skills?: number; mcp?: number; subagents?: number };
 
 /** One of Breezell's tools an agent may call through this plugin (vscode.breezell.AgentBreezellTool, kept plain here). */
 export type BreezellTool = { readonly name: string; readonly inputSchema: unknown; readonly shell?: string; readonly mcpServer?: string; readonly mcpTool?: string; readonly description?: string; readonly loadAtStart?: boolean };
