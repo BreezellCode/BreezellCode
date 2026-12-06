@@ -2529,6 +2529,7 @@ const PHONE_PLUGIN = (() => {
     PHONE_PLUGIN_LIMITS: () => PHONE_PLUGIN_LIMITS,
     PHONE_PREVIEW_VARIABLES: () => PHONE_PREVIEW_VARIABLES,
     PHONE_RENDERERS: () => PHONE_RENDERERS,
+    PHONE_RENDERER_SINCE: () => PHONE_RENDERER_SINCE,
     PHONE_THEME_VARIABLES: () => PHONE_THEME_VARIABLES,
     README_LOCALES: () => README_LOCALES,
     addsOf: () => addsOf,
@@ -2694,7 +2695,7 @@ const PHONE_PLUGIN = (() => {
   var README_LOCALES = ["zh-CN", "zh-TW", "ja", "ko", "ru", "es", "pt-BR"];
 
   // Breezellwangye/breezell-mobile/packages/protocol/src/phonePlugins.ts
-  var PHONE_PLUGIN_API = 1;
+  var PHONE_PLUGIN_API = 2;
   var PHONE_PLUGIN_LIMITS = {
     /** A manifest's bytes (it is kept on the phone whole). */
     manifestBytes: 32 * 1024,
@@ -2707,8 +2708,8 @@ const PHONE_PLUGIN = (() => {
     /** Plugins of the market kept on one phone. */
     installed: 40
   };
-  var PHONE_LOCALES = { en: "en", zh: "zh-TW", ja: "ja", ko: "ko" };
-  var wordsIn = (words, lang) => words[lang] ?? words.en;
+  var PHONE_LOCALES = { en: "en", zh: "zh-TW", zhHans: "zh-CN", ja: "ja", ko: "ko" };
+  var wordsIn = (words, lang) => words[lang] ?? (lang === "zhHans" ? words.zh : void 0) ?? words.en;
   var PHONE_THEME_VARIABLES = {
     "bg": "colour",
     "surface": "colour",
@@ -2814,8 +2815,11 @@ const PHONE_PLUGIN = (() => {
     /** A Markdown file as the page it makes. */
     markdown: {},
     /** Separated values as rows of cards: the separator ('auto': a tab for .tsv, a comma otherwise), whether the first row names the columns. */
-    table: { separator: ["auto", ",", "	", ";", "|"], header: "boolean" }
+    table: { separator: ["auto", ",", "	", ";", "|"], header: "boolean" },
+    /** A PDF's pages, read only: scrolled, zoomed, searched, with its outline and links (phoneApi 2). */
+    pdf: {}
   };
+  var PHONE_RENDERER_SINCE = { markdown: 1, table: 1, pdf: 2 };
   var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
   var PART_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
   var EXTENSION = /^[a-z0-9][a-z0-9+_-]{0,15}$/;
@@ -2838,7 +2842,7 @@ const PHONE_PLUGIN = (() => {
     }
     const words = { en };
     if (isRecord(value)) {
-      for (const lang of ["zh", "ja", "ko"]) {
+      for (const lang of ["zh", "zhHans", "ja", "ko"]) {
         const raw = value[PHONE_LOCALES[lang]];
         if (raw === void 0) {
           continue;
@@ -2857,7 +2861,7 @@ const PHONE_PLUGIN = (() => {
     const l10n = isRecord(raw.l10n) ? raw.l10n : {};
     const field = (key, max) => phoneWordsOf({
       en: raw[key],
-      ...Object.fromEntries(["zh", "ja", "ko"].flatMap((lang) => {
+      ...Object.fromEntries(["zh", "zhHans", "ja", "ko"].flatMap((lang) => {
         const translated = l10n[PHONE_LOCALES[lang]];
         return isRecord(translated) && translated[key] !== void 0 ? [[PHONE_LOCALES[lang], translated[key]]] : [];
       }))
@@ -2939,7 +2943,7 @@ const PHONE_PLUGIN = (() => {
       problems.push(`${at}: "options" must be an object`);
       return void 0;
     }
-    if (renderer === "markdown") {
+    if (renderer !== "table") {
       return {};
     }
     const options = {};
@@ -2959,7 +2963,7 @@ const PHONE_PLUGIN = (() => {
     }
     return options;
   }
-  function viewerOf(raw, where, problems) {
+  function viewerOf(raw, where, problems, phoneApi) {
     if (!isRecord(raw)) {
       problems.push(`${where}: not an object`);
       return void 0;
@@ -2969,6 +2973,10 @@ const PHONE_PLUGIN = (() => {
     const renderer = typeof raw.renderer === "string" && Object.prototype.hasOwnProperty.call(PHONE_RENDERERS, raw.renderer) ? raw.renderer : void 0;
     if (!id || !renderer) {
       problems.push(`${at}: needs an "id" (a-z, 0-9, -) and a "renderer" the app has (${Object.keys(PHONE_RENDERERS).join(", ")})`);
+      return void 0;
+    }
+    if (phoneApi < PHONE_RENDERER_SINCE[renderer]) {
+      problems.push(`${at}: the "${renderer}" renderer needs "phoneApi": ${PHONE_RENDERER_SINCE[renderer]}`);
       return void 0;
     }
     const extensions = [...new Set((Array.isArray(raw.extensions) ? raw.extensions : []).map((e) => typeof e === "string" ? e.trim().toLowerCase().replace(/^\./, "") : ""))];
@@ -3006,7 +3014,7 @@ const PHONE_PLUGIN = (() => {
     });
     return out;
   }
-  function parsePhonePluginManifest(raw) {
+  function parsePhonePluginManifest(raw, readerApi = PHONE_PLUGIN_API) {
     if (!isRecord(raw)) {
       return { reason: "the manifest is not a JSON object", code: "invalid" };
     }
@@ -3020,9 +3028,9 @@ const PHONE_PLUGIN = (() => {
     }
     const phoneApi = raw.phoneApi;
     if (typeof phoneApi !== "number" || !Number.isInteger(phoneApi) || phoneApi < 1) {
-      return { reason: `${id}: "phoneApi" must be ${PHONE_PLUGIN_API}`, code: "invalid" };
+      return { reason: `${id}: "phoneApi" must be a whole number from 1 to ${PHONE_PLUGIN_API}`, code: "invalid" };
     }
-    if (phoneApi > PHONE_PLUGIN_API) {
+    if (phoneApi > readerApi) {
       return { reason: `${id} needs a newer version of the app (phoneApi ${phoneApi})`, code: "newer" };
     }
     const problems = [];
@@ -3037,7 +3045,7 @@ const PHONE_PLUGIN = (() => {
       problems.push('"onByDefault" must be true or false');
     }
     const themes = listOf(raw.themes, "themes", PHONE_PLUGIN_LIMITS.themes, problems, themeOf);
-    const viewers = listOf(raw.viewers, "viewers", PHONE_PLUGIN_LIMITS.viewers, problems, viewerOf);
+    const viewers = listOf(raw.viewers, "viewers", PHONE_PLUGIN_LIMITS.viewers, problems, (item, where, out) => viewerOf(item, where, out, phoneApi));
     if (!themes.length && !viewers.length) {
       return { reason: `${id} adds nothing the app can use${problems.length ? `: ${problems.join("; ")}` : ""}`, code: "invalid" };
     }
@@ -3099,7 +3107,7 @@ const PHONE_PLUGIN = (() => {
     const license = textOf(raw.license, 100);
     const readme = typeof raw.readme === "string" && isPhoneMarketPath(raw.readme) ? raw.readme : void 0;
     const readmes = {};
-    for (const lang of ["zh", "ja", "ko"]) {
+    for (const lang of ["zh", "zhHans", "ja", "ko"]) {
       const path = isRecord(raw.readmes) ? raw.readmes[PHONE_LOCALES[lang]] : void 0;
       if (typeof path === "string" && isPhoneMarketPath(path)) {
         readmes[lang] = path;
@@ -3162,7 +3170,7 @@ const PHONE_PLUGIN = (() => {
     }
     return { index: { schemaVersion: 1, updatedAt, plugins }, skipped };
   }
-  var phoneReadmeOf = (entry, lang) => (lang !== "en" ? entry.readmes?.[lang] : void 0) ?? entry.readme;
+  var phoneReadmeOf = (entry, lang) => (lang !== "en" ? entry.readmes?.[lang] : void 0) ?? (lang === "zhHans" ? entry.readmes?.zh : void 0) ?? entry.readme;
   function phonePluginBlock(blocks, id, version) {
     const lower = id.toLowerCase();
     const publisher = lower.split(".")[0];

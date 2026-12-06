@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-11-28T05:48:26.028Z",
+	"updatedAt": "2026-12-06T05:38:04.635Z",
 	"plugins": [
 		{
 			"id": "breezell.markdown-preview",
@@ -56,6 +56,68 @@
 				"size": 1108
 			},
 			"updatedAt": "2026-11-28T05:48:25.974Z"
+		},
+		{
+			"id": "breezell.pdf",
+			"displayName": "PDF reader",
+			"description": "Reads PDF files in the phone app: zoom, search, the outline, links, text to select and copy, and files locked with a password.",
+			"l10n": {
+				"zh-TW": {
+					"displayName": "PDF 閱讀器",
+					"description": "在手機 App 中閱讀 PDF 檔案：縮放、搜尋、目錄、連結、選取並複製文字，也能開啟有密碼保護的檔案。"
+				},
+				"zh-CN": {
+					"displayName": "PDF 阅读器",
+					"description": "在手机 App 中阅读 PDF 文件：缩放、搜索、目录、链接、选择并复制文字，也能打开有密码保护的文件。"
+				},
+				"ja": {
+					"displayName": "PDF リーダー",
+					"description": "スマートフォンアプリで PDF ファイルを読めます：拡大縮小、検索、目次、リンク、テキストの選択とコピー、パスワード付きのファイルにも対応します。"
+				},
+				"ko": {
+					"displayName": "PDF 리더",
+					"description": "휴대폰 앱에서 PDF 파일을 읽습니다: 확대·축소, 검색, 목차, 링크, 텍스트 선택과 복사를 지원하고 암호로 보호된 파일도 엽니다."
+				}
+			},
+			"version": "1.0.0",
+			"phoneApi": 2,
+			"categories": [
+				"Viewers"
+			],
+			"tags": [
+				"pdf",
+				"reader",
+				"viewer",
+				"document"
+			],
+			"author": {
+				"name": "Breezell"
+			},
+			"license": "MIT",
+			"readme": "phone/packages/breezell.pdf/README.md",
+			"readmes": {
+				"zh-TW": "phone/packages/breezell.pdf/i18n/README.zh-TW.md",
+				"ja": "phone/packages/breezell.pdf/i18n/README.ja.md",
+				"ko": "phone/packages/breezell.pdf/i18n/README.ko.md"
+			},
+			"adds": {
+				"themes": [],
+				"viewers": [
+					{
+						"id": "pdf",
+						"renderer": "pdf",
+						"extensions": [
+							"pdf"
+						]
+					}
+				]
+			},
+			"package": {
+				"path": "phone/packages/breezell.pdf/1.0.0/breezell.pdf-1.0.0.json",
+				"sha256": "62e0814385fbfabd36313121b8a7e62c8dc44fce7c02595ccddaf81549714de3",
+				"size": 1466
+			},
+			"updatedAt": "2026-12-06T05:38:04.635Z"
 		},
 		{
 			"id": "breezell.pure-black",

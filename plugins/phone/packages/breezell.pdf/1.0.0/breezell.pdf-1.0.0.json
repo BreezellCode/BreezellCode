@@ -1,0 +1,48 @@
+{
+	"id": "breezell.pdf",
+	"version": "1.0.0",
+	"phoneApi": 2,
+	"displayName": "PDF reader",
+	"description": "Reads PDF files in the phone app: zoom, search, the outline, links, text to select and copy, and files locked with a password.",
+	"l10n": {
+		"zh-TW": {
+			"displayName": "PDF 閱讀器",
+			"description": "在手機 App 中閱讀 PDF 檔案：縮放、搜尋、目錄、連結、選取並複製文字，也能開啟有密碼保護的檔案。"
+		},
+		"zh-CN": {
+			"displayName": "PDF 阅读器",
+			"description": "在手机 App 中阅读 PDF 文件：缩放、搜索、目录、链接、选择并复制文字，也能打开有密码保护的文件。"
+		},
+		"ja": {
+			"displayName": "PDF リーダー",
+			"description": "スマートフォンアプリで PDF ファイルを読めます：拡大縮小、検索、目次、リンク、テキストの選択とコピー、パスワード付きのファイルにも対応します。"
+		},
+		"ko": {
+			"displayName": "PDF 리더",
+			"description": "휴대폰 앱에서 PDF 파일을 읽습니다: 확대·축소, 검색, 목차, 링크, 텍스트 선택과 복사를 지원하고 암호로 보호된 파일도 엽니다."
+		}
+	},
+	"author": {
+		"name": "Breezell"
+	},
+	"license": "MIT",
+	"categories": [
+		"Viewers"
+	],
+	"tags": [
+		"pdf",
+		"reader",
+		"viewer",
+		"document"
+	],
+	"onByDefault": true,
+	"viewers": [
+		{
+			"id": "pdf",
+			"renderer": "pdf",
+			"extensions": [
+				"pdf"
+			]
+		}
+	]
+}
