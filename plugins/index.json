@@ -784,6 +784,57 @@
 				"size": 17868
 			},
 			"updatedAt": "2026-10-31T12:23:32.680Z"
+		},
+		{
+			"id": "xigong.cf-phone-tunnel",
+			"displayName": "CF Phone Tunnel",
+			"description": "Expose Breezell's phone-control port (7421) over a free Cloudflare Tunnel (trycloudflare quick tunnel or fixed-domain named tunnel) so your phone can connect from any network.",
+			"version": "1.0.0",
+			"apiVersion": 1,
+			"categories": [
+				"Productivity"
+			],
+			"tags": [
+				"cloudflare",
+				"tunnel",
+				"cloudflared",
+				"trycloudflare",
+				"phone",
+				"remote",
+				"mobile"
+			],
+			"permissions": [
+				"agent.tools"
+			],
+			"source": "open",
+			"repository": "https://github.com/hongkong7530/breezell-cf-phone-tunnel",
+			"author": {
+				"name": "xigong",
+				"url": "https://github.com/hongkong7530"
+			},
+			"license": "MIT",
+			"icon": "packages/xigong.cf-phone-tunnel/icon.png",
+			"readme": "packages/xigong.cf-phone-tunnel/README.md",
+			"readmes": {
+				"zh-CN": "packages/xigong.cf-phone-tunnel/i18n/README.zh-CN.md",
+				"zh-TW": "packages/xigong.cf-phone-tunnel/i18n/README.zh-TW.md"
+			},
+			"l10n": {
+				"zh-CN": {
+					"displayName": "CF 手机隧道",
+					"description": "用 Cloudflare 免费隧道（trycloudflare 快速隧道 / 固定域名命名隧道）把 Breezell 手机端控制端口（7421）暴露到公网，手机在任何网络都能连回这台电脑。"
+				},
+				"zh-TW": {
+					"displayName": "CF 手機隧道",
+					"description": "使用 Cloudflare 免費隧道（trycloudflare 快速隧道 / 固定網域命名隧道）將 Breezell 手機端控制埠（7421）公開到網際網路，手機在任何網路都能連回這台電腦。"
+				}
+			},
+			"package": {
+				"path": "packages/xigong.cf-phone-tunnel/1.0.0/xigong.cf-phone-tunnel-1.0.0.vsix",
+				"sha256": "6ded0dde3ac7667d8143eafe67dd0b6f2420a83f51452440e531c26a7ca5b58f",
+				"size": 132740
+			},
+			"updatedAt": "2026-12-04T09:37:54.406Z"
 		}
 	]
 }
