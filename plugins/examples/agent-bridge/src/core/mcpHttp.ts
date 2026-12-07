@@ -137,10 +137,12 @@ function readBody(req: http.IncomingMessage): Promise<string> {
  * The relay: an MCP stdio server that passes each message to BREEZELL_MCP_URL (with BREEZELL_MCP_TOKEN) and writes
  * back the answer. Written to the plugin's folder and run with Breezell's own program as Node (ELECTRON_RUN_AS_NODE)
  * for an agent in WSL, whose loopback is not this computer's. Messages are passed on as they come: a call waiting on
- * the user's approval holds up no other.
+ * the user's approval holds up no other. node:http leaves the response deadline unset: answering a question or
+ * approving a tool may take longer than fetch's response-header deadline.
  */
 export const MCP_RELAY_SCRIPT = `'use strict';
 // Breezell Agent Bridge: passes an agent's MCP messages on to Breezell's tools (written by the plugin; safe to delete).
+const http = require('node:http');
 const url = process.env.BREEZELL_MCP_URL;
 const token = process.env.BREEZELL_MCP_TOKEN;
 let buffer = '';
@@ -153,10 +155,19 @@ async function pass(line) {
 	try { message = JSON.parse(line); } catch { return; }
 	const asks = message && typeof message === 'object' && message.id !== undefined;
 	try {
-		const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', authorization: 'Bearer ' + token }, body: line });
+		const response = await new Promise((resolve, reject) => {
+			const request = http.request(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', authorization: 'Bearer ' + token, 'content-length': Buffer.byteLength(line) } }, incoming => {
+				let text = '';
+				incoming.setEncoding('utf8');
+				incoming.on('data', data => { text += data; });
+				incoming.on('end', () => resolve({ status: incoming.statusCode, text: text.trim() }));
+				incoming.on('error', reject);
+			});
+			request.on('error', reject);
+			request.end(line);
+		});
 		if (!asks || response.status === 202) { return; }
-		const text = (await response.text()).trim();
-		if (response.ok && text) { process.stdout.write(text + '\\n'); return; }
+		if (response.status >= 200 && response.status < 300 && response.text) { process.stdout.write(response.text + '\\n'); return; }
 		say({ jsonrpc: '2.0', id: message.id, error: { code: -32000, message: 'Breezell answered ' + response.status } });
 	} catch (error) {
 		if (asks) { say({ jsonrpc: '2.0', id: message.id, error: { code: -32000, message: 'Breezell is not reachable: ' + String(error && error.message || error) } }); }

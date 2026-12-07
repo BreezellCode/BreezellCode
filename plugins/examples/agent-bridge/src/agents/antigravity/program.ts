@@ -61,6 +61,10 @@ export function groupAgyModels(lines: readonly AgyModelLine[]): AgyModel[] {
 	};
 	const out: AgyModel[] = [];
 	for (const line of lines) {
+		// These orchestration modes are hidden from Breezell's model picker by default.
+		if (/^Orchestrator\s*\((?:Neon|Carbon|Argon)\)$/i.test(line.title)) {
+			continue;
+		}
 		const level = levelOf(line);
 		const family = familyOf(line.id);
 		if (!level) {

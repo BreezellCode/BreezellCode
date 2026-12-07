@@ -319,6 +319,8 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	let inFlight = 0;
 	/** agy's process, once started: a call of Breezell's tools that ends is word from it. */
 	let proc: AgentProcess | undefined;
+	// One at a time, in order: a step done waits for its thought before its calls are told or run.
+	let queue: Promise<void> = Promise.resolve();
 	const host = createBreezellToolHost(controls, {
 		own,
 		toolPathOf: files?.toolPathOf,
@@ -360,6 +362,11 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	const answer: McpAnswer = async rpc => {
 		inFlight++;
 		try {
+			// MCP arrives apart from the stream: finish its preceding thoughts before a question or approval opens.
+			// Wait only for events already queued; the user's answer must not block later stream events or discovery.
+			if (rpc.method === 'tools/call' || rpc.method === AGY_HOOK_METHOD) {
+				await queue;
+			}
 			return rpc.method === AGY_HOOK_METHOD ? { jsonrpc: '2.0', id: rpc.id ?? null, result: await decide(rpc.params) } : await host.answer(rpc);
 		} finally {
 			inFlight--;
@@ -845,7 +852,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 				live ??= run.liveStepsOf?.(root);
 				// Read while its model works: not while its calls run, nor once its answer is over.
 				liveTimer ??= live && setInterval(() => {
-					if (!readingLive && !gotResult && !leadCalls.size && liveFrom !== undefined) {
+					if (!readingLive && !gotResult && !leadCalls.size && inFlight === 0 && liveFrom !== undefined) {
 						readingLive = true;
 						queue = queue.then(readLive).catch(() => undefined).then(() => { readingLive = false; });
 					}
@@ -853,8 +860,6 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 				liveTimer?.unref?.();
 			}
 		};
-		// One at a time, in order: a step done waits for its thought (a moment) before its calls are told.
-		let queue: Promise<void> = Promise.resolve();
 		let readingLive = false;
 		const finish = () => {
 			running.dispose();

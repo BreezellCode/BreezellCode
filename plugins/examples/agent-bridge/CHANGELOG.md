@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.5
+
+- Antigravity CLI: its orchestration modes, Orchestrator (Neon), (Carbon) and (Argon), are no longer listed in Breezell's model picker as models of their own.
+- Antigravity CLI: the thinking that leads up to a question or a tool approval shows before it opens, not after you answer; agy's thinking is no longer read while a call of Breezell's tools waits.
+- Antigravity CLI in WSL: a call of Breezell's tools that waits a long time for your approval or your answer no longer fails after about five minutes with "Breezell is not reachable".
+
 ## 1.2.4
 
 - Breezell's own tools for Claude Code and Antigravity CLI: `run_script`, a script of Breezell's read, search and edit calls whose changes show and are reviewed as Breezell's own edits; deleting and renaming files and folders, saving a memory, finding a setting, reading your terminals, and Breezell's browser and database tools, in the modes where Breezell's own model has them. Breezell asks you before them where its settings say so. A script that changed only one file is answered with a reminder that one edit call does that. Needs Breezell 1.4.7; an older Breezell's agents are not told of tools it does not offer.

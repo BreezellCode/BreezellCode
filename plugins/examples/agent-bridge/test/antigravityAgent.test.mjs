@@ -430,6 +430,81 @@ function fakeRecord() {
 	return record;
 }
 
+for (const hook of [false, true]) {
+	test(`${hook ? 'an MCP approval hook' : 'a question'} waits for queued thoughts before asking, without holding up discovery or later stream events`, async t => {
+		let entered;
+		const asking = new Promise(resolve => { entered = resolve; });
+		let release;
+		const answered = new Promise(resolve => { release = resolve; });
+		const transcripts = {};
+		const waitForAnswer = async () => { s.log.order.push('asking'); entered(); await answered; return true; };
+		const s = setup({ told: true, transcripts, thoughtWaitMs: 1000, hook,
+			approve: waitForAnswer,
+			callTool: async () => { await waitForAnswer(); return { text: 'The user answered: Tabs' }; },
+		});
+		t.after(async () => { release(); s.cancel.cancel(); s.child.end(0); await s.done; rmSync(s.dir, { recursive: true, force: true }); });
+		const file = transcripts.c1 = join(s.dir, 'transcript_full.jsonl');
+		writeFileSync(file, '');
+		await startedOf(s);
+		s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+		step(s.child, { step_index: 0, state: 'DONE', step_type: 'user_input' });
+		step(s.child, { step_index: 1, state: 'DONE', step_type: 'agent_response', usage: { thinking_tokens: 40 } });
+		for (let i = 0; i < 100 && !s.log.order.includes('thinking 40'); i++) await later(5);
+		assert.ok(s.log.order.includes('thinking 40'), 'the stream is waiting for the preceding thought');
+		const pending = s.served.answer({ id: 2, method: hook ? 'breezell/agyHook' : 'tools/call', params: hook
+			? hookCall(2, { name: 'mcp_probe_ping', args: {} })
+			: { name: 'ask_question', arguments: { questions: [] }, _meta: { 'antigravity.google/conversation_id': 'c1', progressToken: 'stream:2' } },
+		});
+		const listed = await s.served.answer({ id: 3, method: 'tools/list' });
+		assert.ok(listed.result.tools.length, 'discovery does not wait for the stream');
+		await later(30);
+		assert.equal(s.log.order.includes('asking'), false, 'no card before the queued thought');
+		appendFileSync(file, transcriptLine({ step_index: 1, type: 'PLANNER_RESPONSE', status: 'DONE', thinking: 'Choose first.', content: '' }));
+		await asking;
+		assert.ok(s.log.order.indexOf('reasoning Choose first.') < s.log.order.indexOf('asking'));
+		// An outstanding answer must not become part of the stream queue itself.
+		step(s.child, { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: hook ? 'mcp_probe_ping' : 'mcp_breezell_ask_question', tool_info: { parameters: {} } });
+		await settle();
+		assert.ok(s.log.tools.some(row => row.id === 'c1:2' && row.status === 'running'));
+		release();
+		const response = await pending;
+		assert.equal(hook ? response.result.decision : response.result.content[0].text, hook ? 'auto_approve' : 'The user answered: Tabs');
+		s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+		s.child.end(0);
+		assert.deepEqual(await s.done, { session: 'c1' });
+	});
+}
+
+test('live thoughts pause while a question waits even before its stream tool event arrives', async t => {
+	const record = fakeRecord();
+	let entered;
+	const asking = new Promise(resolve => { entered = resolve; });
+	let release;
+	const answered = new Promise(resolve => { release = resolve; });
+	const s = setup({ told: true, liveSteps: { c1: record }, liveMs: 5,
+		callTool: async () => { entered(); await answered; return { text: 'Tabs' }; },
+	});
+	t.after(async () => { release(); s.cancel.cancel(); s.child.end(0); await s.done; rmSync(s.dir, { recursive: true, force: true }); });
+	await startedOf(s);
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	step(s.child, { step_index: 0, state: 'DONE', step_type: 'user_input' });
+	await later(30);
+	const pending = s.served.answer({ id: 2, method: 'tools/call', params: { name: 'ask_question', arguments: { questions: [] } } });
+	await asking;
+	const reads = record.reads.length;
+	record.write(1, 'A thought written late.');
+	await later(40);
+	assert.equal(record.reads.length, reads, 'the MCP call, not just a stream tool event, pauses polling');
+	assert.ok(!s.log.order.some(event => event.startsWith('reasoning ')));
+	release();
+	await pending;
+	await later(30);
+	assert.ok(record.reads.length > reads, 'polling resumes after the answer');
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+});
+
 test('its model\'s thoughts as they are written (agy\'s record of the conversation): told as they grow, the transcript only the rest; not while a call runs; its words wait for what is written', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'agent-bridge-agytranscript-'));
 	const file = join(dir, 'transcript_full.jsonl');

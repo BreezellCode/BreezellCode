@@ -57,7 +57,7 @@ test('a tool that throws is an error answer, not a dropped connection', async ()
 	endpoint.dispose();
 });
 
-test('the relay: each message it reads goes to the turn\'s path, each answer comes back as a line; a slow call holds up no other', async () => {
+test('the relay: each message it reads goes to the turn\'s path, each answer comes back as a line; a slow call holds up no other', async t => {
 	const server = new mcp.McpHttpServer();
 	let release;
 	const endpoint = await server.open(async rpc => {
@@ -67,8 +67,10 @@ test('the relay: each message it reads goes to the turn\'s path, each answer com
 		return { jsonrpc: '2.0', id: rpc.id, result: rpc.method };
 	});
 	const script = join(out, 'relay.js');
-	writeFileSync(script, mcp.MCP_RELAY_SCRIPT);
+	// A pending question must not depend on fetch's finite response-header deadline.
+	writeFileSync(script, `globalThis.fetch = () => { throw new Error('fetch has a response-header deadline'); };\n${mcp.MCP_RELAY_SCRIPT}`);
 	const relay = spawn(process.execPath, [script], { env: { ...process.env, BREEZELL_MCP_URL: endpoint.url, BREEZELL_MCP_TOKEN: endpoint.token }, stdio: ['pipe', 'pipe', 'pipe'] });
+	t.after(() => { release?.(); relay.kill(); endpoint.dispose(); });
 	const lines = [];
 	let buffer = '';
 	relay.stdout.setEncoding('utf8');
