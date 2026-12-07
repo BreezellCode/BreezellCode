@@ -24,8 +24,22 @@ minified JavaScript can still be read: closed source means "no source shipped", 
 4. Commit and push in your clone, then open a pull request to `BreezellCode/BreezellCode`.
 
 The pull request runs the market check: every package's SHA-256 and size, id, version, permissions
-and open or closed source flag must match its entry, and `index.json` must be up to date. Once a
-maintainer reviews and merges it, the plugin shows up in Breezell.
+and open or closed source flag must match its entry. When it passes, the pull request is published
+at once, with no maintainer step (`.github/workflows/plugin-auto-publish.yml`): it is merged into
+`main`, `index.json` is regenerated there (so a stale or conflicting `index.json` in your pull
+request does not matter), and the plugin shows up in Breezell within a few minutes. The pull request
+gets a comment either way.
+
+It waits for a maintainer instead, and the comment says why, when it
+
+- changes anything outside `plugins/packages/<id>/`, `plugins/phone/packages/<id>/` and the two
+  `index.json` files (the devkit, the workflows, `blocklist.json`, the docs);
+- removes a file, or changes a version that is already published;
+- updates a plugin that is already in the market from another GitHub account than the one that
+  published it.
+
+Push a fix to the same branch and it is checked again. Plugins that turn out to be harmful are
+turned off everywhere with the [blocklist](#blocklist).
 
 **New versions**: raise `version` in `package.json`, pack and submit again. A published version's
 contents never change.

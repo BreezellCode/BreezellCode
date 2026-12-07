@@ -1,0 +1,78 @@
+name: Plugin auto-publish
+
+# A plugin pull request that passes the market check is published at once, with no maintainer step
+# (the market owner's choice, 2026-12-07). pull_request_target runs in main's context, so it runs for a
+# first-time contributor too, and for a pull request whose index.json conflicts with main. Nothing of
+# the pull request runs: its files are data for main's devkit (.github/scripts/plugin-auto-publish.sh,
+# which also says what stays for a maintainer).
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'plugins/**'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  publish:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Fetch the pull request as data
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
+
+      - name: Publish
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_ASSOCIATION: ${{ github.event.pull_request.author_association }}
+          PR_HEAD_LABEL: ${{ github.event.pull_request.head.label }}
+          HOLD_FILE: ${{ runner.temp }}/hold.md
+          PUBLISHED_FILE: ${{ runner.temp }}/published.txt
+        run: |
+          set +e
+          bash .github/scripts/plugin-auto-publish.sh
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          [ "$code" -eq 0 ] || [ "$code" -eq 3 ]
+
+      # A push made with this workflow's token starts no other workflow, so the mirrors are cleared here.
+      - name: Purge jsDelivr
+        if: steps.publish.outputs.code == '0'
+        run: |
+          for file in plugins/index.json plugins/phone/index.json plugins/packages/*/README.md plugins/packages/*/i18n/*.md plugins/packages/*/icon.* plugins/phone/packages/*/README.md plugins/phone/packages/*/i18n/*.md; do
+            [ -f "$file" ] || continue
+            curl -fsS --retry 2 "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/${file}" > /dev/null && echo "purged $file" || echo "could not purge $file"
+          done
+
+      - name: Tell the pull request
+        if: steps.publish.outputs.code == '0' || steps.publish.outputs.code == '3'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CODE: ${{ steps.publish.outputs.code }}
+        run: |
+          body="${RUNNER_TEMP}/comment.md"
+          if [ "$CODE" = 0 ]; then
+            printf 'Published to the Breezell plugin market automatically (%s): the market check passed. It shows in Breezell once the jsDelivr copies refresh, usually within a few minutes (Refresh on the Plugins page).\n\nNext version: raise `version` in package.json, bring your fork up to date with main, then pack, submit and open a pull request as before; it is published the same way.\n' "$(cat "${RUNNER_TEMP}/published.txt")" > "$body"
+          else
+            { printf 'Not published automatically:\n\n'; cat "${RUNNER_TEMP}/hold.md"; printf '\nPush a fix to this branch and it is checked again, or a maintainer will look at it.\n'; } > "$body"
+          fi
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$body"

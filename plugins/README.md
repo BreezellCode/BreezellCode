@@ -173,6 +173,6 @@ of `docs/` to `.agents/skills/breezell-plugin/references/`.
 ## Publishing
 
 Fork this repository, pack the plugin (`npm run package:open` or `package:closed`), run
-`npm run submit -- --market <your clone>`, then open a pull request. The market check runs on it and a
-maintainer reviews it. How it works, what review looks at, open or closed source and the blocklist
-(`blocklist.json`, edited by the maintainers): [Publishing](docs/publishing.md).
+`npm run submit -- --market <your clone>`, then open a pull request. The market check runs on it, and
+once it passes the plugin is published with no maintainer step. What still waits for a maintainer, open or
+closed source and the blocklist (`blocklist.json`, edited by the maintainers): [Publishing](docs/publishing.md).
