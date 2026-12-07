@@ -123,6 +123,19 @@ export function parseAgyUsage(stdout: string): UsageLine[] {
 	return out.sort((a, b) => a.rank - b.rank).map(entry => entry.line);
 }
 
+/** The first agy with `conversations clean <id>` (its changelog). An older one would take the words for a message to its model. */
+export const AGY_CLEAN_SINCE = '1.5.19';
+
+/**
+ * Has agy forget a conversation itself: its record, and its title and words in the history and search agy keeps (which
+ * deleting its files leaves). No model request. Its notes folder stays (deleteAgyConversations).
+ */
+export async function forgetAgyConversation(target: Target, version: string | undefined, id: string): Promise<void> {
+	if (version && versionAtLeast(version, AGY_CLEAN_SINCE)) {
+		await target.ask(['conversations', 'clean', '--yes', id]).catch(() => undefined);
+	}
+}
+
 /** The limits of a signed-in agy, through its own `/usage`; undefined when it could not be asked, or is too old to be. */
 export async function fetchAgyUsage(target: Target, version: string | undefined): Promise<UsageLine[] | undefined> {
 	if (!version || !versionAtLeast(version, AGY_USAGE_SINCE)) {

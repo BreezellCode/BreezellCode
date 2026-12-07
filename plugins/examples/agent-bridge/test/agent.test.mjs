@@ -177,6 +177,51 @@ test('it ends badly: the error it says, or its exit code and last error line; it
 	assert.deepEqual(await r3, { error: 'Claude Code exited with code 1: No conversation found with session ID: old-1' }, 'a session it could not go on with is not given back');
 });
 
+test('a request of Breezell\'s own: no session of it; from its text alone, no tools, servers, skills, hooks or rules either; its usage is no conversation\'s', async () => {
+	const children = [];
+	const install = { where: 'native', path: '/once/claude', start: (args, cwd, env) => { const child = fakeChild(); Object.assign(child, { args, env }); children.push(child); return child; } };
+	const totals = [];
+	const controls = { usageTotals: { of: () => undefined, keep: session => totals.push(session) } };
+	const answered = async (index, promise, session = 's-once') => {
+		children[index].say({ type: 'system', subtype: 'init', session_id: session });
+		children[index].say({ type: 'result', subtype: 'success', is_error: false, session_id: session, result: 'ok', modelUsage: { 'claude-opus-5-5': { inputTokens: 5 } } });
+		children[index].end(0);
+		return promise;
+	};
+	const LIGHT = ['--tools=', '--strict-mcp-config', '--disable-slash-commands', '--system-prompt=Answer-the-message.'];
+	const textOnly = agent.runTurn(install, { model: 'opus', text: 'Name it', attachments: [], mode: 'chat', once: { textOnly: true } }, { ...replyLog().reply, usage() { } }, token(), p => p, undefined, controls);
+	assert.deepEqual(children[0].args.filter(arg => arg === '--no-session-persistence' || LIGHT.includes(arg)), ['--no-session-persistence', ...LIGHT]);
+	assert.ok(LIGHT.every(arg => arg && !/[\s"']/.test(arg)), 'as a Windows .cmd can be given them');
+	assert.deepEqual(children[0].env, { CLAUDE_CODE_SAFE_MODE: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', DISABLE_PROMPT_CACHING: '1' });
+	assert.deepEqual(children[0].sent.map(m => m.type), ['user'], 'nor asked what its context holds');
+	await answered(0, textOnly);
+	const answer = agent.runTurn(install, { model: 'opus', text: 'Write a commit message', attachments: [], mode: 'chat', once: {} }, replyLog().reply, token(), p => p, undefined, controls);
+	assert.deepEqual(children[1].args.filter(arg => arg === '--no-session-persistence' || LIGHT.includes(arg)), ['--no-session-persistence'], 'any other keeps its tools and rules');
+	assert.equal(children[1].env, undefined);
+	await answered(1, answer);
+	assert.deepEqual(totals, []);
+	await answered(2, agent.runTurn(install, { model: 'opus', text: 'go', attachments: [] }, replyLog().reply, token(), p => p, undefined, controls), 's-talk');
+	assert.deepEqual([children[2].args.some(arg => arg === '--no-session-persistence' || LIGHT.includes(arg)), children[2].env, totals], [false, undefined, ['s-talk']], 'a conversation as before');
+	assert.equal(agent.keepsOnceSession(install), false);
+
+	// An install without some of the flags: once more without each, and without them from then on.
+	const old = { ...install, path: '/once/old-claude' };
+	const run = agent.runTurn(old, { model: 'opus', text: 'Name it', attachments: [], once: { textOnly: true } }, replyLog().reply, token());
+	for (const [index, flag] of ['--no-session-persistence', '--tools='].entries()) {
+		children[3 + index].stderr.write(`error: unknown option '${flag}'\n`);
+		await tick();
+		children[3 + index].end(1);
+		await tick(); await tick();
+	}
+	assert.deepEqual(children[5].args.filter(arg => arg === '--no-session-persistence' || LIGHT.includes(arg)), LIGHT.slice(1));
+	assert.deepEqual(await answered(5, run, 's-left'), { session: 's-left' });
+	assert.equal(agent.keepsOnceSession(old), true, 'its session is deleted after it');
+	const next = agent.runTurn(old, { model: 'opus', text: 'Name it', attachments: [], once: { textOnly: true } }, replyLog().reply, token());
+	assert.deepEqual(children[6].args.filter(arg => arg === '--no-session-persistence' || LIGHT.includes(arg)), LIGHT.slice(1), 'not asked again');
+	await answered(6, next);
+	assert.equal(children.length, 7);
+});
+
 test('an install of Claude Code without the thinking summary flag: once more without it, and without it from then on', async () => {
 	const children = [];
 	const install = { where: 'native', path: '/old/claude', start: args => { const child = fakeChild(); child.args = args; children.push(child); return child; } };
@@ -550,6 +595,26 @@ test('Breezell\'s memory lookup: loaded at the start when Breezell asks for it, 
 	const [quiet] = await listedWith([{ name: 'memories_recall', inputSchema: plain }]);
 	assert.equal(quiet._meta, undefined, 'not asked for: behind its tool search, as before');
 	assert.doesNotMatch(quiet.description, /With file/, 'an older Breezell, with no file parameter: not told of it');
+});
+
+test('a Breezell without the newer tools (1.4.6991): nothing Claude Code is told names a tool it is not offered', async () => {
+	const child = fakeChild();
+	const schema = { type: 'object', properties: {}, required: [] };
+	const offered = ['memories_recall', 'run_terminal_cmd', 'await', 'edit_file', 'write_to_file', 'update_plan', 'ask_question', 'read_lint_errors', 'find_symbol', 'breezell_lsp_find_definition'];
+	const answers = [];
+	child.onSent = message => { if (message.type === 'control_response') answers.push(message.response); };
+	const running = agent.runTurn(target(child), { model: 'opus', text: 'go', attachments: [], cwd: '/w' }, replyLog().reply, token(), p => p, undefined,
+		{ breezellTools: offered.map(name => ({ name, inputSchema: schema })), callBreezellTool: async () => ({ text: '' }) });
+	await tick();
+	child.say({ type: 'control_request', request_id: 'r1', request: { subtype: 'mcp_message', server_name: 'breezell', message: { jsonrpc: '2.0', id: 1, method: 'tools/list' } } });
+	await new Promise(resolve => setTimeout(resolve, 20));
+	child.say({ type: 'result', subtype: 'success', session_id: 's-1' });
+	child.end(0);
+	await running;
+	const listed = answers.find(r => r.request_id === 'r1').response.mcp_response.result.tools;
+	assert.ok(listed.some(t => t.name === 'edit_file'));
+	const told = [...child.args, ...listed.map(t => `${t.name} ${t.description}`)].join('\n');
+	assert.deepEqual(['run_script', 'delete_file_or_folder', 'rename_file_or_folder', 'update_memory', 'find_setting', 'list_user_terminals', 'read_user_terminal'].filter(name => told.includes(name)), []);
 });
 
 test('Breezell\'s language tools: listed with what they do, loaded at the start, run without asking, and none of Claude Code\'s own tools turned off for them', async () => {
@@ -1058,6 +1123,117 @@ test('Breezell\'s edit tools offered to Claude Code: its own Edit and Write are 
 	await shellRun;
 });
 
+test('Breezell\'s tools its own model has, offered to Claude Code: run without asking here (Breezell asks), what is rare found only when it is needed, a screenshot a picture', async () => {
+	const child = fakeChild();
+	const { reply } = replyLog();
+	const asked = [];
+	reply.approve = async request => { asked.push(request); return true; };
+	const calls = [];
+	const schema = { type: 'object', properties: { uri: { type: 'string' }, command: { type: 'string', enum: ['first', 'second'], description: 'Which: first, second' } }, required: [] };
+	const native = ['update_memory', 'find_setting', 'delete_file_or_folder', 'rename_file_or_folder', 'list_user_terminals', 'read_user_terminal', 'db', 'browser'];
+	const controls = {
+		breezellTools: [{ name: 'run_terminal_cmd', inputSchema: schema }, ...native.map(name => ({ name, inputSchema: schema, ...(name === 'db' || name === 'browser' ? { description: `The user's ${name}. Pass what the command takes. Operations (? = optional):\n- first(a?) — one. Two.\n- second()` } : {}) }))],
+		callBreezellTool: async (name, input, toolUseId) => { calls.push([name, input, toolUseId]); return name === 'browser' ? { text: '[Screenshot captured]', images: [{ mediaType: 'image/jpeg', data: '/9j/SHOT' }] } : { text: 'ok' }; },
+	};
+	const answers = [];
+	child.onSent = message => { if (message.type === 'control_response') answers.push(message.response); };
+	const running = agent.runTurn(target(child), { model: 'opus', text: 'go', attachments: [], cwd: '/w' }, reply, token(), p => p, undefined, controls);
+	await tick();
+	const arg = flag => child.args[child.args.indexOf(flag) + 1];
+	assert.equal(arg('--allowedTools'), native.map(name => `mcp__breezell__${name}`).join(','), 'Breezell asks for them itself, where its settings say so');
+	assert.equal(arg('--disallowedTools'), 'Bash,Monitor', 'none of Claude Code\'s own tools goes for them');
+	const mcp = (id, message) => child.say({ type: 'control_request', request_id: id, request: { subtype: 'mcp_message', server_name: 'breezell', message } });
+	mcp('r1', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+	mcp('r2', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'delete_file_or_folder', arguments: { uri: '/w/a.ts' }, _meta: { 'claudecode/toolUseId': 'd1' } } });
+	mcp('r3', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'browser', arguments: { command: 'screenshot' }, _meta: { 'claudecode/toolUseId': 'b1' } } });
+	await new Promise(resolve => setTimeout(resolve, 20));
+	child.say({ type: 'result', subtype: 'success', session_id: 's-1' });
+	child.end(0);
+	await running;
+	const response = id => answers.find(r => r.request_id === id).response;
+	const listed = response('r1').mcp_response.result.tools;
+	assert.deepEqual(listed.map(t => [t.name, t._meta?.['anthropic/alwaysLoad'] === true]), [['run_terminal_cmd', true], ['update_memory', true], ['find_setting', false], ['delete_file_or_folder', true], ['rename_file_or_folder', true], ['list_user_terminals', false], ['read_user_terminal', false], ['db', false], ['browser', false]]);
+	const said = name => listed.find(t => t.name === name).description;
+	// Their commands, as Breezell says them for the mode: at the parameter, since Claude Code cuts a long description.
+	const commandOf = name => listed.find(t => t.name === name).inputSchema.properties.command;
+	for (const name of ['browser', 'db']) {
+		assert.ok(said(name).startsWith(`The user's ${name}. Pass what the command takes. `) && !said(name).includes('first('));
+		assert.deepEqual(commandOf(name), { type: 'string', enum: ['first', 'second'], description: 'Operations (? = optional):\n- first(a?) — one. Two.\n- second()' });
+	}
+	assert.equal(commandOf('delete_file_or_folder').description, 'Which: first, second');
+	assert.ok(said('run_terminal_cmd').includes('They are deleted, renamed and moved with delete_file_or_folder and rename_file_or_folder.'));
+	assert.ok(listed.every(t => t.description.trim() && t.description.length < 2048));
+	assert.deepEqual(asked, []);
+	assert.deepEqual(calls, [['delete_file_or_folder', { uri: '/w/a.ts' }, 'd1'], ['browser', { command: 'screenshot' }, 'b1']]);
+	assert.deepEqual(response('r3').mcp_response.result, { content: [{ type: 'text', text: '[Screenshot captured]' }, { type: 'image', data: '/9j/SHOT', mimeType: 'image/jpeg' }] });
+	assert.deepEqual(response('r2').mcp_response.result, { content: [{ type: 'text', text: 'ok' }] });
+});
+
+test('Breezell\'s scripts of its tool calls offered to Claude Code: loaded at the start, one that writes asked about as a change with its source, one that only reads not asked about', async () => {
+	const child = fakeChild();
+	const { reply } = replyLog();
+	const asked = [];
+	reply.approve = async request => { asked.push(request); return request.toolId !== 's3'; };
+	const calls = [];
+	const schema = { type: 'object', properties: { script: { type: 'string', description: 'The source' } }, required: ['script'] };
+	const names = ['run_terminal_cmd', 'edit_file', 'write_to_file', 'run_script'];
+	const controls = {
+		breezellTools: names.map(name => ({ name, inputSchema: schema })),
+		callBreezellTool: async (name, input, toolUseId) => { calls.push([name, input, toolUseId]); return { text: 'Script completed' }; },
+	};
+	const answers = [];
+	child.onSent = message => { if (message.type === 'control_response') answers.push(message.response); };
+	const running = agent.runTurn(target(child), { model: 'opus', text: 'go', attachments: [], cwd: '/w' }, reply, token(), p => p, undefined, controls);
+	await tick();
+	assert.equal(child.args[child.args.indexOf('--disallowedTools') + 1], 'Bash,Monitor,Edit,MultiEdit,Write');
+	const mcp = (id, message) => child.say({ type: 'control_request', request_id: id, request: { subtype: 'mcp_message', server_name: 'breezell', message } });
+	mcp('r1', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+	const ask = (id, input, toolUseId) => child.say({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'mcp__breezell__run_script', tool_use_id: toolUseId, input } });
+	const writes = 'await tools.edit_file({ path: "a.ts", edits: [{ old_string: data.a, new_string: data.b }] })';
+	const reads = 'return await tools.grep_search({ pattern: "todo" })';
+	ask('p1', { explanation: 'Rename it', script: writes, data: [{ name: 'a', text: 'x' }] }, 's1');
+	ask('p2', { script: reads }, 's2');
+	ask('p3', { script: 'await tools["edit"]({})' }, 's3');
+	// Breezell takes the source under either name: neither hides a write.
+	ask('p4', { script: reads, code: writes }, 's4');
+	await tick();
+	const data = [{ name: 'a', text: 'x' }];
+	mcp('r2', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'run_script', arguments: { script: writes, data }, _meta: { 'claudecode/toolUseId': 's1' } } });
+	await new Promise(resolve => setTimeout(resolve, 20));
+	child.say({ type: 'result', subtype: 'success', session_id: 's-1' });
+	child.end(0);
+	await running;
+	const listed = answers.find(r => r.request_id === 'r1').response.mcp_response.result.tools;
+	assert.deepEqual(listed.map(t => [t.name, t._meta?.['anthropic/alwaysLoad'] === true]), names.map(name => [name, true]));
+	const said = name => listed.find(t => t.name === name).description;
+	assert.ok(said('run_script').includes('tools.edit_file') && said('run_script').includes('data.name'));
+	assert.ok(said('run_terminal_cmd').includes('Files are changed with edit_file and write_to_file (changes across many files: run_script).') && !/prepend a cd/.test(said('run_terminal_cmd')));
+	assert.ok(said('edit_file').includes('run_script'));
+	// A change to one file is not a script's, said at both tools (one that began with a batch wrapped every small edit after it).
+	assert.match(said('run_script'), /a change to one file, however many replacements it takes, is one edit_file call/);
+	assert.match(said('edit_file'), /a change to one file is made here/);
+	assert.deepEqual(asked.map(r => [r.toolId, r.kind, r.view]), [
+		['s1', 'edit', { kind: 'script', script: writes, description: 'Rename it' }],
+		['s3', 'edit', { kind: 'script', script: 'await tools["edit"]({})' }],
+		['s4', 'edit', { kind: 'script', script: reads }],
+	]);
+	const behavior = id => answers.find(r => r.request_id === id).response.behavior;
+	assert.deepEqual(['p1', 'p2', 'p3', 'p4'].map(behavior), ['allow', 'allow', 'deny', 'allow']);
+	assert.deepEqual(calls, [['run_script', { script: writes, data }, 's1']], 'its source and its text as they are');
+	// A Breezell without it: no word of it.
+	const without = fakeChild();
+	const told = [];
+	without.onSent = message => { if (message.type === 'control_response') told.push(message.response); };
+	const withoutRun = agent.runTurn(target(without), { model: 'opus', text: 'go', attachments: [], cwd: '/w' }, replyLog().reply, token(), p => p, undefined, { breezellTools: names.slice(0, 3).map(name => ({ name, inputSchema: schema })), callBreezellTool: async () => ({ text: '' }) });
+	await tick();
+	without.say({ type: 'control_request', request_id: 'r1', request: { subtype: 'mcp_message', server_name: 'breezell', message: { jsonrpc: '2.0', id: 1, method: 'tools/list' } } });
+	await tick();
+	without.say({ type: 'result', subtype: 'success', session_id: 's-2' });
+	without.end(0);
+	await withoutRun;
+	assert.equal(JSON.stringify(told.find(r => r.request_id === 'r1').response).includes('run_script'), false);
+});
+
 test('the project\'s rules: a new session takes them in its system prompt from a file that goes with the process; a change is said once in the message', async () => {
 	const { readFileSync, existsSync } = await import('node:fs');
 	const child = fakeChild();
@@ -1214,4 +1390,64 @@ test('a teammate in Breezell\'s Teams: its own subagents, its questions to the u
 	assert.equal(await argsOf({ teammate: true }), 'Bash,Monitor,Edit,MultiEdit,Write,Agent,Task,AskUserQuestion,NotebookEdit');
 	assert.equal(await argsOf({}), 'Bash,Monitor,Edit,MultiEdit,Write', 'the user\'s own conversation: its subagents and its questions stay');
 	assert.deepEqual(agent.TEAMMATE_TOOLS_OFF, ['Agent', 'Task', 'AskUserQuestion', 'NotebookEdit']);
+});
+
+test('Breezell\'s plugin mode: told in the message as the mode it works in, once a session, again when it changes or ends; its base\'s limits stay', async () => {
+	const TEACH = { id: 'teach', plugin: 'Goal', title: 'Teach', instructions: 'Explain each step before you take it.' };
+	const child = fakeChild();
+	const run = agent.runTurn(target(child), { model: 'opus', text: 'go', attachments: [], cwd: '/w', mode: 'plan', pluginMode: TEACH }, replyLog().reply, token());
+	await tick();
+	const content = child.sent.find(m => m.type === 'user').message.content;
+	assert.match(content, /^go\n\n<breezell-mode>\nThe user is in "Teach", a mode from the Breezell plugin Goal, for this conversation\. Follow its instructions from now on, within the limits of Breezell's mode and the user's rules:\n\nExplain each step before you take it\.\n<\/breezell-mode>/);
+	assert.deepEqual(child.args.slice(child.args.indexOf('--permission-mode'), child.args.indexOf('--permission-mode') + 2), ['--permission-mode', 'plan'], 'on Plan: Plan\'s limits');
+	assert.ok(!child.args.includes('--append-system-prompt-file'), 'in the message, not the system prompt: it can change within the session');
+	child.say({ type: 'result', subtype: 'success', session_id: 's-1' });
+	child.end(0);
+	await run;
+	// going on in the session that was told it: nothing more
+	const told = agent.pluginModeToldOf(TEACH);
+	const again = fakeChild();
+	const goOn = agent.runTurn(target(again), { model: 'opus', text: 'more', attachments: [], cwd: '/w', session: 's-1', mode: 'agent', pluginMode: TEACH }, replyLog().reply, token(), p => p, undefined, { pluginModeTold: told });
+	await tick();
+	assert.equal(again.sent.find(m => m.type === 'user').message.content, 'more');
+	again.end(0);
+	await goOn;
+	// changed, ended, or a session that was told none of it
+	assert.match(agent.contentOf({ text: 'more', attachments: [], session: 's-1', pluginMode: { ...TEACH, instructions: 'Only the hard steps.' } }, p => p, told), /It replaces the Breezell mode you were given earlier[\s\S]*Only the hard steps\./);
+	assert.match(agent.contentOf({ text: 'more', attachments: [], session: 's-1' }, p => p, told), /The user left the mode a Breezell plugin added/);
+	assert.equal(agent.contentOf({ text: 'more', attachments: [], session: 's-1' }, p => p, undefined), 'more');
+	assert.match(agent.contentOf({ text: 'more', attachments: [], session: 's-1', pluginMode: TEACH }, p => p, undefined), /<breezell-mode>/, 'a session told nothing of it hears it');
+	// a retry in the session, or Manual compress: never
+	assert.ok(!agent.contentOf({ text: 'more', attachments: [], session: 's-1', pluginMode: TEACH, continuing: { after: 'API Error' } }, p => p, undefined).includes('<breezell-mode>'));
+	assert.equal(agent.contentOf({ text: '', attachments: [], session: 's-1', pluginMode: TEACH, compact: true }, p => p, undefined), '/compact');
+	assert.deepEqual(agent.toolsOffIn('analyze'), ['Bash', 'Monitor', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'ExitPlanMode'], 'the base decides the tools, whatever the plugin mode');
+});
+
+test('Breezell\'s Myth lookups (reuse check): listed with what they do, loaded at the start, run without asking', async () => {
+	const child = fakeChild();
+	const calls = [];
+	const schema = { type: 'object', properties: { query: { type: 'string' } }, required: [] };
+	const names = ['search_reuse_docs', 'read_reuse_doc', 'list_module_exports'];
+	const controls = {
+		breezellTools: names.map(name => ({ name, inputSchema: schema })),
+		callBreezellTool: async (name, input, toolUseId) => { calls.push([name, input, toolUseId]); return { text: 'ui.notification' }; },
+	};
+	const answers = [];
+	child.onSent = message => { if (message.type === 'control_response') answers.push(message.response); };
+	const running = agent.runTurn(target(child), { model: 'opus', text: 'reuse check', attachments: [], cwd: '/w' }, replyLog().reply, token(), p => p, undefined, controls);
+	await tick();
+	const arg = flag => child.args[child.args.indexOf(flag) + 1];
+	assert.equal(arg('--allowedTools'), names.map(name => `mcp__breezell__${name}`).join(','), 'read-only: no asking');
+	const mcp = (id, message) => child.say({ type: 'control_request', request_id: id, request: { subtype: 'mcp_message', server_name: 'breezell', message } });
+	mcp('r1', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+	mcp('r2', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'search_reuse_docs', arguments: { query: 'notification' }, _meta: { 'claudecode/toolUseId': 't1' } } });
+	await new Promise(resolve => setTimeout(resolve, 20));
+	child.say({ type: 'result', subtype: 'success', session_id: 's-1' });
+	child.end(0);
+	await running;
+	const response = id => answers.find(r => r.request_id === id).response;
+	const listed = response('r1').mcp_response.result.tools;
+	assert.deepEqual(listed.map(t => [t.name, t._meta?.['anthropic/alwaysLoad'] === true]), names.map(name => [name, true]));
+	assert.ok(listed.every(t => t.description.includes('reuse') || t.description.includes('module')));
+	assert.deepEqual(calls, [['search_reuse_docs', { query: 'notification' }, 't1']]);
 });

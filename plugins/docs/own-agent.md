@@ -101,6 +101,10 @@ What a turn brings:
 | `compact` | The user chose Manual compress on the context ring (models listed with `compacts` only): compress the agent's context in `session` now, as it compresses its own, and nothing else. `text` is empty. Say how it went with `compaction`, and its size after with `usage` (`context`). Breezell newer than 1.4.65 |
 | `rules` | The user's rules for this project, as Breezell's own model gets them (the project's rules file, else the global ones, and the plugins' rules for this model). Without `session`: give them to the new session once, where it keeps its standing instructions (they are not sent again with each message). With `session`: they changed since the session got them (`''`: removed); tell the agent once. Absent when there is nothing new. Breezell newer than 1.4.65 |
 | `autoApprove` | `{ mcp }`: whether the user auto-approves MCP tools. Breezell never sees the calls an agent makes to MCP servers of its own before they run: an agent that cannot ask the user runs them only while `mcp` is true. Absent (an older Breezell): it does not. Breezell newer than 1.4.68 |
+| `teammate` | The conversation is a teammate in one of Breezell's Teams: its last reply is its report to the lead. Turn the agent's own subagents and its questions to the user off in such a turn: only the lead talks to the user. Breezell newer than 1.4.694 |
+| `pluginMode` | A mode a plugin added that the user picked for this conversation: `id`, `plugin`, `title` and its `instructions`, what Breezell's own model is told while it is picked (`mode` is the mode it stands on). It comes with every turn while the conversation is in it: tell the agent's session the instructions once, and again only when they changed or the mode ended. Breezell newer than 1.4.697 |
+| `keepSubagentsOnStop` | The user's Stop ends only this turn, not its subagents (Box ▸ Feature options ▸ Subagents, off by default): start the agent's subagents in the background where it can; when Stop comes with some at work, Breezell asks `handOver(conversationId, 'stop')` first (below). Breezell newer than 1.4.699 |
+| `once` | One request of Breezell's own (a title, a memory, a commit message), no message of a conversation: keep no session and no program for it. `{ textOnly }`: answer from `text` alone, with the agent's tools, project instructions, hooks and MCP servers off where it can. Breezell newer than 1.4.6991 |
 
 What the plugin writes:
 
@@ -149,6 +153,12 @@ row under its own name.
 - **Subagents.** A call with `view.kind: 'subagent'` gets a page of its own, as Breezell's subagents do.
   Its own words and calls carry `parent`: that call's id. `stopSubagent(conversationId, toolId)` is what
   Stop on its page runs; answer false if the agent cannot stop one subagent alone.
+- **A new message while subagents work.** `handOver(conversationId, reason?)`, a member of what you register beside
+  `runTurn`, is asked when the user sends a message while the turn has subagents at work (Breezell newer than
+  1.4.697): end the turn without stopping them and resolve `runTurn` with `working`, their calls' ids; the
+  next turn goes on with them and tells their steps and ends. `reason: 'stop'` (with `keepSubagentsOnStop`):
+  the user's Stop, the same, and the agent does not answer by itself until the next turn. Answer false, or
+  leave it out, and the turn is stopped as before.
 
 ## Asking first
 
@@ -180,6 +190,8 @@ run its calls with `reply.callBreezellTool(name, input, toolUseId)`. Pass the ag
 | `ask_question` | Asks the user the agent's questions with Breezell's question card, on the row of the agent's call (pass its `toolUseId`), in every mode. `questions`: each with an `id`, the `question`, at least two `options` (`id`, `label`) and `allow_multiple`. It waits for the user, whatever their auto-approve settings, and resolves with `answers` (per question, the labels picked or the user's own words); empty when they chose Skip. Breezell newer than 1.4.65 |
 | `update_plan` | In `plan` mode: shows the agent's plan as Breezell's plan card, on the row of the agent's call (pass its `toolUseId`). Give `title`, `markdown` (the plan) and `plan`, its steps (`[{ step }]`, at least one), the card's to-dos. The user can edit it and chooses Execute. Not for the agent to call itself |
 | `edit_file`, `write_to_file` | Changes a file or creates one through Breezell's editor: a snapshot before it, the change in the editor to keep or undo, a step of Code Review, Auto-accept, Open file when editing, and the lint and type errors it leaves in the result |
+| `run_script` | A script of Breezell's own read, search and edit calls, in one call: its changes are reviewed as those of `edit_file`. Show it with `view.kind: 'script'`, and ask with `kind: 'edit'` unless its source names no tool that writes. Breezell newer than 1.4.6991 |
+| `delete_file_or_folder`, `rename_file_or_folder`, `update_memory`, `find_setting`, `list_user_terminals`, `read_user_terminal`, `browser`, `db` | The tools Breezell's own model has in the turn's mode, with their rows drawn as its own. Breezell asks the user itself where its settings say so: do not ask for them. A `browser` screenshot comes back as `images` beside the text. Breezell newer than 1.4.6991 |
 
 - When you offer the terminal or the edit tools, turn the agent's own shell or edit tools off, so that
   every command and change goes through Breezell.

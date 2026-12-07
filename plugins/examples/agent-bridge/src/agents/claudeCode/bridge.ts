@@ -17,7 +17,7 @@ import { CLAUDE_PROGRAM, fetchUsage, inspect, nativeConfigDir, notInstalled, typ
 import { deleteSession, projectDirName } from './sessions';
 import { SessionSync, type SyncState } from './sync';
 import { TEXTS, statusOf, syncNotice } from './texts';
-import { runTurn, toolTitle } from './turn';
+import { keepsOnceSession, runTurn, toolTitle } from './turn';
 
 /** Where each session's usage so far is kept (ClaudeCodeBridge.usageTotals). */
 const USAGE_KEY = 'claudeCode.usageTotals';
@@ -178,8 +178,16 @@ export class ClaudeCodeBridge extends AgentBridge<Check> {
 		};
 	}
 
-	protected runOn(target: Target, turn: Turn, reply: vscode.breezell.AgentReply, token: vscode.CancellationToken, pathFor: (path: string) => string, files: TurnFiles, controls: TurnControls): Promise<TurnResult> {
-		return runTurn(target, turn, asReply(reply), token, pathFor, files, controls);
+	protected async runOn(target: Target, turn: Turn, reply: vscode.breezell.AgentReply, token: vscode.CancellationToken, pathFor: (path: string) => string, files: TurnFiles, controls: TurnControls): Promise<TurnResult> {
+		const result = await runTurn(target, turn, asReply(reply), token, pathFor, files, controls);
+		// A request of Breezell's own is no conversation of the user's: an older Claude Code, which kept a session of it, loses it again.
+		if (turn.once && result.session && keepsOnceSession(target)) {
+			const root = await target.configDir().catch(() => undefined);
+			if (root) {
+				await deleteSession(root, turn.cwd && target.where === 'wsl' ? wslPathOf(turn.cwd) : turn.cwd, result.session, joinFor(root)).catch(() => false);
+			}
+		}
+		return result;
 	}
 
 	/**

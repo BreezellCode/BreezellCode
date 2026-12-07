@@ -1,12 +1,12 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-11-30T07:07:40.212Z",
+	"updatedAt": "2026-12-07T04:09:13.148Z",
 	"plugins": [
 		{
 			"id": "breezell.agent-bridge",
 			"displayName": "Agent Bridge",
 			"description": "Connects Breezell to the Claude Code and the Antigravity CLI you installed and signed in to yourself, and lets you chat with them in Breezell. Shows on Box › Models › Sign in.",
-			"version": "1.2.3",
+			"version": "1.2.4",
 			"apiVersion": 1,
 			"categories": [
 				"AI",
@@ -49,11 +49,11 @@
 				}
 			},
 			"package": {
-				"path": "packages/breezell.agent-bridge/1.2.3/breezell.agent-bridge-1.2.3.vsix",
-				"sha256": "cc9f2834dfb850bb4f6f56925ebfc03efcbc7f42f5c250d486ed2c1343356e23",
-				"size": 453866
+				"path": "packages/breezell.agent-bridge/1.2.4/breezell.agent-bridge-1.2.4.vsix",
+				"sha256": "751aa0dfed7cc0d3cd8d0b8be3f2b2d84b8835aa9f0c7f7bdcedfd8329c0285f",
+				"size": 514826
 			},
-			"updatedAt": "2026-11-30T07:07:40.212Z"
+			"updatedAt": "2026-12-07T04:09:13.148Z"
 		},
 		{
 			"id": "breezell.chat-mirror",

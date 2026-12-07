@@ -4,6 +4,7 @@
  * Breezell's tools (mcp_breezell_<tool>) are core/views.ts's.
  */
 import { breezellToolOf, breezellToolView, nonEmpty, positive, VIEW_LIMITS, type Input, type ToolView } from '../../core/views';
+import { BREEZELL_MCP_SERVER } from '../../core/tools';
 import { firstLine } from '../../core/turn';
 
 /** A value of an Antigravity CLI tool's parameters, under any of these names (it writes them in PascalCase). */
@@ -66,18 +67,25 @@ export function agyViewOfUse(name: string, input: Input): ToolView | undefined {
 	return undefined;
 }
 
-/** A call as Breezell shows it: one through agy's generic MCP tool (a server's tool not loaded at the start) as that tool. */
-export function agyCallOf(name: string, input: Record<string, unknown> | undefined): { name: string; input: Record<string, unknown> | undefined } {
+/**
+ * A call as Breezell shows it: one through agy's generic MCP tool (a server's tool not loaded at the start) as that tool.
+ * `mcp`: the server and tool of a call of one of agy's own MCP servers, not Breezell's; a loaded tool's name
+ * (`mcp_<server>_<tool>`) is split at its first `_`, so a server whose name has one is told short.
+ */
+export function agyCallOf(name: string, input: Record<string, unknown> | undefined): { name: string; input: Record<string, unknown> | undefined; mcp?: { server: string; tool: string } } {
 	if (name === 'call_mcp_tool' && typeof input?.ServerName === 'string' && typeof input.ToolName === 'string') {
-		return { name: `mcp_${input.ServerName}_${input.ToolName}`, input: input.Arguments && typeof input.Arguments === 'object' ? input.Arguments as Record<string, unknown> : {} };
+		const own = input.ServerName !== BREEZELL_MCP_SERVER ? { mcp: { server: input.ServerName, tool: input.ToolName } } : {};
+		return { name: `mcp_${input.ServerName}_${input.ToolName}`, input: input.Arguments && typeof input.Arguments === 'object' ? input.Arguments as Record<string, unknown> : {}, ...own };
 	}
-	return { name, input };
+	const loaded = breezellToolOf(name) === undefined ? /^mcp_([^_]+)_(.+)$/.exec(name) : null;
+	return { name, input, ...(loaded ? { mcp: { server: loaded[1], tool: loaded[2] } } : {}) };
 }
 
 /** One line saying what a call does, from what it is: its command, its file, its query, its page. */
 export function viewTitleOf(view: ToolView | undefined): string | undefined {
 	switch (view?.kind) {
 		case 'command': return firstLine(view.command);
+		case 'script': return firstLine(view.description ?? view.script);
 		case 'read': case 'edit': case 'create': case 'list': return firstLine(view.path);
 		case 'search': case 'webSearch': return firstLine(view.query);
 		case 'files': return firstLine(view.pattern);
@@ -95,6 +103,7 @@ export function agyStepOf(view: ToolView | undefined, name: string): string {
 		case 'edit': case 'create': return `Editing ${base(view.path)}`;
 		case 'list': return `Listing ${base(view.path)}`;
 		case 'command': return `Running ${firstLine(view.command, 120) ?? ''}`.trim();
+		case 'script': return 'Running a script';
 		case 'search': return `Searching for ${firstLine(view.query, 120) ?? ''}`.trim();
 		case 'files': return `Finding ${firstLine(view.pattern, 120) ?? ''}`.trim();
 		case 'webSearch': return `Searching the web for ${firstLine(view.query, 120) ?? ''}`.trim();

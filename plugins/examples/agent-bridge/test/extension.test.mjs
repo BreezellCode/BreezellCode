@@ -561,6 +561,45 @@ test('a conversation deleted in Breezell: deleted in Claude Code too only while 
 	bridge.dispose();
 });
 
+test('a request of Breezell\'s own: its program is not kept, whatever is set; where an older Claude Code keeps a session of it, that is deleted, a conversation\'s never', async () => {
+	started.length = 0;
+	const { vs, bridge } = await start({ enabled: true, agents: true });
+	await settle();
+	vs.config.keepAliveMinutes = 30;
+	const agent = vs.agentLog.agents.get('claudeCode');
+	const waitFor = async what => { for (let i = 0; i < 400 && !what(); i++) { await new Promise(resolve => setTimeout(resolve, 2)); } assert.ok(what()); };
+	const turns = () => started.filter(s => s.args.includes('--include-partial-messages')).map(s => s.child);
+	const project = join(CONFIG, 'projects', '-w-p');
+	mkdirSync(project, { recursive: true });
+	const file = id => join(project, `${id}.jsonl`);
+	const IDS = ['66666666-6666-4666-8666-666666666666', '77777777-7777-4777-8777-777777777777', '88888888-8888-4888-8888-888888888888'];
+	const answered = async (index, turn, id) => {
+		await waitFor(() => turns()[index]?.sent.some(m => m.type === 'user'));
+		writeFileSync(file(id), '{}');
+		turns()[index].say({ type: 'system', subtype: 'init', session_id: id });
+		turns()[index].say({ type: 'result', subtype: 'success', session_id: id });
+		await new Promise(resolve => setTimeout(resolve, 10));
+		const closed = turns()[index].stdinEnded === true;
+		turns()[index].end(0);
+		await turn();
+		return closed;
+	};
+	const ask = more => { const turn = agent.runTurn({ model: 'opus', text: 'Name it', attachments: [], folders: ['file:///w/p'], mode: 'chat', ...more }, replySink().reply, noToken); return () => turn; };
+	assert.equal(await answered(0, ask({ conversationId: 'answer:1', once: { textOnly: true } }), IDS[0]), true, 'its program is told there is no more');
+	assert.ok(existsSync(file(IDS[0])), 'a Claude Code that was told to keep none: nothing of the user\'s is looked for');
+	const old = ask({ conversationId: 'answer:2', once: {} });
+	await waitFor(() => turns()[1]?.sent.some(m => m.type === 'user'));
+	turns()[1].stderr.write("error: unknown option '--no-session-persistence'\n");
+	await settle();
+	turns()[1].end(1);
+	assert.equal(await answered(2, old, IDS[1]), true);
+	assert.ok(!existsSync(file(IDS[1])), 'an older one');
+	assert.equal(await answered(3, ask({ conversationId: 'conv' }), IDS[2]), false, 'a conversation\'s program is kept');
+	assert.ok(existsSync(file(IDS[2])), 'and its session');
+	for (const id of IDS) { rmSync(file(id), { force: true }); }
+	bridge.dispose();
+});
+
 test('kept between messages: off by default; its button sets the time, a conversation\'s turns then go on in one Claude Code, the page says how many are kept, and set off they close', async () => {
 	started.length = 0;
 	const { vs, bridge } = await start({ enabled: true, agents: true });

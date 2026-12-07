@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
 import { fakeChild } from './fake-child.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -58,18 +60,24 @@ const token = () => {
 };
 
 /** One turn against a fake agy: the process it starts, the arguments, what Breezell's tools were asked to run. */
-function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, transcripts, thoughtWaitMs, followMs, modelIdOf, liveSteps, liveMs, ownMcpTold } = {}) {
+function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, transcripts, thoughtWaitMs, followMs, modelIdOf, liveSteps, liveMs, ownMcpTold, result, hook, texts, callTool } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), 'agent-bridge-agyconv-'));
 	const folders = { tools: { local: join(dir, 'tools'), agent: join(dir, 'tools') }, attachments: { local: join(dir, 'attachments'), agent: join(dir, 'attachments') } };
 	const child = fakeChild();
+	/** The programs it starts, in order: the first is `child`; a later one is made when it starts, or before by the test. */
+	const children = [child];
+	const childAt = i => children[i] ??= fakeChild();
 	const started = [];
-	const target = { where: 'native', path: '/home/u/.local/bin/agy', configDir: async () => undefined, ask: async () => ({ code: 0, stdout: '', stderr: '' }), start: (args, cwd) => { started.push({ args, cwd }); return child; } };
+	const target = { where: 'native', path: '/home/u/.local/bin/agy', configDir: async () => undefined, ask: async () => ({ code: 0, stdout: '', stderr: '' }), start: (args, cwd) => { started.push({ args, cwd }); return childAt(started.length - 1); } };
 	const ran = [];
 	const served = { answer: undefined, disposed: false };
 	const run = {
 		folders,
 		model: 'gemini-4-hydrogen-high',
-		serve: async answer => { served.answer = answer; return { entry: { serverUrl: 'http://127.0.0.1:1234/mcp/abc', headers: { Authorization: 'Bearer secret' } }, dispose: () => { served.disposed = true; } }; },
+		// `hook`: the bridge gives agy's hook for its own MCP calls (approvals.ts), and the endpoint it asks.
+		serve: async answer => { served.answer = answer; return { entry: { serverUrl: 'http://127.0.0.1:1234/mcp/abc', headers: { Authorization: 'Bearer secret' } }, ...(hook ? { endpoint: { url: 'http://127.0.0.1:1234/mcp/abc', token: 'secret' } } : {}), dispose: () => { served.disposed = true; } }; },
+		...(hook ? { hook: { command: address => `run-hook ${address}` } } : {}),
+		...(texts ? { texts } : {}),
 		...(transcripts ? { transcriptOf: conversation => transcripts[conversation] } : {}),
 		...(thoughtWaitMs !== undefined ? { thoughtWaitMs } : {}),
 		...(followMs !== undefined ? { followMs } : {}),
@@ -80,7 +88,7 @@ function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, t
 	};
 	const controls = {
 		breezellTools: tools,
-		callBreezellTool: async (name, input, id) => { ran.push([name, input, id]); return name === 'ask_question' ? { text: 'The user answered: Tabs', answers: [{ question_id: 'q1', selected: ['Tabs'] }] } : name === 'memories_recall' ? { text: '2 memories', resultType: 'search', count: 2 } : { text: `${name} done` }; },
+		callBreezellTool: async (name, input, id) => { ran.push([name, input, id]); return callTool ? callTool(name, input, id) : result?.(name) ?? (name === 'ask_question' ? { text: 'The user answered: Tabs', answers: [{ question_id: 'q1', selected: ['Tabs'] }] } : name === 'memories_recall' ? { text: '2 memories', resultType: 'search', count: 2 } : { text: `${name} done` }); },
 		...(stallMs ? { stallMs } : {}),
 	};
 	const { reply, log } = recorder(approve, told);
@@ -88,13 +96,26 @@ function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, t
 	const files = { uriOf: p => `file://${p}`, textOf: async () => undefined, ...(toolPathOf ? { toolPathOf } : {}) };
 	const t = { model: 'gemini-4-hydrogen', text: 'Fix the login bug', attachments: [], cwd: '/proj', ...turn };
 	const done = agy.runAgyTurn(target, t, reply, cancel, p => p, run, files, controls);
-	return { child, started, ran, served, log, cancel, done, folders, dir, config: () => JSON.parse(readFileSync(join(folders.tools.local, '.agents', 'mcp_config.json'), 'utf8')) };
+	return { child, children, childAt, started, ran, served, log, cancel, done, folders, dir, config: () => JSON.parse(readFileSync(join(folders.tools.local, '.agents', 'mcp_config.json'), 'utf8')) };
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 /** Until agy was started and given its message (the turn writes its folder first). */
 const startedOf = async s => { for (let i = 0; i < 500 && !s.child.sent.length; i++) { await new Promise(resolve => setTimeout(resolve, 5)); } assert.ok(s.child.sent.length, 'agy started'); };
 const step = (child, s) => child.say({ event: 'step_update', step_update: { conversation_id: 'c1', ...s } });
+
+test('a Breezell without the newer tools (1.4.6991): nothing agy is told names a tool it is not offered', async () => {
+	const s = setup({ tools: [...TOOLS, ...['read_lint_errors', 'find_symbol', 'breezell_lsp_find_definition'].map(name => ({ name, inputSchema: schema }))] });
+	await startedOf(s);
+	const listed = await s.served.answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+	const told = [s.child.sent[0].message.content, ...listed.result.tools.map(t => `${t.name} ${t.description}`)].join('\n');
+	assert.match(told, /edit_file and write_to_file/);
+	assert.deepEqual(['run_script', 'delete_file_or_folder', 'rename_file_or_folder', 'update_memory', 'find_setting', 'list_user_terminals', 'read_user_terminal'].filter(name => told.includes(name)), []);
+	s.child.say({ event: 'result', result: { status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+	rmSync(s.dir, { recursive: true, force: true });
+});
 
 test('a new conversation: its arguments, the rules of the run, Breezell\'s MCP server in its own folder, and the message', async () => {
 	const s = setup({ turn: { rules: 'Indent with tabs.' } });
@@ -285,12 +306,64 @@ test('a picture attached in Breezell: saved where agy may read it, and named in 
 	rmSync(s.dir, { recursive: true, force: true });
 });
 
+test('a script of Breezell\'s tool calls: one that writes is asked about as a change, one that only reads runs, and the paths it takes are told', async () => {
+	const s = setup({ tools: [...TOOLS, { name: 'run_script', inputSchema: schema }], toolPathOf: p => p.startsWith('/mnt/c/') ? `C:\\${p.slice(7).replace(/\//g, '\\')}` : `\\\\wsl.localhost\\Ubuntu${p.replace(/\//g, '\\')}`, approve: request => request.input.explanation !== 'Not this' });
+	await startedOf(s);
+	s.child.say({ event: 'init', conversation_id: 'c1', init: { cwd: '/proj', tools: [] } });
+	const call = (id, args, stepIndex) => s.served.answer({ jsonrpc: '2.0', id, method: 'tools/call', params: { _meta: { 'antigravity.google/conversation_id': 'c1', progressToken: `0095fa79:${stepIndex}` }, name: 'run_script', arguments: args } });
+	const listed = await s.served.answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+	assert.match(listed.result.tools.find(t => t.name === 'run_script').description, /\/mnt\/c\/app\/a\.ts is C:\/app\/a\.ts, \/home\/me\/a\.ts is \/\/wsl\.localhost\/Ubuntu\/home\/me\/a\.ts\.$/);
+	assert.equal(s.config().mcpServers.breezell.tools.run_script.eager, true);
+	await call(2, { script: 'return await tools.read({ path: "a.ts" })' }, 3);
+	await call(3, { explanation: 'Rename it', script: 'await tools.edit_file({})' }, 4);
+	const refused = await call(4, { explanation: 'Not this', script: 'await tools.write_to_file({})' }, 5);
+	assert.equal(refused.result.isError, true);
+	assert.deepEqual(s.log.approvals.map(r => [r.toolId, r.kind, r.title, r.view.kind]), [['c1:4', 'edit', 'Rename it', 'script'], ['c1:5', 'edit', 'Not this', 'script']]);
+	assert.deepEqual(s.ran.map(([name, , id]) => [name, id]), [['run_script', 'c1:3'], ['run_script', 'c1:4']]);
+	s.child.say({ event: 'result', result: { status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+});
+
 test('an agy in WSL on a folder of this computer: Breezell\'s tools get the file as this computer names it', async () => {
 	const s = setup({ toolPathOf: p => p.startsWith('/mnt/c/') ? `C:\\${p.slice(7).replace(/\//g, '\\')}` : undefined });
 	await startedOf(s);
 	await s.served.answer({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'edit_file', arguments: { uri: '/mnt/c/proj/login.ts', old_string: 'a', new_string: 'b' } } });
 	assert.deepEqual(s.ran[0][1], { uri: 'C:\\proj\\login.ts', old_string: 'a', new_string: 'b' });
 	assert.equal(s.log.approvals[0].view.path, '/mnt/c/proj/login.ts', 'its row and card show the agent\'s own name of it');
+	s.child.say({ event: 'result', result: { status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('Breezell\'s tools its own model has, called by an agy in WSL: not asked about here, every file they name as this computer names it, a screenshot a picture', async () => {
+	const names = ['delete_file_or_folder', 'rename_file_or_folder', 'browser', 'db'];
+	const s = setup({ tools: [...TOOLS, ...names.map(name => ({ name, inputSchema: schema, description: `Commands of ${name}.` }))], toolPathOf: p => p.startsWith('/mnt/c/') ? `C:\\${p.slice(7).replace(/\//g, '\\')}` : undefined, result: name => name === 'browser' ? { text: 'shot', images: [{ mediaType: 'image/png', data: 'iVBO' }] } : undefined });
+	await startedOf(s);
+	const call = (id, name, args) => s.served.answer({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+	await call(1, 'delete_file_or_folder', { uri: '/mnt/c/proj/old.ts' });
+	await call(2, 'rename_file_or_folder', { old_uri: '/mnt/c/proj/a.ts', new_uri: '/mnt/c/proj/b.ts' });
+	const shot = await call(3, 'browser', { command: 'screenshot', save_to: '/mnt/c/proj/.tmp/now.png' });
+	await call(4, 'browser', { command: 'upload_file', paths: ['/mnt/c/proj/a.png', 'C:/proj/b.png'], ref: 3 });
+	await call(5, 'browser', { command: 'navigate', url: 'file:///mnt/c/proj/my%20page.html' });
+	await call(6, 'browser', { command: 'navigate', url: 'http://localhost:3000/mnt/c/x' });
+	await call(7, 'browser', { command: 'navigate', url: 'file:///C:/proj/index.html' });
+	await call(8, 'db', { command: 'query_file', uri: '/mnt/c/proj/app.db', sql: 'SELECT 1' });
+	await call(9, 'db', { command: 'create_connection', connection_name: 'Main', database: 'app', tls_ca_path: '/mnt/c/certs/ca.pem' });
+	assert.deepEqual(s.ran.map(([, input]) => input), [
+		{ uri: 'C:\\proj\\old.ts' },
+		{ old_uri: 'C:\\proj\\a.ts', new_uri: 'C:\\proj\\b.ts' },
+		{ command: 'screenshot', save_to: 'C:\\proj\\.tmp\\now.png' },
+		{ command: 'upload_file', paths: ['C:\\proj\\a.png', 'C:/proj/b.png'], ref: 3 },
+		{ command: 'navigate', url: 'C:\\proj\\my page.html' },
+		{ command: 'navigate', url: 'http://localhost:3000/mnt/c/x' },
+		{ command: 'navigate', url: 'file:///C:/proj/index.html' },
+		{ command: 'query_file', uri: 'C:\\proj\\app.db', sql: 'SELECT 1' },
+		{ command: 'create_connection', connection_name: 'Main', database: 'app', tls_ca_path: 'C:\\certs\\ca.pem' },
+	]);
+	assert.deepEqual(s.log.approvals, []);
+	assert.deepEqual(shot.result, { content: [{ type: 'text', text: 'shot' }, { type: 'image', data: 'iVBO', mimeType: 'image/png' }] });
 	s.child.say({ event: 'result', result: { status: 'SUCCESS' } });
 	s.child.end(0);
 	await s.done;
@@ -492,6 +565,168 @@ test('a session going on: told of agy\'s own MCP servers only when that changed 
 		assert.equal(told.told.get('c1'), c.mcp, label);
 		rmSync(s.dir, { recursive: true, force: true });
 	}
+});
+
+/** What the turn tells the user of calls agy refused for want of an approval (texts.ts), short for the tests. */
+const GRANT_TEXTS = { grantQuestion: 'Allow {tools}?', grantAllow: 'Allow', grantDeny: 'No', refusedByUser: 'Stopped: you did not allow {tools}.', refusedMcp: 'Stopped: {tools} needs approval.', refusedOther: 'Stopped: {actions} needs approval.' };
+/** What agy 1.5.25 gives its PreToolUse hook for a call, as the hook script passes it on. */
+const hookCall = (stepIdx, toolCall) => ({ hookEventName: 'PreToolUse', conversationId: 'c1', rootConversationId: 'c1', stepIdx, cwd: '/proj', toolCall });
+const askHook = async (s, params) => (await s.served.answer({ jsonrpc: '2.0', id: 7, method: 'breezell/agyHook', params })).result;
+
+test('agy\'s own MCP calls asked about at each call: its hook beside its MCP config, Breezell\'s approval deciding as the user\'s auto-approve is then; Breezell\'s own server\'s let be', async () => {
+	let allow = true;
+	const s = setup({ hook: true, approve: () => allow, turn: { autoApprove: { mcp: false } }, ownMcpTold: toldStore() });
+	await startedOf(s);
+	const agents = join(s.folders.tools.local, '.agents');
+	const address = join(agents, 'breezell-hook.json');
+	const [group] = JSON.parse(readFileSync(join(agents, 'hooks.json'), 'utf8'))['breezell-mcp-approval'].PreToolUse;
+	assert.deepEqual(group, { matcher: agy.AGY_HOOK_MATCHER, hooks: [{ type: 'command', command: `run-hook ${address}`, timeout: 86400 }] });
+	assert.deepEqual(JSON.parse(readFileSync(address, 'utf8')), { url: 'http://127.0.0.1:1234/mcp/abc', token: 'secret' });
+	assert.ok(!settingsOf(s).permissions.allow.includes('mcp(*)'), 'not allowed at the start: each call is asked about');
+	const content = s.child.sent[0].message.content;
+	assert.ok(content.includes(agy.OWN_MCP_ASK_NOTE) && !content.includes(OFF), 'its model told its calls are asked about, not that they are off');
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	await settle();
+
+	// A tool of one of its own servers not loaded at the start, approved: agy runs it without asking.
+	const onDemand = hookCall(5, { id: 'call_1', name: 'call_mcp_tool', args: { ServerName: 'github', ToolName: 'get_file_contents', Arguments: { path: 'a.md' } } });
+	assert.deepEqual(await askHook(s, onDemand), { decision: 'auto_approve' });
+	// A loaded one, refused: agy blocks it, and its model is told why.
+	allow = false;
+	const loaded = hookCall(6, { id: 'call_2', name: 'mcp_github_search', args: { q: 'x', toolSummary: 'Search issues' } });
+	assert.deepEqual(await askHook(s, loaded), { decision: 'deny', reason: 'The user did not allow this in Breezell.' });
+	assert.deepEqual(s.log.approvals.map(a => [a.toolId, a.name, a.kind, a.view, a.input]), [
+		['c1:5', 'mcp_github_get_file_contents', 'other', { kind: 'mcp', server: 'github', tool: 'get_file_contents' }, { path: 'a.md' }],
+		['c1:6', 'mcp_github_search', 'other', { kind: 'mcp', server: 'github', tool: 'search' }, { q: 'x' }],
+	], 'asked about on their rows as MCP tools (the kind auto-approve for MCP tools decides), without what agy adds to a call');
+	assert.deepEqual(s.log.tools.map(t => [t.id, t.status, t.view?.kind]), [['c1:5', 'running', 'mcp'], ['c1:6', 'running', 'mcp']]);
+	// Breezell's own server's calls (asked about by that server) and anything else: let be, not asked about here.
+	for (const toolCall of [{ name: 'mcp_breezell_edit_file', args: { uri: '/proj/a.ts' } }, { name: 'call_mcp_tool', args: { ServerName: 'breezell', ToolName: 'memories_recall', Arguments: {} } }, { name: 'read_file', args: { Path: '/proj/a.ts' } }]) {
+		assert.deepEqual(await askHook(s, hookCall(9, toolCall)), { decision: 'allow' }, toolCall.name);
+	}
+	assert.equal(s.log.approvals.length, 2);
+
+	// The refused call's step ends in ERROR (agy 1.5.25), and its row with it.
+	const denied = 'tool call denied by pre-tool hook: The user did not allow this in Breezell.';
+	step(s.child, { step_index: 6, state: 'ERROR', step_type: 'tool', tool_name: 'mcp_github_search', tool_info: { name: 'mcp_github_search', parameters: { q: 'x' }, error: { type: 'TOOL_ERROR', message: denied } } });
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: 'Done.' } });
+	await settle();
+	s.child.end(0);
+	assert.deepEqual(await s.done, { session: 'c1' });
+	assert.deepEqual(s.log.tools.at(-1), { id: 'c1:6', name: 'mcp_github_search', input: { q: 'x' }, status: 'error', output: denied, view: { kind: 'mcp', server: 'github', tool: 'search' } });
+	assert.deepEqual(s.log.text, [], 'nothing told of it: its model goes on');
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('a call agy refused for want of an approval and ended its turn on (no hook ran): asked in the question card; let through, the turn goes on in a program allowed it; not, the user is told why', async () => {
+	const refusal = { type: 'TOOL_ERROR', message: 'permission check failed for mcp "probe/ping": user denied permission for mcp(probe/ping)\nDo not attempt to circumvent this denial by rephrasing the command.' };
+	const ping = { ServerName: 'probe', ToolName: 'ping', Arguments: { text: 'a' } };
+	for (const [pick, silent] of [['Allow', false], ['No', false], ['Allow', true]]) {
+		const s = setup({ texts: GRANT_TEXTS, callTool: async () => ({ text: 'answered', answers: [{ question_id: 'agy_grant', selected: [pick] }] }) });
+		await startedOf(s);
+		assert.ok(!existsSync(join(s.folders.tools.local, '.agents', 'hooks.json')), 'no hook given: none written');
+		s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+		step(s.child, { step_index: 0, state: 'DONE', step_type: 'user_input' });
+		step(s.child, { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: ping } });
+		// agy names the call it refused in its step's error, or (`silent`) ends the step with nothing at all.
+		step(s.child, { step_index: 2, state: silent ? 'DONE' : 'ERROR', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: ping, ...(silent ? {} : { error: refusal }) } });
+		s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: '', denied_actions: [{ action: 'mcp', display_name: 'McpTool' }] } });
+		await settle();
+		s.child.end(0);
+		const second = s.childAt(1);
+		if (pick === 'Allow') {
+			for (let i = 0; i < 500 && !second.sent.length; i++) {
+				await later(5);
+			}
+			const { args } = s.started[1];
+			assert.deepEqual(args.slice(args.indexOf('--conversation'), args.indexOf('--conversation') + 2), ['--conversation', 'c1']);
+			assert.ok(JSON.parse(args[args.indexOf('--settings') + 1]).permissions.allow.includes('mcp(probe/ping)'), 'its program allowed it');
+			assert.match(second.sent[0].message.content, /^The user allowed mcp\(probe\/ping\) in Breezell\. Call it again and go on/);
+			second.say({ event: 'init', conversation_id: 'c1', init: {} });
+			step(second, { step_index: 4, state: 'DONE', step_type: 'agent_response', text_delta: 'pong' });
+			second.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: 'pong' } });
+			await settle();
+			second.end(0);
+			assert.deepEqual(await s.done, { session: 'c1' });
+			assert.deepEqual(s.log.text, ['pong']);
+		} else {
+			assert.deepEqual(await s.done, { session: 'c1' });
+			assert.equal(s.started.length, 1, 'no program goes on');
+			assert.deepEqual(s.log.text, ['\n\nStopped: you did not allow `probe/ping`.\n']);
+		}
+		assert.deepEqual(s.ran.map(([name, input, id]) => [name, input.questions.map(q => [q.question, q.options.map(o => o.label)]), id]), [['ask_question', [['Allow `probe/ping`?', ['Allow', 'No']]], 'c1:grant-1']], `${pick} ${silent}`);
+		const row = s.log.tools.filter(t => t.id === 'c1:2').at(-1);
+		assert.deepEqual([row.status, silent ? row.output : undefined], ['error', silent ? agy.AGY_NOT_RUN : undefined], 'its row ends as failed');
+		rmSync(s.dir, { recursive: true, force: true });
+	}
+});
+
+test('a call agy refused so with no question card to ask in (a teammate): the user is told why it stopped, and what else it refused', async () => {
+	const s = setup({ texts: GRANT_TEXTS, turn: { teammate: true } });
+	await startedOf(s);
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	step(s.child, { step_index: 2, state: 'ERROR', step_type: 'tool', tool_name: 'mcp_probe_ping', tool_info: { name: 'mcp_probe_ping', parameters: { text: 'a' }, error: { type: 'TOOL_ERROR', message: 'permission check failed for mcp "probe/ping": user denied permission for mcp(probe/ping)' } } });
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: '', denied_actions: [{ action: 'mcp', display_name: 'McpTool' }, { action: 'read_file', display_name: 'ReadFile' }] } });
+	await settle();
+	s.child.end(0);
+	assert.deepEqual(await s.done, { session: 'c1' });
+	assert.deepEqual(s.ran, [], 'nothing asked');
+	assert.deepEqual(s.log.text, ['\n\nStopped: `probe/ping` needs approval.\n\nStopped: `read_file` needs approval.\n']);
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('the hook\'s command as agy\'s shell runs it, its matcher, and what agy says of a call it refused', () => {
+	assert.equal(agy.agyHookCommand({ shell: 'sh', exec: '/opt/Breezell/breezell', script: '/home/u/it\'s/agy-hook.cjs', address: '/tmp/a.json' }), 'ELECTRON_RUN_AS_NODE=1 \'/opt/Breezell/breezell\' \'/home/u/it\'\\\'\'s/agy-hook.cjs\' \'/tmp/a.json\'');
+	assert.equal(agy.agyHookCommand({ shell: 'sh', exec: '/mnt/c/B/Breezell.exe', script: 'C:\\Users\\u\\agy-hook.cjs', address: 'C:\\x\\a.json', wsl: true }), 'WSLENV=ELECTRON_RUN_AS_NODE ELECTRON_RUN_AS_NODE=1 \'/mnt/c/B/Breezell.exe\' \'C:\\Users\\u\\agy-hook.cjs\' \'C:\\x\\a.json\'');
+	assert.equal(agy.agyHookCommand({ shell: 'cmd', exec: 'C:\\Program Files\\Breezell\\Breezell.exe', script: 'C:\\s\\agy-hook.cjs', address: 'C:\\x\\a.json' }), 'set "ELECTRON_RUN_AS_NODE=1" && "C:\\Program Files\\Breezell\\Breezell.exe" "C:\\s\\agy-hook.cjs" "C:\\x\\a.json"');
+	// As agy's (Go) regular expressions match a tool's name, the whole of it.
+	const whole = new RegExp(`^(?:${agy.AGY_HOOK_MATCHER})$`);
+	for (const name of ['call_mcp_tool', 'mcp_github_search', 'mcp_b_x', 'mcp_bree_x', 'mcp_breezellx_y']) {
+		assert.ok(whole.test(name), name);
+	}
+	for (const name of ['mcp_breezell_edit_file', 'mcp_breezell_github__search_issues', 'read_file', 'run_command']) {
+		assert.ok(!whole.test(name), name);
+	}
+	assert.deepEqual(agy.agyRefusalOf('permission check failed for mcp "probe/ping": user denied permission for mcp(probe/ping)\nDo not attempt it.'), { kind: 'mcp', target: 'probe/ping' });
+	assert.equal(agy.agyRefusalOf('tool call denied by pre-tool hook: no'), undefined);
+	assert.equal(agy.agyRefusalOf(undefined), undefined);
+	assert.equal(agy.agyMcpCallOf({ toolCall: { name: 'read_file', args: {} } }), undefined);
+	assert.deepEqual(agy.agyMcpCallOf({ toolCall: { name: 'mcp_breezell_edit_file', args: { uri: '/a' } } }), { name: 'mcp_breezell_edit_file', input: { uri: '/a' } }, 'Breezell\'s own: not one of agy\'s own servers\'');
+});
+
+test('the hook script: what agy gives it goes to Breezell, and the decision comes back; Breezell not reachable, or no address, is a refusal', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'agent-bridge-agyhook-'));
+	const script = join(dir, 'agy-hook.cjs');
+	writeFileSync(script, agy.AGY_HOOK_SCRIPT);
+	const got = [];
+	const server = http.createServer((req, res) => {
+		let body = '';
+		req.on('data', d => { body += d; });
+		req.on('end', () => {
+			got.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(body) });
+			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { decision: 'auto_approve' } }));
+		});
+	});
+	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+	const address = join(dir, 'a.json');
+	writeFileSync(address, JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/mcp/abc`, token: 'secret' }));
+	const runHook = (file, input) => new Promise((resolve, reject) => {
+		const p = spawn(process.execPath, [script, file]);
+		let out = '';
+		p.stdout.on('data', d => { out += d; });
+		p.on('error', reject);
+		p.on('close', code => resolve({ code, answer: JSON.parse(out) }));
+		p.stdin.end(JSON.stringify(input));
+	});
+	const payload = hookCall(5, { name: 'call_mcp_tool', args: { ServerName: 'github', ToolName: 'x', Arguments: {} } });
+	assert.deepEqual(await runHook(address, payload), { code: 0, answer: { decision: 'auto_approve' } });
+	assert.deepEqual(got, [{ path: '/mcp/abc', auth: 'Bearer secret', body: { jsonrpc: '2.0', id: 1, method: 'breezell/agyHook', params: payload } }]);
+	await new Promise(resolve => server.close(resolve));
+	for (const file of [address, join(dir, 'none.json')]) {
+		const { code, answer } = await runHook(file, payload);
+		assert.deepEqual([code, answer.decision], [0, 'deny'], file);
+	}
+	rmSync(dir, { recursive: true, force: true });
 });
 
 test('a Breezell that does not take a thought told after: none of it, and agy\'s transcript is not read', async () => {

@@ -11,12 +11,12 @@ import * as path from 'node:path';
 import type { Target } from '../../core/cli';
 import { withoutArg, type KeptProcess } from '../../core/keepAlive';
 import { AgentChild, AgentProcess, type ChildListener } from '../../core/process';
-import { BREEZELL_MCP_SERVER, UNASKED_BREEZELL_TOOLS, createBreezellToolHost, mcpToolViews } from '../../core/tools';
+import { BREEZELL_MCP_SERVER, UNASKED_BREEZELL_TOOLS, breezellToolUnasked, createBreezellToolHost, mcpToolViews } from '../../core/tools';
 import { attachedOutside, EFFORTS, firstLine, planCardOf, PLAN_SHOWN, promptOf, rulesTextOf, sentWithMessage, type Cancel, type ContextParts, type ModelUsage, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
 import { addUsage, hasTokens, tokenCount } from '../../core/usage';
 import { memoriesViewOf, withUri, type ToolView } from '../../core/views';
 import { contextOfReport, contextPartsOf, contextWindowOf, rememberContextWindows, requestRows, requestUsageOf, turnUsageOf, usageSince } from './tokens';
-import { BREEZELL_EDIT_TOOL, BREEZELL_TERMINAL_TOOL, BREEZELL_WRITE_TOOL, isSubagentTool, partialInput, UNSHOWN_TOOLS, viewOfResult, viewOfUse as ownViewOfUse, viewOfWrite } from './views';
+import { BREEZELL_EDIT_TOOL, BREEZELL_SCRIPT_TOOL, BREEZELL_TERMINAL_TOOL, BREEZELL_WRITE_TOOL, isSubagentTool, partialInput, UNSHOWN_TOOLS, viewOfResult, viewOfUse as ownViewOfUse, viewOfWrite } from './views';
 
 /**
  * Claude Code's own tools that Breezell's take over when offered: its shell (Bash, and Monitor, which runs commands
@@ -45,12 +45,22 @@ const STOP_TASK = 'breezell-stop-task';
 /** The request id of a turn's question of what its context holds (get_context_usage). */
 const CONTEXT_ASK = 'breezell-context';
 
+/** A subagent's task (task_started): what stop_task names, whether it works in the background, how it ended. */
+type TaskState = { id: string; stopped: boolean; background: boolean; ended: boolean; status?: unknown; summary?: string };
+/** A tool call by its id, for the results and progress that name only the id. */
+type CallState = { name: string; input?: Record<string, unknown>; parent?: string; hidden: boolean; async?: boolean };
+/**
+ * What a turn ended for a new message leaves its program with (handOver.ts), for the next turn to go on: its subagents'
+ * tasks and calls (theirs and the calls they make), the calls whose model was told, and whether its model answers now.
+ */
+export type ClaudeHandedState = { readonly tasks: [string, TaskState][]; readonly tools: [string, CallState][]; readonly modelTold: string[]; leadAnswering: boolean };
+
 /** Which of Breezell's auto-approve settings decides a tool of Claude Code's. */
 export function toolKind(name: string): 'edit' | 'command' | 'other' {
 	if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) {
 		return 'edit';
 	}
-	if (name === BREEZELL_EDIT_TOOL || name === BREEZELL_WRITE_TOOL) {
+	if (name === BREEZELL_EDIT_TOOL || name === BREEZELL_WRITE_TOOL || name === BREEZELL_SCRIPT_TOOL) {
 		return 'edit';
 	}
 	return /^(Bash|BashOutput|KillShell|KillBash)$/.test(name) || name === BREEZELL_TERMINAL_TOOL ? 'command' : 'other';
@@ -67,7 +77,7 @@ export function toolTitle(name: string, input: Record<string, unknown> | undefin
 		case 'WebFetch': return firstLine(i.url);
 		case 'WebSearch': return firstLine(i.query);
 		case 'Task': case 'Agent': return firstLine(i.description);
-		default: return firstLine(i.description) ?? firstLine(i.file_path) ?? firstLine(i.command);
+		default: return firstLine(i.description) ?? firstLine(i.file_path) ?? firstLine(i.command) ?? firstLine(i.explanation);
 	}
 }
 
@@ -92,13 +102,37 @@ const THINKING_DISPLAY = ['--thinking-display', 'summarized'];
 const refusedThinkingDisplay = new Set<string>();
 const installKey = (target: Target) => `${target.where}\0${target.path}`;
 
+/** A request of Breezell's own leaves no session among the user's. */
+const ONCE_ARGS = ['--no-session-persistence'];
+/**
+ * One answered from its text alone: none of Claude Code's tools, MCP servers and skills, and a system prompt of a line in
+ * place of its own, each of which is sent with every request otherwise. No spaces, quotes or empty arguments: a
+ * Windows .cmd is started through cmd.exe.
+ */
+const TEXT_ONLY_ARGS = ['--tools=', '--strict-mcp-config', '--disable-slash-commands', '--system-prompt=Answer-the-message.'];
+/**
+ * And none of the user's hooks, CLAUDE.md files, plugins and memories of Claude Code's own: the sign-in and settings stay.
+ * Nor is it kept in the model's prompt cache: it is asked once, nothing reads it back, and Claude Code keeps what it sends
+ * for an hour, at twice the price of the input.
+ */
+const TEXT_ONLY_ENV: Readonly<Record<string, string>> = { CLAUDE_CODE_SAFE_MODE: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', DISABLE_PROMPT_CACHING: '1' };
+/** The flags of those that installs (by where and path) refused: one does without them from then, as with THINKING_DISPLAY. */
+const refusedOnce = new Map<string, Set<string>>();
+const flagOf = (arg: string) => arg.split('=')[0];
+export function onceArgs(turn: Pick<Turn, 'once'>, refused?: ReadonlySet<string>): string[] {
+	return turn.once ? [...ONCE_ARGS, ...(turn.once.textOnly ? TEXT_ONLY_ARGS : [])].filter(arg => !refused?.has(flagOf(arg))) : [];
+}
+/** Whether an install keeps a session of a request of Breezell's own all the same (it refused the flag). */
+export const keepsOnceSession = (target: Target): boolean => refusedOnce.get(installKey(target))?.has(ONCE_ARGS[0]) === true;
+
 /** The user message Claude Code gets: the prompt, and the pictures and PDFs attached in Breezell as blocks of their own. */
-export function contentOf(turn: Turn, pathFor: (path: string) => string): string | unknown[] {
+export function contentOf(turn: Turn, pathFor: (path: string) => string, pluginModeTold?: string): string | unknown[] {
 	// Breezell's Manual compress: Claude Code's own command, alone.
 	if (turn.compact) {
 		return '/compact';
 	}
-	const prompt = promptOf(turn, pathFor);
+	// Breezell's plugin mode, in the message (it can change within the session): once, and again only when it changed.
+	const prompt = promptOf(turn, pathFor, { pluginModeTold });
 	const media = turn.continuing ? [] : sentWithMessage(turn.attachments);
 	if (!media.length) {
 		return prompt;
@@ -188,6 +222,11 @@ export function answersOf(input: unknown, card: NonNullable<ReturnType<typeof qu
 }
 
 /** What a new session's system prompt gets of the user's Breezell rules. */
+/**
+ * Told in its system prompt while the user's Stop leaves subagents working (Turn.keepSubagentsOnStop): a subagent its
+ * call waits for is part of the answer Stop ends, one in the background is not.
+ */
+export const BACKGROUND_SUBAGENTS_NOTE = 'Whenever you start a subagent with the Agent tool, set run_in_background: true, also when you need its result: you are told its report when it ends, and you go on from there. In Breezell the user\'s Stop ends only your own answer: subagents in the background keep working, while a subagent you wait for in the foreground is stopped with your answer.';
 export function rulesPromptOf(rules: string): string {
 	return `# The user's rules from Breezell\n\n${rulesTextOf(rules, 'CLAUDE.md')}\n`;
 }
@@ -261,26 +300,38 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 		...turnArgs(turn, !refusedThinkingDisplay.has(installKey(target))),
 		...(allowed.length ? ['--allowedTools', allowed.join(',')] : []),
 		...(replaced.length ? ['--disallowedTools', replaced.join(',')] : []),
+		...onceArgs(turn, refusedOnce.get(installKey(target))),
 	];
 	// Only Breezell's MCP servers (and this plugin's): Claude Code's own are left out when the user said so.
-	const strict = controls?.ownMcpServers === false ? ['--strict-mcp-config'] : [];
-	const env = controls?.subagentsFollowModel ? followingSubagentsEnv(turn) : undefined;
+	const strict = controls?.ownMcpServers === false && !args.includes('--strict-mcp-config') ? ['--strict-mcp-config'] : [];
+	const following = controls?.subagentsFollowModel ? followingSubagentsEnv(turn) : undefined;
+	const env = turn.once?.textOnly ? { ...following, ...TEXT_ONLY_ENV } : following;
 	// Its program kept between this conversation's turns: the kept one, when it was started just so (its session aside).
 	const keep = controls?.keepAlive?.pool.enabled ? controls.keepAlive : undefined;
 	const key = JSON.stringify({ args: [...withoutArg(args, '--resume'), ...strict], cwd: turn.cwd ?? '', env: env ?? {}, tools: host.listTools() });
-	const taken = keep ? await keep.pool.take(keep.conversation, key, turn.session, turn.session ? keep.recordOf?.(turn.session) : undefined) : undefined;
+	// Its program left by the last turn, which ended for this message with subagents still at work in it: this turn goes
+	// on there, whatever it would start a program with (ending it would end them).
+	const handedOver = controls?.handedOver;
+	const takenOver = handedOver ? handedOver.pool.take<ClaudeHandedState>(handedOver.conversation, turn.session) : undefined;
+	const taken = keep && !takenOver ? await keep.pool.take(keep.conversation, key, turn.session, turn.session ? keep.recordOf?.(turn.session) : undefined) : undefined;
 	let agent: AgentChild;
 	let kept: KeptProcess | undefined;
 	// A new session's rules from Breezell, in its system prompt: through a file (a command line has a length limit), gone once read.
-	const rulesFile = !taken?.kept && !turn.session && turn.rules?.trim() ? path.join(os.tmpdir(), `breezell-rules-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`) : undefined;
+	// With them, or alone in a program started now, that its subagents go to the background (Turn.keepSubagentsOnStop).
+	const rulesText = !turn.session && turn.rules?.trim() ? rulesPromptOf(turn.rules) : '';
+	const systemText = [rulesText, turn.keepSubagentsOnStop && !turn.teammate ? BACKGROUND_SUBAGENTS_NOTE : ''].filter(Boolean).join('\n\n');
+	const rulesFile = !taken?.kept && !takenOver && systemText ? path.join(os.tmpdir(), `breezell-rules-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`) : undefined;
 	const dropRulesFile = () => { if (rulesFile) { try { fs.rmSync(rulesFile, { force: true }); } catch { /* already gone */ } } };
-	if (taken?.kept) {
+	if (takenOver) {
+		agent = takenOver.agent;
+		kept = takenOver.kept?.process;
+	} else if (taken?.kept) {
 		kept = taken.kept;
 		agent = kept.agent;
 	} else {
 		try {
 			if (rulesFile) {
-				fs.writeFileSync(rulesFile, rulesPromptOf(turn.rules!), 'utf8');
+				fs.writeFileSync(rulesFile, systemText, 'utf8');
 			}
 			agent = new AgentChild(target.start([...args, ...(rulesFile ? ['--append-system-prompt-file', pathFor(rulesFile)] : []), ...strict], turn.cwd, env));
 		} catch (error) {
@@ -293,7 +344,7 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 			kept = keep.pool.adopt(keep.conversation, candidate) ? candidate : undefined;
 		}
 	}
-	const started = !taken?.kept;
+	const started = !taken?.kept && !takenOver;
 	return new Promise((resolve, reject) => {
 		// Only a session Claude Code itself names: one it could not go on with (removed, say) is not echoed back.
 		let session: string | undefined;
@@ -340,13 +391,13 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 			stall: { ms: stallMs, counts: () => streaming, onStall: () => { error = `No answer from the model for ${Math.round(stallMs / 1000)} s.`; apiError = 'stalled'; } },
 		});
 		/** Tool calls by id, for the results and progress that name only the id: hidden ones are not told at all. */
-		const tools = new Map<string, { name: string; input?: Record<string, unknown>; parent?: string; hidden: boolean; async?: boolean }>();
+		const tools = new Map<string, CallState>();
 		const told = (id: string, name: string, input: Record<string, unknown> | undefined, parent: string | undefined) => ({ id, name, ...(toolTitle(name, input) ? { title: toolTitle(name, input) } : {}), ...(input ? { input } : {}), ...(parent ? { parent } : {}) });
 		/**
 		 * Subagents (Agent calls) by their calls' ids: Claude Code's task for each (task_started), whether it works in
 		 * the background (its call returns at once: its end comes as task_notification), stopped, or over.
 		 */
-		const tasks = new Map<string, { id: string; stopped: boolean; background: boolean; ended: boolean; status?: unknown; summary?: string }>();
+		const tasks = new Map<string, TaskState>();
 		/** A background subagent's call at its end (task_notification): done with its report, failed, or stopped. */
 		const endAsync = (callId: string, call: { name: string; input?: Record<string, unknown>; parent?: string; async?: boolean }, task: { stopped: boolean; status?: unknown; summary?: string }) => {
 			const view = viewOfUse(call.name, call.input);
@@ -391,8 +442,65 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 				before.called = true;
 			}
 		};
+		/** A new message came while its subagents worked (controls.handOver): the turn ends at its next result, they go on. */
+		let handing = false;
+		/**
+		 * The user's Stop that keeps subagents working (controls.handOver 'stop'): the lead's answer is over, and the turn
+		 * goes on only for its subagents in the background (their calls, approvals and ends), its model kept from answering
+		 * by itself; it ends once they have.
+		 */
+		let lingering = false;
+		/** An answer of its model's own while lingering is being interrupted (until its result). */
+		let holding = false;
+		/** What the program said while it waited for this turn (handOver.ts), told now: its results are not this turn's end. */
+		let replaying = false;
+		/** Its model was answering by itself when this turn took the program (a subagent's end came): that answer's result is not this turn's. */
+		let resultsToSkip = 0;
+		if (takenOver) {
+			for (const [id, task] of takenOver.state.tasks) {
+				tasks.set(id, { ...task });
+			}
+			for (const [id, call] of takenOver.state.tools) {
+				tools.set(id, { ...call });
+			}
+			for (const id of takenOver.state.modelTold) {
+				modelTold.add(id);
+			}
+			session = takenOver.session;
+		}
 		const write = (message: unknown) => proc.write(message);
 		if (controls) {
+			controls.handOver = reason => {
+				const inBackground = [...tasks.values()].some(task => task.background && !task.ended);
+				if (settled || handing || turn.compact || token.isCancellationRequested || proc.stopAsked || !inBackground) {
+					return false;
+				}
+				if (reason === 'stop') {
+					if (lingering) {
+						return true;
+					}
+					lingering = true;
+					// Its model still answers: that answer stops; its subagents in the background are not part of it.
+					if (!resultWhileBusy) {
+						holding = true;
+						write({ type: 'control_request', request_id: `breezell-stop-${nextRequest++}`, request: { subtype: 'interrupt' } });
+					}
+					return true;
+				}
+				if (!controls.handedOver) {
+					return false;
+				}
+				handing = true;
+				lingering = false;
+				if (resultWhileBusy) {
+					handOverNow();
+				} else {
+					// Its model still answers: that answer stops (as a new message stops Breezell's own); its input stays open, and
+					// the turn ends at the result that follows. Its subagents in the background are not part of that answer.
+					write({ type: 'control_request', request_id: `breezell-handover-${nextRequest++}`, request: { subtype: 'interrupt' } });
+				}
+				return true;
+			};
 			controls.stopSubagent = toolId => {
 				const task = tasks.get(toolId);
 				if (!task || token.isCancellationRequested) {
@@ -418,6 +526,15 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 			}
 			if ((message.type === 'user' || message.type === 'assistant') && !subagent && typeof message.uuid === 'string') {
 				entry = message.uuid;
+			}
+			// Lingering after the user's Stop: what its model says by itself (a subagent's end came) is not shown, and the
+			// answer is interrupted at once; that end stays in its session, for the conversation's next turn.
+			if (lingering && !subagent && (message.type === 'stream_event' || message.type === 'assistant')) {
+				if (!holding) {
+					holding = true;
+					write({ type: 'control_request', request_id: `breezell-stop-hold-${nextRequest++}`, request: { subtype: 'interrupt' } });
+				}
+				return;
 			}
 			switch (message.type) {
 				case 'system': {
@@ -686,6 +803,11 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 						answer(requestId, true, request.input);
 						return;
 					}
+					// A script of Breezell's tools that only reads and searches: as they are, without asking.
+					if (name === BREEZELL_SCRIPT_TOOL && breezellToolUnasked('run_script', request.input)) {
+						answer(requestId, true, request.input);
+						return;
+					}
 					// Its questions to the user: Breezell's question card, never answered for the user (auto-approve or not).
 					const card = name === 'AskUserQuestion' && controls?.callBreezellTool && controls.breezellTools?.some(tool => tool.name === 'ask_question') ? questionCardOf(request.input) : undefined;
 					if (card) {
@@ -721,7 +843,9 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 					return;
 				}
 				case 'result': {
-					gotResult = true;
+					if (!replaying) {
+						gotResult = true;
+					}
 					// Breezell's Manual compress: after /compact, /context says how much the context takes now (no model request).
 					if (turn.compact && sizeAsked) {
 						const size = contextOfReport(message.result);
@@ -742,7 +866,10 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 						usageSince(message.modelUsage, usageTold);
 					}
 					if (resultSession) {
-						controls?.usageTotals?.keep(resultSession, Object.fromEntries(usageTold));
+						// One of Breezell's own requests is no conversation: its total would only push one's out.
+						if (!turn.once) {
+							controls?.usageTotals?.keep(resultSession, Object.fromEntries(usageTold));
+						}
 					}
 					rememberContextWindows(message.modelUsage);
 					const usage = message.modelUsage as Record<string, { contextWindow?: unknown }> | undefined;
@@ -756,6 +883,30 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 					}
 					if (typeof message.session_id === 'string') {
 						session = message.session_id;
+					}
+					// Told while no turn listened (its model going on after a subagent ended), or the end of the answer it was giving
+					// when this turn took its program: what it used is this turn's to tell, its end is not this turn's.
+					if (replaying) {
+						return;
+					}
+					if (resultsToSkip > 0) {
+						resultsToSkip--;
+						return;
+					}
+					// Ended for a new message (controls.handOver): what the stopped answer ends with is no error, its subagents go on.
+					if (handing) {
+						handOverNow();
+						return;
+					}
+					// Lingering after the user's Stop: the answer interrupted ends with no error; the turn ends once its subagents have.
+					if (lingering) {
+						holding = false;
+						if (tasksRunning()) {
+							resultWhileBusy = true;
+						} else {
+							endTurn();
+						}
+						return;
 					}
 					// Stopped as stalled: what the interruption ends with is not the error.
 					if (!proc.stalled && (message.is_error || (typeof message.subtype === 'string' && message.subtype !== 'success'))) {
@@ -811,6 +962,13 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 					runTurn(target, turn, reply, token, pathFor, files, controls).then(resolve, reject);
 					return;
 				}
+				// Likewise an install without one of the flags of a request of Breezell's own.
+				const refusedFlag = !gotResult && !session && code !== 0 && !token.isCancellationRequested ? /unknown option '(--[a-z-]+)/.exec(proc.stderr)?.[1] : undefined;
+				if (refusedFlag && onceArgs(turn, refusedOnce.get(installKey(target))).some(arg => flagOf(arg) === refusedFlag)) {
+					refusedOnce.set(installKey(target), new Set([...refusedOnce.get(installKey(target)) ?? [], refusedFlag]));
+					runTurn(target, turn, reply, token, pathFor, files, controls).then(resolve, reject);
+					return;
+				}
 				if (!gotResult && !token.isCancellationRequested && code !== 0) {
 					error = error ?? proc.exitError('Claude Code', code);
 				}
@@ -843,16 +1001,76 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 			const record = kept!.session ? keep!.recordOf?.(kept!.session) : undefined;
 			void keep!.pool.release(keep!.conversation, kept!, record).then(() => resolve(outcome()), () => resolve(outcome()));
 		}
+		/**
+		 * A new message came while its subagents worked: the turn ends, its program's input open and its subagents at work,
+		 * the program left for the conversation's next turn (handOver.ts), which tells their steps and ends.
+		 */
+		function handOverNow(): void {
+			if (quietClose) {
+				clearTimeout(quietClose);
+				quietClose = undefined;
+			}
+			if (settled || !controls?.handedOver) {
+				return;
+			}
+			settled = true;
+			agent.unlisten(listener);
+			proc.dispose();
+			dropRulesFile();
+			const working = [...tasks].filter(([, task]) => task.background && !task.ended).map(([callId]) => callId);
+			const workingIds = new Set(working);
+			// What still runs in it, as the program tells it from now on: its tasks, and its model when it answers by itself.
+			const running = new Set([...tasks.values()].filter(task => !task.ended).map(task => task.id));
+			const state: ClaudeHandedState = {
+				tasks: [...tasks].filter(([callId]) => workingIds.has(callId)),
+				tools: [...tools].filter(([id, call]) => workingIds.has(id) || (call.parent !== undefined && workingIds.has(call.parent))),
+				modelTold: [...modelTold].filter(id => workingIds.has(id)),
+				leadAnswering: false,
+			};
+			const keptHere = kept && keep && keep.pool.holds(keep.conversation, kept) ? { pool: keep.pool, process: kept } : undefined;
+			controls.handedOver.pool.put<ClaudeHandedState>(controls.handedOver.conversation, {
+				agent,
+				...(keptHere ? { kept: keptHere } : {}),
+				session,
+				state,
+				busy: message => {
+					if (message?.type === 'system' && message.subtype === 'task_started' && typeof message.task_id === 'string') {
+						running.add(message.task_id);
+					} else if (message?.type === 'system' && message.subtype === 'task_notification') {
+						running.delete(String(message.task_id));
+					} else if (message && (message.type === 'stream_event' || message.type === 'assistant') && !message.parent_tool_use_id) {
+						state.leadAnswering = true;
+					} else if (message?.type === 'result') {
+						state.leadAnswering = false;
+					}
+					return running.size > 0 || state.leadAnswering;
+				},
+			});
+			resolve({ ...(session ? { session } : {}), ...(entry ? { entry } : {}), ...(working.length ? { working } : {}) });
+		}
 		agent.listen(listener);
+		// What its program said while it waited for this turn: told first, as it came (a subagent's steps and end, its
+		// model going on after it); then this turn's message.
+		if (takenOver) {
+			replaying = true;
+			try {
+				for (const said of takenOver.said) {
+					handle(said);
+				}
+			} finally {
+				replaying = false;
+			}
+			resultsToSkip = takenOver.state.leadAnswering ? 1 : 0;
+		}
 		// Breezell's tools, through the MCP server this plugin hosts here (named before the first message, as the SDK
 		// does): once a program, which keeps them.
 		if (started && host.names.length) {
 			write({ type: 'control_request', request_id: `breezell-init-${nextRequest++}`, request: { subtype: 'initialize', sdkMcpServers: [BREEZELL_MCP_SERVER] } });
 		}
-		write({ type: 'user', message: { role: 'user', content: contentOf(turn, pathFor) }, parent_tool_use_id: null });
+		write({ type: 'user', message: { role: 'user', content: contentOf(turn, pathFor, controls?.pluginModeTold) }, parent_tool_use_id: null });
 		// What its context holds besides the conversation, as its /context counts it: no model request, and asked
 		// beside the message, so the turn waits for nothing (its system prompt, tools and rules stay as they are).
-		if (reply.usage && !turn.compact) {
+		if (reply.usage && !turn.compact && !turn.once) {
 			write({ type: 'control_request', request_id: `${CONTEXT_ASK}-${nextRequest++}`, request: { subtype: 'get_context_usage' } });
 		}
 	});

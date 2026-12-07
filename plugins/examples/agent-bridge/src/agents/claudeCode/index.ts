@@ -9,4 +9,4 @@ export * from './turn';
 export * from './models';
 export * from './tokens';
 export { BREEZELL_MCP_SERVER, SERVER_AWAIT_MAX_MS, awaitInputOf, mcpToolNameOf, terminalInputOf } from '../../core/tools';
-export { EFFORTS, STOP_GRACE_MS, planCardOf, PLAN_SHOWN, promptOf, type Attachment, type Cancel, type Effort, type ModelUsage, type Reply, type Turn, type TurnControls, type TurnFiles, type Usage } from '../../core/turn';
+export { EFFORTS, STOP_GRACE_MS, planCardOf, PLAN_SHOWN, pluginModeNoteOf, pluginModeToldOf, promptOf, type Attachment, type Cancel, type Effort, type ModelUsage, type Reply, type Turn, type TurnControls, type TurnFiles, type Usage } from '../../core/turn';

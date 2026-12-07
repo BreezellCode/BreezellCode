@@ -366,6 +366,14 @@ declare module 'vscode' {
 			 */
 			readonly mode?: 'agent' | 'plan' | 'analyze' | 'chat';
 			/**
+			 * A mode a Breezell plugin added that the user picked for this conversation (Breezell newer than 1.4.697): its
+			 * `instructions` are what Breezell's own model is told while it is picked, and `mode` is the mode it stands on
+			 * (its tools and limits are that mode's, as above). It comes with every turn while the conversation is in it, and
+			 * is absent once it is not: tell the agent's session the instructions as the mode it works in, once, and again
+			 * only when they changed (or the mode ended) since it was told.
+			 */
+			readonly pluginMode?: AgentPluginMode;
+			/**
 			 * The user chose Manual compress (Breezell newer than 1.4.65): compress the agent's context in `session` now, as
 			 * it compresses its own. `text` is empty; say how it went with `reply.compaction`.
 			 */
@@ -376,6 +384,36 @@ declare module 'vscode' {
 			 * cannot ask the user lets those run only when this says so; absent (an older Breezell): it does not.
 			 */
 			readonly autoApprove?: { readonly mcp: boolean };
+			/**
+			 * The conversation is a teammate in one of Breezell's Teams (Breezell newer than 1.4.694): it works on its part of
+			 * the lead's task, and its last reply is its report to the lead. Turn the agent's own subagents and its questions
+			 * to the user off in such a turn, as Breezell's own teammates have none: only the lead talks to the user. Breezell
+			 * offers no `ask_question` then, refuses the agent's own questions, and shows a subagent's calls as the teammate's.
+			 */
+			readonly teammate?: true;
+			/**
+			 * The user's Stop ends only this conversation's turn, not its subagents (Box ▸ Feature options ▸ Subagents, off by
+			 * default; Breezell newer than 1.4.699): start the agent's subagents in the background where it can, and when Stop
+			 * comes with some at work, Breezell asks `handOver(conversationId, 'stop')` first.
+			 */
+			readonly keepSubagentsOnStop?: true;
+			/**
+			 * One request of Breezell's own (a title, a memory, a commit message), no message of a conversation (Breezell newer
+			 * than 1.4.6991): nothing goes on from it, so keep no session of it and no program for it. `textOnly`: it is answered
+			 * from `text` alone; turn the agent's tools, project instructions, hooks and MCP servers off where it can.
+			 */
+			readonly once?: { readonly textOnly?: true };
+		}
+
+		/** A Breezell plugin's mode a turn is in (AgentTurn.pluginMode). */
+		export interface AgentPluginMode {
+			/** The mode's id in its plugin's package.json. */
+			readonly id: string;
+			/** The name of the plugin that added it. */
+			readonly plugin: string;
+			readonly title: string;
+			/** What the mode asks while it is picked. */
+			readonly instructions: string;
 		}
 
 		export interface AgentHistoryEntry {
@@ -413,6 +451,8 @@ declare module 'vscode' {
 			| { readonly kind: 'edit'; readonly path: string; readonly uri?: string; readonly edits?: readonly AgentToolEdit[] }
 			| { readonly kind: 'create'; readonly path: string; readonly uri?: string; readonly content?: string }
 			| { readonly kind: 'command'; readonly command: string; readonly description?: string; readonly background?: boolean; readonly output?: string }
+			/** A script of Breezell's own tool calls (`callBreezellTool('run_script', …)`): its source, and what it is for (Breezell newer than 1.4.6991). */
+			| { readonly kind: 'script'; readonly script: string; readonly description?: string }
 			| { readonly kind: 'search'; readonly query: string; readonly path?: string }
 			| { readonly kind: 'files'; readonly pattern: string; readonly files?: readonly string[] }
 			| { readonly kind: 'list'; readonly path: string; readonly uri?: string }
@@ -438,6 +478,7 @@ declare module 'vscode' {
 			 */
 			readonly mcpServer?: string;
 			readonly mcpTool?: string;
+			/** What it does: an MCP server's tool, and one of Breezell's made for the turn's mode (`browser`, `db`: what each `command` takes). */
 			readonly description?: string;
 			/**
 			 * Load it at the agent's start, not behind a tool search of its own (Breezell newer than 1.4.697): the rules
@@ -454,6 +495,8 @@ declare module 'vscode' {
 			readonly count?: number;
 			/** `ask_question`: what the user picked for each question (the options' labels, or their own words); empty: skipped (Breezell newer than 1.4.65). */
 			readonly answers?: readonly { readonly question_id: string; readonly selected: readonly string[] }[];
+			/** Pictures for the agent's model beside the text (`browser` screenshot), base64 (Breezell newer than 1.4.6991). */
+			readonly images?: readonly { readonly mediaType: string; readonly data: string }[];
 		}
 
 		/** One replacement in a file, as Breezell's edit card draws it. */
@@ -547,9 +590,13 @@ declare module 'vscode' {
 			/**
 			 * Breezell's own tools the agent may call in this turn (now: `memories_recall`, the user's memories as Breezell's own model looks them up;
 			 * `run_terminal_cmd`, a command in Breezell's terminal; `await`, waiting on one in the background; `edit_file` and `write_to_file`,
-			 * changes through Breezell's editor that the user reviews as Breezell's own; and, in every mode, its language tools, read-only, on its
+			 * changes through Breezell's editor that the user reviews as Breezell's own; `run_script`, a script of Breezell's read, search and edit calls, whose
+			 * changes are reviewed the same way (Breezell newer than 1.4.6991; ask with `kind: 'edit'` unless its source names no tool that writes); and, in every mode, its language tools, read-only, on its
 			 * language servers: `read_lint_errors`, `find_symbol`, `breezell_lsp_find_definition`, `breezell_lsp_find_references`,
-			 * `breezell_lsp_call_hierarchy`, `breezell_lsp_hover`). Offer them to the agent, and run its calls with callBreezellTool.
+			 * `breezell_lsp_call_hierarchy`, `breezell_lsp_hover`); and those Breezell's own model has in the mode
+			 * (`delete_file_or_folder`, `rename_file_or_folder`, `update_memory`, `find_setting`, `list_user_terminals`,
+			 * `read_user_terminal`, `browser`, `db`: Breezell newer than 1.4.6991; Breezell asks the user itself where its settings
+			 * say so, so do not ask for them). Offer them to the agent, and run its calls with callBreezellTool.
 			 */
 			breezellTools?(): Thenable<readonly AgentBreezellTool[]>;
 			/**
@@ -572,6 +619,11 @@ declare module 'vscode' {
 			readonly error?: string;
 			readonly entry?: string;
 			readonly apiError?: string;
+			/**
+			 * A turn ended for a new message (Agent.handOver): its subagent calls (their AgentToolEvent ids) that go on
+			 * working. The conversation's next turn tells their steps and their ends (Breezell newer than 1.4.697).
+			 */
+			readonly working?: readonly string[];
 		}
 
 		export interface Agent {
@@ -587,6 +639,15 @@ declare module 'vscode' {
 			 * `view.kind` 'subagent'); the turn goes on. False, or none: it cannot, and the user is told to stop the turn.
 			 */
 			stopSubagent?(conversationId: string, toolId: string): boolean | Thenable<boolean>;
+			/**
+			 * The user sent a new message while the turn running in `conversationId` has subagents at work (Breezell newer
+			 * than 1.4.697). A new message is not a Stop: end the turn without stopping them, and resolve its runTurn with
+			 * `working` (their calls' ids); the next turn, the new message's, goes on with them. False, or none: it cannot,
+			 * and the turn is stopped (its token), as before. `reason` 'stop' (Breezell newer than 1.4.699, with
+			 * AgentTurn.keepSubagentsOnStop): the user's Stop: the same, and the agent's own model does not answer by itself
+			 * until the conversation's next turn.
+			 */
+			handOver?(conversationId: string, reason?: 'message' | 'stop'): boolean | Thenable<boolean>;
 		}
 
 		/** What a block of a space shows, sent with `ui.setState`: a text, rows, bars or list items, after the block's type. */

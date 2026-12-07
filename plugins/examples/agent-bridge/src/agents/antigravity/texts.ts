@@ -37,6 +37,19 @@ export interface AgyTexts {
 	readonly resets: string;
 	/** The locale a reset time is written in. */
 	readonly locale: string;
+	/**
+	 * Calls agy refused for want of an approval it cannot ask for, and ended its turn on (turn.ts runAgyTurn): the question
+	 * card asking to let them through ({tools}) and its answers; why it stopped, when they were not let through.
+	 */
+	readonly grantQuestion: string;
+	readonly grantAllow: string;
+	readonly grantDeny: string;
+	/** {tools} */
+	readonly refusedByUser: string;
+	/** {tools}: no question card to ask with (a teammate, a Breezell without one). */
+	readonly refusedMcp: string;
+	/** {actions}: what else agy refused so. */
+	readonly refusedOther: string;
 }
 
 export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
@@ -63,6 +76,12 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		claudeGptModels: 'Claude and GPT models',
 		resets: 'Resets {time}',
 		locale: 'en-US',
+		grantQuestion: 'Antigravity CLI wants to use {tools}, an MCP tool of its own, and needs your approval: it cannot ask for it here, and stops without it. Allow it and let it go on?',
+		grantAllow: 'Allow and go on',
+		grantDeny: 'Do not allow',
+		refusedByUser: 'Antigravity CLI stopped here: you did not allow {tools}.',
+		refusedMcp: 'Antigravity CLI stopped here: it needs your approval to use {tools}, and cannot ask for it in Breezell. Turn on auto-approve for MCP tools, then send again.',
+		refusedOther: 'Antigravity CLI stopped here: {actions} needs an approval it cannot ask for in Breezell.',
 	},
 	'zh-tw': {
 		notInstalled: '這台電腦上找不到 Antigravity CLI（agy）。請到 antigravity.google 安裝，在終端機執行 agy 並用 Google 帳號登入，再重新檢查。',
@@ -87,6 +106,12 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		claudeGptModels: 'Claude 與 GPT 模型',
 		resets: '重設時間：{time}',
 		locale: 'zh-TW',
+		grantQuestion: 'Antigravity CLI 要使用它自己的 MCP 工具 {tools}，需要你核准；它在這裡無法自己詢問，沒有核准就會停下。要允許並讓它繼續嗎？',
+		grantAllow: '允許並繼續',
+		grantDeny: '不允許',
+		refusedByUser: 'Antigravity CLI 停在這裡：你沒有允許 {tools}。',
+		refusedMcp: 'Antigravity CLI 停在這裡：它需要你核准才能使用 {tools}，但無法在 Breezell 中詢問。請開啟「MCP 工具」自動核准後再送出。',
+		refusedOther: 'Antigravity CLI 停在這裡：{actions} 需要核准，但它無法在 Breezell 中詢問。',
 	},
 	'zh-cn': {
 		notInstalled: '这台电脑上找不到 Antigravity CLI（agy）。请到 antigravity.google 安装，在终端执行 agy 并用 Google 账号登录，再重新检查。',
@@ -111,6 +136,12 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		claudeGptModels: 'Claude 与 GPT 模型',
 		resets: '重置时间：{time}',
 		locale: 'zh-CN',
+		grantQuestion: 'Antigravity CLI 要使用它自己的 MCP 工具 {tools}，需要你批准；它在这里无法自己询问，没有批准就会停下。要允许并让它继续吗？',
+		grantAllow: '允许并继续',
+		grantDeny: '不允许',
+		refusedByUser: 'Antigravity CLI 停在这里：你没有允许 {tools}。',
+		refusedMcp: 'Antigravity CLI 停在这里：它需要你批准才能使用 {tools}，但无法在 Breezell 中询问。请开启“MCP 工具”自动批准后再发送。',
+		refusedOther: 'Antigravity CLI 停在这里：{actions} 需要批准，但它无法在 Breezell 中询问。',
 	},
 };
 

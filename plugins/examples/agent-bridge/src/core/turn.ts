@@ -5,8 +5,13 @@
  * plan card it can end with. How each agent is run is its own (agents/<agent>/turn.ts), on what every agent's turn
  * shares: its process (process.ts), its output's lines (lines.ts), Breezell's tools (tools.ts).
  */
+import { createHash } from 'node:crypto';
+import type { HandedOverProcesses } from './handOver';
 import type { KeptProcesses } from './keepAlive';
 import type { ToolView } from './views';
+
+/** A mode a Breezell plugin added (vscode.breezell.AgentPluginMode, kept plain here). */
+export type PluginMode = { readonly id: string; readonly plugin: string; readonly title: string; readonly instructions: string };
 
 export type Attachment = { readonly name: string; readonly kind: string; readonly path?: string; readonly lines?: readonly [number, number]; readonly text?: string; readonly data?: { readonly mimeType: string; readonly base64: string } };
 
@@ -27,6 +32,12 @@ export interface Turn {
 	 * file or runs a command. None or `agent`: as it is set up to work.
 	 */
 	readonly mode?: 'agent' | 'plan' | 'analyze' | 'chat';
+	/**
+	 * A mode a Breezell plugin added that the user picked for the conversation (vscode.breezell.AgentTurn.pluginMode; none
+	 * from a Breezell up to 1.4.697), on `mode`, whose tools and limits it has: its instructions are told to the session as
+	 * the mode it works in, once, and again only when they changed or the mode ended (pluginModeNoteOf).
+	 */
+	readonly pluginMode?: PluginMode;
 	/** Breezell's Manual compress: the agent compresses the session's context, and nothing else. */
 	readonly compact?: true;
 	/**
@@ -39,6 +50,12 @@ export interface Turn {
 	 * asks the user nothing and starts no subagents of its own, as Breezell's own teammates.
 	 */
 	readonly teammate?: true;
+	/**
+	 * The user's Stop ends only the lead's turn (vscode.breezell.AgentTurn.keepSubagentsOnStop; none from a Breezell up to
+	 * 1.4.699): the agent starts its subagents in the background, and Stop hands its program over as a new message does
+	 * (TurnControls.handOver 'stop'), its subagents at work and its own model kept from answering until the next turn.
+	 */
+	readonly keepSubagentsOnStop?: true;
 	/** The folder it works in, as a path of this computer or of WSL. */
 	readonly cwd?: string;
 	readonly session?: string;
@@ -60,7 +77,17 @@ export interface Turn {
 	readonly notices?: readonly string[];
 	/** Going on in `session` after its model request failed (`after`: that error): asked to continue, not told the message again. */
 	readonly continuing?: { readonly after: string };
+	/**
+	 * One request of Breezell's own, no message of a conversation (onceOf): no session, program or usage total of it is
+	 * kept. `textOnly`: it is answered from `text` alone.
+	 */
+	readonly once?: TurnOnce;
 }
+
+export type TurnOnce = { readonly textOnly?: true };
+/** Whether a turn is one request of Breezell's own: it says so (vscode.breezell.AgentTurn.once), or (a Breezell up to 1.4.6991) its conversation's name does. */
+export const onceOf = (turn: { readonly conversationId: string; readonly once?: unknown }): TurnOnce | undefined =>
+	turn.once && typeof turn.once === 'object' ? ((turn.once as TurnOnce).textOnly === true ? { textOnly: true } : {}) : turn.conversationId.startsWith('answer:') ? {} : undefined;
 
 export interface Reply {
 	/** `parent`: the subagent call whose words they are. */
@@ -92,11 +119,21 @@ export type ContextParts = { systemPrompt?: number; tools?: number; rules?: numb
 /** One of Breezell's tools an agent may call through this plugin (vscode.breezell.AgentBreezellTool, kept plain here). */
 export type BreezellTool = { readonly name: string; readonly inputSchema: unknown; readonly shell?: string; readonly mcpServer?: string; readonly mcpTool?: string; readonly description?: string; readonly loadAtStart?: boolean };
 /** What a call of one of them returned (vscode.breezell.AgentBreezellToolResult). */
-export type BreezellToolResult = { text: string; isError?: boolean; resultType?: string; count?: number; answers?: readonly { question_id: string; selected: readonly string[] }[] };
+export type BreezellToolResult = { text: string; isError?: boolean; resultType?: string; count?: number; answers?: readonly { question_id: string; selected: readonly string[] }[]; images?: readonly { mediaType: string; data: string }[] };
 
 /** What Breezell may ask of a turn under way: stopping one of its subagents (its call's id), the turn going on. */
 export interface TurnControls {
 	stopSubagent?: (toolId: string) => boolean;
+	/**
+	 * A new message of the user's while the turn's subagents work (vscode.breezell.Agent.handOver): the turn ends without
+	 * stopping them, its result naming them (`working`), and its program goes on for the next turn (handOver.ts). False:
+	 * it cannot (nothing works in the background), and Breezell stops the turn as before. Set by the turn while it runs.
+	 * `stop`: the user's Stop (Turn.keepSubagentsOnStop): the same, and the agent's own model does not answer by itself
+	 * meanwhile (its subagents' ends wait for the next turn, as Breezell's own subagents' reports wait for theirs).
+	 */
+	handOver?: (reason?: 'message' | 'stop') => boolean;
+	/** Where a turn ended for a new message leaves its program, with its subagents at work, for the conversation's next turn. */
+	handedOver?: { readonly pool: HandedOverProcesses; readonly conversation: string };
 	/** One of the plugin's models for a model a message names (claude-haiku-5-5 → haiku): a subagent's, for its page. */
 	modelIdOf?: (model: string) => string | undefined;
 	/** How long a model response may stay silent before the turn stops as stalled; tests set a shorter one. */
@@ -119,6 +156,8 @@ export interface TurnControls {
 	 * is not gone on with once that changed by something else).
 	 */
 	keepAlive?: { readonly pool: KeptProcesses; readonly conversation: string; readonly recordOf?: (session: string) => string | undefined };
+	/** What the session in `turn.session` was told of Breezell's plugin mode (pluginModeToldOf), as kept with the plugin; none: nothing. */
+	pluginModeTold?: string;
 }
 
 /** The files the agent names, as Breezell reaches them: their URIs, and (for a Write it asks about) their text now. */
@@ -138,7 +177,7 @@ export interface Cancel {
 }
 
 /** What a turn ends with: the session to go on with, the error the agent ended with, its last record, the kind of model error. */
-export type TurnResult = { session?: string; error?: string; entry?: string; apiError?: string };
+export type TurnResult = { session?: string; error?: string; entry?: string; apiError?: string; /** Ended for a new message (TurnControls.handOver): the subagent calls that go on working. */ working?: string[] };
 
 /** After asking it to stop, how long the agent may take before its process is ended. */
 export const STOP_GRACE_MS = 3000;
@@ -171,6 +210,8 @@ export interface PromptOptions {
 	readonly newSession?: string;
 	/** A note for the message in these modes, besides Breezell's own for Analyze and Chat (modeNoteOf). */
 	readonly modeNotes?: Partial<Record<NonNullable<Turn['mode']>, string>>;
+	/** What the session was told of Breezell's plugin mode (TurnControls.pluginModeTold): a change is told with this message. */
+	readonly pluginModeTold?: string;
 }
 
 /**
@@ -204,7 +245,8 @@ export function promptOf(turn: Turn, pathFor: (path: string) => string, options:
 	const noticed = notices.length ? `<breezell-notices>\nFrom Breezell, not from the user:\n\n${notices.join('\n\n')}\n</breezell-notices>` : '';
 	const text = turn.text.trim() ? turn.text : 'No new message from the user. Breezell has news of commands you ran in its terminal:';
 	const modeNote = (turn.mode && options.modeNotes?.[turn.mode]) || modeNoteOf(turn.mode);
-	const message = [(lines.length ? `${text}\n\nAttached in Breezell:\n${lines.join('\n')}` : text), ...texts, remembered.trim(), rulesChange, noticed, modeNote].filter(Boolean).join('\n\n');
+	const pluginModeNote = pluginModeNoteOf(turn, options.pluginModeTold);
+	const message = [(lines.length ? `${text}\n\nAttached in Breezell:\n${lines.join('\n')}` : text), ...texts, remembered.trim(), rulesChange, pluginModeNote, noticed, modeNote].filter(Boolean).join('\n\n');
 	const preface = !turn.session && options.newSession?.trim() ? `${options.newSession.trim()}\n\n` : '';
 	if (!turn.history?.length) {
 		return `${preface}${message}`;
@@ -238,6 +280,42 @@ export function modeNoteOf(mode: Turn['mode']): string {
 	return mode === 'analyze' ? 'Breezell is in Analyze mode for this message: read, search and answer. Make no changes and run no commands.'
 		: mode === 'chat' ? 'Breezell is in Chat mode for this message: answer in the conversation. Make no changes and run no commands.'
 			: '';
+}
+
+/** A plugin mode as Breezell gave it, checked (an older or a changed Breezell may send something else); none: not one. */
+export function pluginModeOf(value: unknown): PluginMode | undefined {
+	const mode = value as Partial<Record<keyof PluginMode, unknown>> | null | undefined;
+	return mode && typeof mode === 'object' && typeof mode.id === 'string' && typeof mode.title === 'string' && typeof mode.instructions === 'string' && mode.instructions.trim()
+		? { id: mode.id, plugin: typeof mode.plugin === 'string' ? mode.plugin : '', title: mode.title, instructions: mode.instructions }
+		: undefined;
+}
+
+/** What a session is told of a plugin mode, in short ('' for none): told again only when this changes. */
+export function pluginModeToldOf(mode: PluginMode | undefined): string {
+	return mode ? createHash('sha1').update(JSON.stringify([mode.plugin, mode.id, mode.title, mode.instructions])).digest('hex').slice(0, 16) : '';
+}
+
+/**
+ * Breezell's plugin mode for the message, when the session has not been told it as it is now: a new session in one,
+ * one whose mode changed, or one whose mode ended (a session told nothing was told none). Within the limits of `mode`
+ * (its tools are still that mode's) and the user's rules.
+ */
+export function pluginModeNoteOf(turn: Pick<Turn, 'pluginMode' | 'session' | 'continuing' | 'compact'>, told: string | undefined): string {
+	if (turn.continuing || turn.compact) {
+		return '';
+	}
+	const before = turn.session ? told ?? '' : '';
+	const now = pluginModeToldOf(turn.pluginMode);
+	if (now === before) {
+		return '';
+	}
+	const mode = turn.pluginMode;
+	if (!mode) {
+		return '<breezell-mode>\nThe user left the mode a Breezell plugin added: the instructions you were given for it no longer apply.\n</breezell-mode>';
+	}
+	const from = mode.plugin ? ` from the Breezell plugin ${mode.plugin}` : '';
+	const replaces = before ? ' It replaces the Breezell mode you were given earlier in this conversation.' : '';
+	return `<breezell-mode>\nThe user is in "${mode.title}", a mode${from}, for this conversation.${replaces} Follow its instructions from now on, within the limits of Breezell's mode and the user's rules:\n\n${mode.instructions.trim()}\n</breezell-mode>`;
 }
 
 /** The user's Breezell rules, as a new session is told them. */

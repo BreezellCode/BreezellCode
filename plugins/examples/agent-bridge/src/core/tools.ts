@@ -13,10 +13,11 @@ export const BREEZELL_MCP_SERVER = 'breezell';
 /** What an agent is told of Breezell's tools (a description of each; their parameters come from Breezell). */
 export const BREEZELL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
 	memories_recall: 'Look up what Breezell remembers for this user and project: notes and decisions from earlier conversations, lessons learned, records of past runs. Use it when earlier work may bear on the task (conventions, past fixes, what the user asked for before). A lookup lists matches by title with their ids; open the ones you need in full with ids.',
-	run_terminal_cmd: 'Run a shell command in Breezell\'s terminal, the one the user watches: it shows the command and its output as it runs, and the user can open the terminal or stop the command. This is the only way to run shell commands here: use it for builds, tests, git, scripts and servers. Write each command for the shell named below. It starts in the project folder; prepend a cd to run elsewhere. A command still running after block_until_ms (default 30 s, longer while it keeps printing) moves to the background and the result says so with its terminal id: check on it or stop it with await, or go on with other work. Start servers and watchers (dev servers, npm run dev / start, watch modes) with purpose "serve" and no block_until_ms: they go to the background at once and the result shows their startup output (the address); never wait on one for it to end. When a background command ends, Breezell tells you in a later message.',
+	run_terminal_cmd: 'Run a shell command in Breezell\'s terminal, the one the user watches: it shows the command and its output as it runs, and the user can open the terminal or stop the command. This is the only way to run shell commands here: use it for builds, tests, git, scripts and servers, not to read, search or change files. A file that a command or its temporary_script rewrites (sed, a heredoc, a Python script) shows no change in the editor: the user can neither review nor undo it (the project\'s own formatters and generators are fine). Write each command for the shell named below. It starts in the project folder; give cwd to run elsewhere, not a cd. A command still running after block_until_ms (default 30 s, longer while it keeps printing) moves to the background and the result says so with its terminal id: check on it or stop it with await, or go on with other work. Start servers and watchers (dev servers, npm run dev / start, watch modes) with purpose "serve" and no block_until_ms: they go to the background at once and the result shows their startup output (the address); never wait on one for it to end. When a background command ends, Breezell tells you in a later message.',
 	await: 'Wait on a command that run_terminal_cmd moved to the background (task_id: its terminal id). Returns when the command ends, when its output matches pattern, or after block_until_ms, with what it printed. stop: true stops the command instead.',
-	edit_file: 'Change a file through Breezell, the user\'s editor: the change shows there for the user to keep or undo, and the result lists the problems (lint and type errors) the file has afterwards. This is the only way to change an existing file here. Replace old_string with new_string: exact text from the file, its indentation included, that matches once (or set replace_all). For several changes to one file, pass them in edits[], applied in order, all or none. uri: the file\'s full path, with forward slashes.',
+	edit_file: 'Change a file through Breezell, the user\'s editor: the change shows there for the user to keep or undo, and the result lists the problems (lint and type errors) the file has afterwards. Replace old_string with new_string: exact text from the file, its indentation included, that matches once (or set replace_all). For several changes to one file, pass them in edits[], applied in order, all or none; for changes to several files, make one call for each, all in one response. uri: the file\'s full path, with forward slashes.',
 	write_to_file: 'Create a new file through Breezell, the user\'s editor, with its whole content: the user can keep or undo it there, and the result lists the problems the file has. It does not replace a file that exists: change those with edit_file. uri: the file\'s full path, with forward slashes.',
+	run_script: 'Make many of Breezell\'s tool calls in one call, as a short JavaScript program: changes already known across about 5 or more files, 8 or more repeated operations, or a search whose results go straight into edits and need not come back to you. For fewer, call the tools themselves, several in one response: a change to one file, however many replacements it takes, is one edit_file call with edits[], also when the changes before it were a batch. Use it rather than a shell or Python script that rewrites files: each file it changes shows in the editor for the user to keep or undo, and the result lists the problems the changes brought.\n\nscript is the body of an async function: await works at its top, return gives you its result as JSON, console.log its output (print counts and what failed, not whole files). It runs in a sandbox with nothing but the tools object: no shell, file system, network, import or require. Put exact text (what edits find and write) in data, [{ name, text }], read as data.name: there it needs no escaping.\n\nEach call is awaited and throws when it fails: catch per item, collect the failures and return them.\n- tools.read({ path, offset?, limit? }) → { content, totalLines, windowStart, windowEnd, truncated, contentHash? }: the text as it is now, with LF line ends and no line numbers; a whole file in one call (only while truncated, go on from windowEnd + 1).\n- tools.read_slices({ line_ranges: ["path:10-40,120-160"] }) → { files: [{ path, totalLines, slices: [{ startLine, endLine, content }], error? }] }: parts of up to 30 files.\n- tools.grep_search({ pattern, path?, glob?, output_mode?, head_limit? }) → text, empty when nothing matches.\n- tools.glob_search({ pattern, path?, max_results? }) → { files, truncated }; tools.browse_folder_tree({ path, depth? }) → { entries: [{ name, isDirectory }], hasNextPage }.\n- tools.edit_file({ path, edits: [{ old_string, new_string, replace_all? }], dry_run? }) → { editsApplied, added, removed, skippedEdits?, noop? }: as edit_file itself, all or none for a file; dry_run: true checks and writes nothing. For a file the script read and changed as a whole: tools.edit_file({ path, content, expected_hash: contentHash }).\n- tools.write_to_file({ path, content }): a new file, its folders made too.\n\nRun independent reads and searches with Promise.all; edits to different files may run at once. Dry-run first when you are not sure that the edits match. At most 1000 calls, 120 seconds (timeout_seconds up to 600). A script that only reads and searches runs without asking.',
 	// Breezell's language tools: its language servers, as the user's editor has them (a tree-sitter index for a language
 	// with no server, or one still starting). Read-only, in every mode.
 	read_lint_errors: 'The problems the user\'s editor reports for a file now (type errors, lint errors and warnings from Breezell\'s language servers and linters), as the user sees them. uri: the file\'s full path, with forward slashes.',
@@ -25,17 +26,38 @@ export const BREEZELL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
 	breezell_lsp_find_references: 'Every place a symbol is used, through Breezell\'s language servers, as the editor\'s Find All References lists them: give a file where the symbol is used or defined and its name, and line when the name appears more than once there. Real references only, not text matches of the name; include_declaration: false leaves the declaration out.',
 	breezell_lsp_call_hierarchy: 'What calls a function or method and what it calls, through Breezell\'s language servers: direction incoming, outgoing or both; depth 2 or 3 follows the callers of its callers in one call. Use it to see what a change would reach.',
 	breezell_lsp_hover: 'A symbol\'s type and documentation, as the editor shows them on hover, through Breezell\'s language servers: give a file where it appears and its name, and line when the name appears more than once there.',
+	delete_file_or_folder: 'Delete a file or folder through Breezell, the user\'s editor: a file deleted here shows there for the user to undo, one removed by a command (rm, del, git rm) does not. Check the exact path and delete only what the task needs. is_recursive: true for a folder with files in it; a deleted folder comes back only from the system\'s trash. uri: the full path, with forward slashes.',
+	rename_file_or_folder: 'Rename or move a file or folder through Breezell, the user\'s editor, where the user can undo it: use it rather than mv or git mv. It does not replace a file that exists. To rename something inside the code use edit_file. old_uri, new_uri: full paths, with forward slashes.',
+	update_memory: 'Add to, correct or remove an entry of the user\'s memory in Breezell: the one they see and edit there, given to every model in Breezell in later conversations. Use it, not a memory file of your own, when the user asks to remember, note, change or forget something, or corrects you in a way that should stick. scope: "workspace" for what is tied to this project, "global" for preferences that hold everywhere; tell the user in one sentence what you kept and in which. mode: "add" (default), "replace" (rewrites the entry whose title equals match) or "delete". content: a short self-contained note of how things stand now, with the condition it holds under. Breezell also keeps memories by itself after turns, so otherwise call it only for what the user asked to keep, change or forget.',
+	find_setting: 'Find where a setting of Breezell is in Box, its settings page (the "Box" tab at the top of the window): for "where is the switch for…" and "how do I turn … on or off". Returns the matching pages and options with their path as the user\'s screen shows it; give the user that path, you cannot change settings. open: true only when the user asks to be taken there: the window goes to Box and highlights the option.',
+	list_user_terminals: 'List the terminal tabs the user opened in Breezell themselves (not those of run_terminal_cmd): id, name, folder, the active one first, which is almost always what "my terminal" means.',
+	read_user_terminal: 'Read what a terminal tab the user opened in Breezell shows now ("look at the error in my terminal"); nothing is typed into it. wait_seconds is the longest to wait while output still comes: after a timeout go on, do not poll. Long output names its likely error lines; raise max_lines or use mode "full" for more.',
+	// Breezell's Myth mode (its reuse check): offered on Myth turns only, read-only lookups in the project's
+	// .breezell/myth/ files and its symbol index.
+	search_reuse_docs: 'Search the project\'s reuse docs (.breezell/myth/reuse-docs/), Breezell\'s record of which implementation of a capability this project uses. Returns each matching doc\'s summary, status, canonical symbol, its duplicates with their line ranges and the files that use them; not the doc\'s body (read_reuse_doc). Query words match through the project\'s tag synonyms, in any language. A doc marked stale was written before its code changed: check the code before relying on it.',
+	read_reuse_doc: 'Read one reuse doc in full, by its id from search_reuse_docs or the reuse doc index: how to use the canonical implementation, how the duplicates differ, the merge plan and why it was decided.',
+	list_module_exports: 'List what one module of the project (a folder and the folders under it) exports, one per line: path#name(signature) — description, from Breezell\'s symbol index. Cheaper than reading its files when a module may already hold what is needed.',
+	// Their commands, each with its parameters, come from Breezell (BreezellTool.description).
+	browser: 'Use it to see a page you built or changed (its look, its console, its network) or to operate one for the user; what the code answers is answered there. Open an address the user gave, one a server printed as it started, one from the project\'s configuration, or a file of the project by its path. A screenshot comes back as a picture you see.',
+	db: 'The connections are the ones the user saved in Breezell, named by connection_name: Breezell keeps their passwords and signs in itself, so never ask for one to use a connection that is there. A call that writes is asked about unless the user lets such calls run.',
 };
 
+/** Breezell's Myth mode lookups (its reuse check): read-only, so they run without asking. */
+export const REUSE_TOOLS = ['search_reuse_docs', 'read_reuse_doc', 'list_module_exports'];
 /** Breezell's language tools (its language servers): read-only, so they run without asking. */
 export const LANGUAGE_TOOLS = ['read_lint_errors', 'find_symbol', 'breezell_lsp_find_definition', 'breezell_lsp_find_references', 'breezell_lsp_call_hierarchy', 'breezell_lsp_hover'];
 /**
  * Breezell's tools an agent loads at the start, not behind a tool search of its own: with its own shell and edits
  * off, the model must see what it has instead (without it, it tried its own and worked around the refusal).
  */
-export const EAGER_BREEZELL_TOOLS: ReadonlySet<string> = new Set(['run_terminal_cmd', 'await', 'edit_file', 'write_to_file', ...LANGUAGE_TOOLS]);
-/** Breezell's tools that run without asking: a lookup, a wait, its language tools. A command is asked about as Breezell's own are. */
-export const UNASKED_BREEZELL_TOOLS: ReadonlySet<string> = new Set(['memories_recall', 'await', ...LANGUAGE_TOOLS]);
+export const EAGER_BREEZELL_TOOLS: ReadonlySet<string> = new Set(['run_terminal_cmd', 'await', 'edit_file', 'write_to_file', 'run_script', 'delete_file_or_folder', 'rename_file_or_folder', 'update_memory', ...LANGUAGE_TOOLS, ...REUSE_TOOLS]);
+/** Breezell's tools that Breezell itself asks the user about where its settings say so (a deletion, a write to a database), as for its own model's calls. */
+export const NATIVE_BREEZELL_TOOLS = ['delete_file_or_folder', 'rename_file_or_folder', 'update_memory', 'find_setting', 'list_user_terminals', 'read_user_terminal', 'browser', 'db'];
+/**
+ * Breezell's tools that run without asking here: a lookup, a wait, its language tools, its reuse lookups, and those Breezell asks about
+ * itself. A command is asked about as Breezell's own are (a script: breezellToolUnasked).
+ */
+export const UNASKED_BREEZELL_TOOLS: ReadonlySet<string> = new Set(['memories_recall', 'await', ...LANGUAGE_TOOLS, ...REUSE_TOOLS, ...NATIVE_BREEZELL_TOOLS]);
 
 /** Loaded at the agent's start: one of EAGER_BREEZELL_TOOLS, or one Breezell asks for there (its rules ask the agent to use it: memory boost). */
 export const loadsAtStart = (tool: BreezellTool): boolean => EAGER_BREEZELL_TOOLS.has(tool.name) || tool.loadAtStart === true;
@@ -43,12 +65,63 @@ export const loadsAtStart = (tool: BreezellTool): boolean => EAGER_BREEZELL_TOOL
 /** A memory lookup by file, when the Breezell running it takes one (its parameters say so). */
 const MEMORIES_BY_FILE = ' With file (a path or a name), it lists what Breezell remembers about that file: its past changes and what the conversations that made them left; worth a look before changing a file whose history you do not know.';
 
-/** What an agent is told of a Breezell tool: its description, and for run_terminal_cmd the shell its commands run in. */
-export const descriptionOf = (tool: { readonly name: string; readonly shell?: string; readonly inputSchema?: unknown }): string => tool.name === 'run_terminal_cmd' && tool.shell
-	? `${BREEZELL_TOOL_DESCRIPTIONS[tool.name]} Commands run in: ${tool.shell.slice(0, 200)}.`
-	: tool.name === 'memories_recall' && hasParameter(tool.inputSchema, 'file')
-		? `${BREEZELL_TOOL_DESCRIPTIONS[tool.name]}${MEMORIES_BY_FILE}`
-		: BREEZELL_TOOL_DESCRIPTIONS[tool.name];
+/** Breezell's tools that change files: run_terminal_cmd's description names those offered beside it. */
+const EDITING = ['edit_file', 'write_to_file'];
+/** Its tools that take a file away or move it, which a command does beyond the user's undo. */
+const MOVING = ['delete_file_or_folder', 'rename_file_or_folder'];
+/** When run_script is offered too: what it takes over from many edit_file calls. */
+const SCRIPT_FOR_MANY = ' Only for changes across about 5 or more files, or one made many times over, is there run_script; a change to one file is made here.';
+/** Where a script's paths are read: its agent's own spelling of them is converted in the other tools, which Breezell gets one path at a time. */
+const scriptPaths = (toolPathOf: (path: string) => string | undefined): string => {
+	const example = toolPathOf('/home/me/a.ts')?.replace(/\\/g, '/');
+	return ` Paths in the script are relative to the project folder, or this computer's own: /mnt/c/app/a.ts is C:/app/a.ts${example ? `, /home/me/a.ts is ${example}` : ''}.`;
+};
+
+/**
+ * What an agent is told of a Breezell tool: its description, for run_terminal_cmd the shell its commands run in. `beside`:
+ * the names of all it is offered (a Breezell may have no run_script yet); `toolPathOf`: ToolHostOptions.
+ */
+export function descriptionOf(tool: { readonly name: string; readonly shell?: string; readonly inputSchema?: unknown; readonly description?: string }, beside: readonly string[] = [], toolPathOf?: (path: string) => string | undefined): string {
+	const text = BREEZELL_TOOL_DESCRIPTIONS[tool.name];
+	switch (tool.name) {
+		case 'run_terminal_cmd': {
+			const editing = EDITING.filter(name => beside.includes(name));
+			const moving = MOVING.filter(name => beside.includes(name));
+			return `${text}${editing.length ? ` Files are changed with ${editing.join(' and ')}${beside.includes('run_script') ? ' (changes across many files: run_script)' : ''}.` : ''}${moving.length ? ` They are deleted, renamed and moved with ${moving.join(' and ')}.` : ''}${tool.shell ? ` Commands run in: ${tool.shell.slice(0, 200)}.` : ''}`;
+		}
+		case 'edit_file':
+			return beside.includes('run_script') ? `${text}${SCRIPT_FOR_MANY}` : text;
+		case 'run_script':
+			return toolPathOf ? `${text}${scriptPaths(toolPathOf)}` : text;
+		case 'memories_recall':
+			return hasParameter(tool.inputSchema, 'file') ? `${text}${MEMORIES_BY_FILE}` : text;
+		case 'browser': case 'db':
+			return [commandsOf(tool)?.lead, text].filter(Boolean).join(' ');
+		default:
+			return text;
+	}
+}
+
+/** What Breezell says of a tool with commands: what comes before its list of them, and that list (`- name(parameters) …`) with the sentence that opens it. */
+function commandsOf(tool: { readonly description?: string }): { readonly lead: string; readonly list: string } | undefined {
+	const text = tool.description?.trim() ?? '';
+	const at = text.indexOf('\n- ');
+	if (at < 0) {
+		return text ? { lead: text, list: '' } : undefined;
+	}
+	const opening = text.lastIndexOf('. ', at);
+	return { lead: text.slice(0, opening + 1), list: text.slice(opening + 1).trim() };
+}
+
+/**
+ * The parameters of a Breezell tool as an agent is given them: a tool with commands says what each takes at its
+ * `command`, not in its description, which Claude Code cuts (4,096 characters, 2,048 in older versions).
+ */
+export function schemaOf(tool: { readonly name: string; readonly inputSchema: unknown; readonly description?: string }): unknown {
+	const list = tool.name === 'browser' || tool.name === 'db' ? commandsOf(tool)?.list : undefined;
+	const schema = tool.inputSchema as { properties?: { command?: object } } | undefined;
+	return list && schema?.properties?.command ? { ...schema, properties: { ...schema.properties, command: { ...schema.properties.command, description: list } } } : tool.inputSchema;
+}
 
 const hasParameter = (schema: unknown, name: string): boolean => {
 	const properties = (schema as { properties?: unknown } | undefined)?.properties;
@@ -57,7 +130,43 @@ const hasParameter = (schema: unknown, name: string): boolean => {
 
 /** Which of Breezell's auto-approve settings decides a call of one of Breezell's tools. */
 export function breezellToolKind(name: string): 'edit' | 'command' | 'other' {
-	return name === 'edit_file' || name === 'write_to_file' ? 'edit' : name === 'run_terminal_cmd' ? 'command' : 'other';
+	return name === 'edit_file' || name === 'write_to_file' || name === 'run_script' ? 'edit' : name === 'run_terminal_cmd' ? 'command' : 'other';
+}
+
+/**
+ * A call of one of Breezell's tools that runs without asking: UNASKED_BREEZELL_TOOLS, and a script that can only read
+ * and search. Wider than Breezell's own rule (a write tool named in the source), which refuses writes in any other script.
+ */
+export function breezellToolUnasked(name: string, input: Record<string, unknown> | undefined): boolean {
+	return UNASKED_BREEZELL_TOOLS.has(name) || (name === 'run_script' && ![input?.script, input?.code].some(source => /edit|write|create/i.test(typeof source === 'string' ? source : '')));
+}
+
+/** The parameters of Breezell's tools that name files of this computer (`url`: a page of the project may be one). */
+const PATH_PARAMETERS: readonly string[] = ['uri', 'old_uri', 'new_uri', 'save_to', 'url', 'database', 'tls_ca_path'];
+
+/** A call's input with the files it names as Breezell's tools take them (ToolHostOptions.toolPathOf), when the agent spells any its own way. */
+export function withToolPaths(input: Record<string, unknown>, toolPathOf: ((path: string) => string | undefined) | undefined): Record<string, unknown> {
+	if (!toolPathOf) {
+		return input;
+	}
+	const placed = (value: unknown): unknown => {
+		if (typeof value !== 'string') {
+			return value;
+		}
+		// A page opened by its file URL: the file's path opens it as well.
+		const file = /^file:\/\/(\/(?![A-Za-z](?::|%3A)).*)$/i.exec(value)?.[1];
+		let path = value;
+		try {
+			path = file ? decodeURIComponent(file) : value;
+		} catch { /* not a URL: as it is */ }
+		return toolPathOf(path) ?? value;
+	};
+	const changed = PATH_PARAMETERS.filter(name => typeof input[name] === 'string');
+	return {
+		...input,
+		...Object.fromEntries(changed.map(name => [name, placed(input[name])])),
+		...(Array.isArray(input.paths) ? { paths: input.paths.map(placed) } : {}),
+	};
 }
 
 /**
@@ -184,7 +293,10 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 	const recalled = new Map<string, { resultType?: string; count?: number }>();
 	/** The servers it started in Breezell's terminal this turn, by task id (awaitInputOf). */
 	const servers = new Set<string>();
-	const result = (ran: { text?: string; isError?: boolean }) => ({ content: [{ type: 'text', text: ran.text || '(nothing)' }], ...(ran.isError ? { isError: true } : {}) });
+	const result = (ran: { text?: string; isError?: boolean; images?: BreezellToolResult['images'] }) => ({
+		content: [{ type: 'text', text: ran.text || '(nothing)' }, ...(ran.images ?? []).map(image => ({ type: 'image', data: image.data, mimeType: image.mediaType }))],
+		...(ran.isError ? { isError: true } : {}),
+	});
 	const failed = (error: unknown) => ({ text: String((error as Error)?.message ?? error), isError: true });
 	const call = async (name: string, input: Record<string, unknown>, params: Rpc['params']): Promise<unknown> => {
 		const callId = options.callIdOf(params);
@@ -197,7 +309,7 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 		if ((!breezellTool && !mcpTool) || !controls?.callBreezellTool) {
 			return result({ text: `No tool named ${name}.`, isError: true });
 		}
-		if (options.approve && (mcpTool || !UNASKED_BREEZELL_TOOLS.has(name))) {
+		if (options.approve && (mcpTool || !breezellToolUnasked(name, input))) {
 			const allowed = await Promise.resolve(options.approve({ name, input, ...(callId ? { callId } : {}), kind: mcpTool ? 'other' : breezellToolKind(name), ...(mcpTool ? { mcp: { server: mcpTool.mcpServer!, tool: mcpTool.mcpTool! } } : {}) })).then(ok => ok, () => false);
 			if (!allowed) {
 				return result({ text: NOT_ALLOWED, isError: true });
@@ -206,8 +318,7 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 		if (mcpTool) {
 			return result(await Promise.resolve(controls.callBreezellTool(mcpTool.name, input, callId)).then(r => r, failed));
 		}
-		const placed = typeof input.uri === 'string' && options.toolPathOf ? options.toolPathOf(input.uri) : undefined;
-		const named = placed ? { ...input, uri: placed } : input;
+		const named = withToolPaths(input, options.toolPathOf);
 		const sent = name === 'run_terminal_cmd' ? terminalInputOf(named) : name === 'await' ? awaitInputOf(named, servers) : named;
 		const ran = await Promise.resolve(controls.callBreezellTool(name, sent, callId)).then(r => r, failed);
 		// A memory lookup's row says what it came to; no other call's input is kept (an edit's or a new file's is large).
@@ -222,7 +333,7 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 		return result(ran);
 	};
 	const listTools = () => [
-		...offered.map(tool => ({ name: tool.name, description: descriptionOf(tool), inputSchema: tool.inputSchema, ...options.listed?.(tool.name, loadsAtStart(tool)) })),
+		...offered.map(tool => ({ name: tool.name, description: descriptionOf(tool, offered.map(other => other.name), options.toolPathOf), inputSchema: schemaOf(tool), ...options.listed?.(tool.name, loadsAtStart(tool)) })),
 		...[...mcpOffered].map(([name, tool]) => ({ name, description: `${tool.description?.trim() || tool.mcpTool}\n\n(Tool "${tool.mcpTool}" of the user's MCP server "${tool.mcpServer}" in Breezell.)`, inputSchema: tool.inputSchema })),
 		...own.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema, ...options.listed?.(tool.name, true) })),
 	];

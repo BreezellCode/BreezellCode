@@ -16,6 +16,8 @@ export const BREEZELL_TERMINAL_TOOL = 'mcp__breezell__run_terminal_cmd';
 /** Breezell's edit tools as Claude Code names them: a change and a new file, as its own Edit and Write are. */
 export const BREEZELL_EDIT_TOOL = 'mcp__breezell__edit_file';
 export const BREEZELL_WRITE_TOOL = 'mcp__breezell__write_to_file';
+/** Breezell's scripts of its own tool calls, as Claude Code names the tool: changes, when the script writes. */
+export const BREEZELL_SCRIPT_TOOL = 'mcp__breezell__run_script';
 
 /** Claude Code's own steps that are no action of the user's concern: looking up its tools. Not shown. */
 export const UNSHOWN_TOOLS: ReadonlySet<string> = new Set(['ToolSearch']);

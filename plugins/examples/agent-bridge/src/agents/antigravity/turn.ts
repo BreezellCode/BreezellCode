@@ -8,7 +8,8 @@
  * (`--add-dir`; agy reads `.agents/mcp_config.json` there), so nothing is written to agy's own settings. agy's own
  * tools that write files or run commands are turned off for the run (`--settings` deny rules): its changes and
  * commands go through Breezell's edit and terminal tools, which Breezell asks about (its approval card), shows,
- * reviews and keeps as its own.
+ * reviews and keeps as its own. Its own MCP servers' calls are asked about at each call, through a hook of the run's
+ * (approvals.ts).
  *
  * Its stream says how much its model thought, not what: the text comes from agy's own record of the conversation while
  * it is written (liveSteps.ts), and from its transcript of the conversation, a line a step once the step is done
@@ -22,11 +23,14 @@ import type { Target } from '../../core/cli';
 import { withoutArg, type KeptProcess } from '../../core/keepAlive';
 import type { McpAnswer } from '../../core/mcpHttp';
 import { AgentChild, AgentProcess, type ChildListener } from '../../core/process';
-import { BREEZELL_MCP_SERVER, createBreezellToolHost, mcpToolViews, type OwnTool } from '../../core/tools';
-import { attachedOutside, firstLine, planCardOf, PLAN_SHOWN, promptOf, rulesTextOf, type Attachment, type Cancel, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
+import { fill } from '../../core/texts';
+import { BREEZELL_MCP_SERVER, createBreezellToolHost, mcpToolViews, NOT_ALLOWED, type OwnTool } from '../../core/tools';
+import { attachedOutside, firstLine, planCardOf, PLAN_SHOWN, pluginModeToldOf, promptOf, rulesTextOf, type Attachment, type Cancel, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
 import { hasTokens, tokenCount, usageRow } from '../../core/usage';
 import { memoriesViewOf, withUri, type ToolView } from '../../core/views';
+import { AGY_HOOK_METHOD, agyGrantedText, agyMcpCallOf, agyRefusalOf, writeAgyHook, type AgyHookDecision } from './approvals';
 import type { AgyLiveSteps } from './liveSteps';
+import type { AgyTexts } from './texts';
 import { AGY_THOUGHT_WAIT_MS, AgyTranscript, agyThoughtOf, agyTranscriptOutput, type AgyTranscriptStep } from './transcript';
 import { agyCallOf, agyStepOf, agyViewOfUse, viewTitleOf } from './views';
 
@@ -45,10 +49,19 @@ export type AgyServerEntry =
 
 export interface AgyRun {
 	readonly folders: AgyFolders;
-	/** Opens this turn's MCP server for these answers, and says how agy reaches it. */
-	readonly serve: (answer: McpAnswer) => Promise<{ readonly entry: AgyServerEntry; dispose(): void }>;
+	/** Opens this turn's MCP server for these answers, and says how agy reaches it and where it is (its hook asks there). */
+	readonly serve: (answer: McpAnswer) => Promise<{ readonly entry: AgyServerEntry; readonly endpoint?: { readonly url: string; readonly token: string }; dispose(): void }>;
+	/**
+	 * agy's hook for its own MCP calls (approvals.ts): the command its shell runs for the hook, given the file the hook
+	 * reads the program's address from. None: no hook; its own MCP servers then run as its permissions allow at the start.
+	 */
+	readonly hook?: { command(address: string): string };
+	/** What the turn tells the user of calls agy could not ask about (texts.ts); none: nothing is told. */
+	readonly texts?: Pick<AgyTexts, 'grantQuestion' | 'grantAllow' | 'grantDeny' | 'refusedByUser' | 'refusedMcp' | 'refusedOther'>;
 	/** The id agy's `--model` takes (program.ts agyModelId); none: agy's own. */
 	readonly model?: string;
+	/** Answered by an agent of its own (AGY_ANSWER_AGENT_FILE) in place of agy's: a request of Breezell's own, from its text alone. */
+	readonly answerAgent?: boolean;
 	/** Where agy writes down a conversation's steps, as this computer reaches it (agyTranscriptPath); none: not known. */
 	readonly transcriptOf?: (conversation: string) => string | undefined;
 	/** agy's record of a conversation, its model steps as they are written (liveSteps.ts); none: not read. */
@@ -70,8 +83,8 @@ export interface AgyRun {
  * call has none, and `idle` is told of it (the program went on by itself: it is closed).
  */
 type AgyRoute = { answer: McpAnswer | undefined; idle?: McpAnswer };
-/** What a kept agy program keeps with it: its MCP route. */
-type AgyKept = { readonly route: AgyRoute };
+/** What a kept agy program keeps with it: its MCP route, and whether it was given the hook for its own MCP calls. */
+type AgyKept = { readonly route: AgyRoute; readonly hooked: boolean };
 
 /** A call of Breezell's tools with no turn under way to answer it. */
 function noTurnAnswer(rpc: { id?: unknown }): unknown {
@@ -99,6 +112,11 @@ export const AGY_FOLLOW_MS = 400;
  */
 export const AGY_STALL_MS = 600_000;
 
+/** The states of agy's steps that end them: done, or failed (agy 1.5.25 ends a call it refused in ERROR). */
+const AGY_ENDED_STATES: ReadonlySet<string> = new Set(['DONE', 'ERROR']);
+/** What the row of a call of agy's own MCP servers says when agy refused it and ended its step with nothing said. */
+export const AGY_NOT_RUN = 'Not run: Antigravity CLI needs an approval for this call that it cannot ask for here.';
+
 /** agy's own tools that write files or run commands: off for every run (Breezell's take their place), so never shown. */
 const OWN_TOOLS_OFF: ReadonlySet<string> = new Set(['write_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'sed_file', 'notebook_edit', 'run_command', 'send_command_input']);
 /** agy's own steps that are no action of the user's concern. Not shown. */
@@ -110,6 +128,8 @@ const PLAN_DESCRIPTION = 'Give your plan to the user as Breezell\'s plan card, w
 /** What the model is told of its own MCP servers while the user does not auto-approve MCP tools, and when that changed. */
 export const OWN_MCP_OFF_NOTE = 'Your own MCP servers (all but breezell) are turned off in this conversation: their calls are refused, so do not call their tools.';
 export const OWN_MCP_ON_NOTE = 'Your own MCP servers are turned on in this conversation now: you may call their tools.';
+/** What the model is told of its own MCP servers when each of their calls is asked about at the call (the hook, approvals.ts). */
+export const OWN_MCP_ASK_NOTE = 'Calls of your own MCP servers\' tools (all but breezell) are asked about in Breezell first, unless the user approves MCP tools automatically: a refused call says so, and you go on without it.';
 /** What a teammate in Breezell's Teams is told instead of how to ask the user (Turn.teammate). */
 export const TEAMMATE_NOTE = 'You are a teammate in Breezell\'s Teams: do not ask the user anything (only the lead talks to the user) and do not start subagents of your own (invoke_subagent): do the work yourself, and end your turn with your report to the lead.';
 const PLAN_NOTE = 'Breezell is in Plan mode for this message: read and investigate, but change no files and run no commands. When your plan is ready, give it to the user with the breezell tool update_plan (the whole plan as Markdown), then end your turn.';
@@ -123,7 +143,7 @@ export function agyCallIdOf(params: Record<string, unknown> | undefined): string
 }
 
 /** What a new session is told before its first message: how it works in Breezell, and the user's rules (agy keeps both with the conversation). */
-export function agySessionNote(turn: Pick<Turn, 'cwd' | 'addDirs' | 'rules' | 'teammate'>, pathFor: (path: string) => string, toolsFolder: string, options?: { readonly ownMcp?: boolean }): string {
+export function agySessionNote(turn: Pick<Turn, 'cwd' | 'addDirs' | 'rules' | 'teammate'>, pathFor: (path: string) => string, toolsFolder: string, options?: { readonly ownMcp?: boolean; readonly asked?: boolean }): string {
 	const project = turn.cwd ? pathFor(turn.cwd) : undefined;
 	const more = turn.addDirs?.length ? ` (with ${turn.addDirs.join(', ')})` : '';
 	const lines = [
@@ -131,7 +151,7 @@ export function agySessionNote(turn: Pick<Turn, 'cwd' | 'addDirs' | 'rules' | 't
 		`Breezell, the user's editor, runs you for this conversation, and the user reads your replies there.${project ? ` The project folder is ${project}${more}.` : ''}`,
 		`Your own tools that write files and run commands are turned off here. Change files with the breezell tools edit_file and write_to_file, and run shell commands with the breezell tool run_terminal_cmd, whenever Breezell offers them: Breezell shows each change and each command to the user. ${turn.teammate ? TEAMMATE_NOTE : 'To ask the user something, use the breezell tool ask_question.'}`,
 		`The folder ${toolsFolder} only holds Breezell's connection settings: never read or change anything in it.`,
-		...(options?.ownMcp ? [] : [OWN_MCP_OFF_NOTE]),
+		...(options?.asked ? [OWN_MCP_ASK_NOTE] : options?.ownMcp ? [] : [OWN_MCP_OFF_NOTE]),
 		'</breezell-session>',
 	];
 	const rules = turn.rules?.trim() ? `\n\n<breezell-rules>\n${rulesTextOf(turn.rules, 'GEMINI.md and AGENTS.md')}\n</breezell-rules>` : '';
@@ -140,28 +160,43 @@ export function agySessionNote(turn: Pick<Turn, 'cwd' | 'addDirs' | 'rules' | 't
 
 /**
  * The rules of one run: Breezell's MCP server allowed, agy's own MCP servers too when `ownMcp` (the user auto-approves
- * MCP tools; otherwise agy refuses their calls, as it refuses every call it would have to ask about); agy's own writing
+ * MCP tools; otherwise agy refuses their calls, as it refuses every call it would have to ask about, unless its hook lets
+ * one through), and those the user let through after agy refused them (`granted`, as `<server>/<tool>`); agy's own writing
  * and commands denied (Breezell's tools do those); the conversation's own folder fenced off; attachments saved for it
  * readable.
  */
-export function agySettings(folders: AgyFolders, readable: readonly string[], options?: { readonly ownMcp?: boolean }): Record<string, unknown> {
+export function agySettings(folders: AgyFolders, readable: readonly string[], options?: { readonly ownMcp?: boolean; readonly granted?: readonly string[] }): Record<string, unknown> {
 	const spelled = (folder: string) => [...new Set([folder, folder.replace(/\\/g, '/')])].map(f => `${f.replace(/[\\/]+$/, '')}/`);
 	return {
 		permissions: {
-			allow: [`mcp(${BREEZELL_MCP_SERVER}/*)`, ...(options?.ownMcp ? ['mcp(*)'] : []), ...spelled(folders.attachments.agent).map(f => `read_file(${f})`), ...readable.map(file => `read_file(${file})`)],
+			allow: [`mcp(${BREEZELL_MCP_SERVER}/*)`, ...(options?.ownMcp ? ['mcp(*)'] : []), ...(options?.granted ?? []).map(target => `mcp(${target})`), ...spelled(folders.attachments.agent).map(f => `read_file(${f})`), ...readable.map(file => `read_file(${file})`)],
 			deny: ['command(*)', 'write_file(*)', ...spelled(folders.tools.agent).map(f => `read_file(${f})`)],
 		},
 	};
 }
 
+/** The agent that answers a request of Breezell's own from its text alone (AgyRun.answerAgent): none of agy's tools, MCP servers, rules and skills, nor its own instructions, each of which is sent with every request otherwise. */
+export const AGY_ANSWER_AGENT = 'breezell-answer';
+export const AGY_ANSWER_AGENT_FILE = `---
+name: ${AGY_ANSWER_AGENT}
+description: Answers one request of Breezell's from its text alone.
+tools: []
+excludeDefaultComponents: true
+inheritMcp: false
+inheritCustomizations: false
+---
+Answer the message.
+`;
+
 /** The arguments of one turn. */
-export function agyTurnArgs(turn: Turn, run: Pick<AgyRun, 'folders' | 'model'>, settings: Record<string, unknown>): string[] {
+export function agyTurnArgs(turn: Turn, run: Pick<AgyRun, 'folders' | 'model' | 'answerAgent'>, settings: Record<string, unknown>): string[] {
 	return [
 		'--input-format', 'stream-json', '--output-format', 'stream-json', '--print=', '--disable-slash-commands',
 		'--add-dir', run.folders.tools.agent,
 		...(turn.addDirs ?? []).flatMap(dir => ['--add-dir', dir]),
 		'--settings', JSON.stringify(settings),
 		...(run.model ? ['--model', run.model] : []),
+		...(run.answerAgent ? ['--agent', AGY_ANSWER_AGENT] : []),
 		...(turn.session ? ['--conversation', turn.session] : []),
 	];
 }
@@ -190,11 +225,58 @@ function savedName(attachment: Attachment, index: number): string {
 	return `${index + 1}-${base}${ext}`;
 }
 
+/** How many times a turn asks the user to let refused calls through (runAgyTurn), each time going on in a new program. */
+export const AGY_GRANT_ROUNDS = 3;
+
+/** What one program's part of a turn ended with, and the calls agy refused for want of an approval and ended its turn on. */
+type AgyProgramResult = TurnResult & { readonly refused?: { readonly mcp: readonly string[]; readonly other: readonly string[] } };
+
 /**
  * Runs one turn. Resolves with the session to go on with and the error agy ended with; rejects only when it could not
- * be run at all.
+ * be run at all. When agy ended it because calls needed an approval it could not ask for (its own MCP servers', where
+ * its hook did not run: approvals.ts), the user is asked in Breezell's question card, and the turn goes on in a program
+ * allowed them; otherwise the user is told why it stopped.
  */
 export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token: Cancel, pathFor: (path: string) => string, run: AgyRun, files?: TurnFiles, controls?: TurnControls): Promise<TurnResult> {
+	const granted: string[] = [];
+	let current = turn;
+	let currentControls = controls;
+	for (let round = 0; ; round++) {
+		const { refused, ...result } = await runAgyProgram(target, current, reply, token, pathFor, run, files, currentControls, granted);
+		const texts = run.texts;
+		if (!refused || token.isCancellationRequested || result.error || turn.once || !texts) {
+			return result;
+		}
+		const asked = refused.mcp.filter(target => !granted.includes(target));
+		const session = result.session ?? current.session;
+		const ask = !turn.teammate && controls?.callBreezellTool && controls.breezellTools?.some(tool => tool.name === 'ask_question') ? controls.callBreezellTool : undefined;
+		const named = (items: readonly string[]) => items.map(item => `\`${item}\``).join(', ');
+		if (!asked.length || !session || !ask || round >= AGY_GRANT_ROUNDS) {
+			const why = [refused.mcp.length ? fill(texts.refusedMcp, { tools: named(refused.mcp) }) : '', refused.other.length ? fill(texts.refusedOther, { actions: named(refused.other) }) : ''].filter(Boolean);
+			reply.text(`\n\n${why.join('\n\n')}\n`);
+			return result;
+		}
+		const tools = named(asked);
+		const question = { id: 'agy_grant', question: fill(texts.grantQuestion, { tools }), options: [{ id: 'allow', label: texts.grantAllow }, { id: 'deny', label: texts.grantDeny }] };
+		const answer = await Promise.resolve(ask('ask_question', { questions: [question] }, `${session}:grant-${round + 1}`)).then(r => r, () => undefined);
+		if (token.isCancellationRequested) {
+			return result;
+		}
+		if (!answer?.answers?.some(a => a.selected.includes(texts.grantAllow))) {
+			reply.text(`\n\n${fill(texts.refusedByUser, { tools })}\n`);
+			return result;
+		}
+		// Let through: the turn goes on in its session, in a program allowed them (a new one: its rules are set at its start).
+		granted.push(...asked);
+		const { history: _history, memories: _memories, rules: _rules, notices: _notices, continuing: _continuing, ...same } = turn;
+		current = { ...same, session, text: agyGrantedText(asked), attachments: [] };
+		// What its session was told of Breezell's plugin mode was told in the program before.
+		currentControls = controls && { ...controls, pluginModeTold: pluginModeToldOf(turn.pluginMode) };
+	}
+}
+
+/** One program's part of a turn (runAgyTurn); `granted`: the calls of agy's own MCP servers the user let through in it. */
+async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Cancel, pathFor: (path: string) => string, run: AgyRun, files: TurnFiles | undefined, controls: TurnControls | undefined, granted: readonly string[]): Promise<AgyProgramResult> {
 	if (turn.compact) {
 		return { error: 'Antigravity CLI cannot compress its context when Breezell asks.' };
 	}
@@ -230,6 +312,8 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 	// The tools of the user's MCP servers in Breezell, as agy names them: drawn as Breezell's MCP row of that server.
 	const mcpViews = mcpToolViews(controls, name => `mcp_${BREEZELL_MCP_SERVER}_${name}`);
 	const viewOf = (name: string, input: Record<string, unknown> | undefined): ToolView | undefined => mcpViews.get(name) ?? named(agyViewOfUse(name, input));
+	/** A call as agyCallOf tells it: one of agy's own MCP servers' drawn as an MCP row of that server. */
+	const viewOfCall = (call: { name: string; input?: Record<string, unknown>; mcp?: { server: string; tool: string } }): ToolView | undefined => viewOf(call.name, call.input) ?? (call.mcp ? { kind: 'mcp', ...call.mcp } : undefined);
 	let approvals = 0;
 	/** Calls of Breezell's tools under way: an approval or a command waiting is no silence of the model's. */
 	let inFlight = 0;
@@ -255,10 +339,28 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 			return allowed && !token.isCancellationRequested;
 		},
 	});
+	/**
+	 * agy's hook asking about one of its MCP calls (approvals.ts): Breezell's own server's are asked about by that server;
+	 * one of agy's own servers' is Breezell's approval of an MCP tool, decided as the user's auto-approve for them is now.
+	 */
+	const decide = async (params: Record<string, unknown> | undefined): Promise<AgyHookDecision> => {
+		const call = agyMcpCallOf(params);
+		if (!call?.own) {
+			return { decision: 'allow' };
+		}
+		const toolId = call.id ?? `ask-${++approvals}`;
+		const parent = call.conversation && call.conversation !== root ? subagentCalls.get(call.conversation) : undefined;
+		const view: ToolView = { kind: 'mcp', server: call.own.server, tool: call.own.tool };
+		if (!told.has(toolId)) {
+			tell(toolId, call.name, call.input, 'running', view, parent);
+		}
+		const allowed = await Promise.resolve(reply.approve({ toolId, name: call.name, kind: 'other', input: call.input, view })).then(ok => ok, () => false);
+		return allowed && !token.isCancellationRequested ? { decision: 'auto_approve' } : { decision: 'deny', reason: NOT_ALLOWED };
+	};
 	const answer: McpAnswer = async rpc => {
 		inFlight++;
 		try {
-			return await host.answer(rpc);
+			return rpc.method === AGY_HOOK_METHOD ? { jsonrpc: '2.0', id: rpc.id ?? null, result: await decide(rpc.params) } : await host.answer(rpc);
 		} finally {
 			inFlight--;
 			proc?.heard();
@@ -269,7 +371,7 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 	// MCP tools, and agy refuses them otherwise. Its model is told they are off when its session starts, and told again
 	// when that changed since it was last told (a session told nothing had them as on).
 	const ownMcp = turn.autoApprove?.mcp === true;
-	const settings = agySettings(run.folders, attachedOutside(turn, pathFor).map(a => a.folder ? `${a.path.replace(/[\\/]+$/, '')}/` : a.path), { ownMcp });
+	const settings = agySettings(run.folders, attachedOutside(turn, pathFor).map(a => a.folder ? `${a.path.replace(/[\\/]+$/, '')}/` : a.path), { ownMcp, granted });
 	const args = agyTurnArgs(turn, run, settings);
 	const eager = Object.fromEntries(host.names.filter(name => host.eager.has(name) || own.some(tool => tool.name === name)).map(name => [name, { eager: true }]));
 	// Its program kept between this conversation's turns: the kept one, when it was started just so (its session aside).
@@ -281,16 +383,26 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 	// way. A call between turns has no turn to answer it.
 	const route: AgyRoute = taken?.kept ? (taken.kept.extra as AgyKept).route : { answer: undefined };
 	route.answer = answer;
+	/** Its program was given the hook for its own MCP calls: they are asked about at each call, not told on or off. */
+	let hooked = taken?.kept ? (taken.kept.extra as AgyKept).hooked === true : false;
 	let served: Awaited<ReturnType<AgyRun['serve']>> | undefined;
 	const saved: Attachment[] = [];
 	try {
 		// What it is given when it starts: its MCP server in the conversation's own folder (an empty one when it is offered
 		// nothing, so an old address is never left there).
 		if (started) {
-			served = host.names.length ? await run.serve(rpc => route.answer ? route.answer(rpc) : route.idle?.(rpc) ?? Promise.resolve(noTurnAnswer(rpc))) : undefined;
-			const config = path.join(run.folders.tools.local, '.agents', 'mcp_config.json');
-			await fs.promises.mkdir(path.dirname(config), { recursive: true });
-			await fs.promises.writeFile(config, JSON.stringify({ mcpServers: served ? { [BREEZELL_MCP_SERVER]: { ...served.entry, timeoutSeconds: -1, tools: eager } } : {} }, null, 1), 'utf8');
+			served = host.names.length || run.hook ? await run.serve(rpc => route.answer ? route.answer(rpc) : route.idle?.(rpc) ?? Promise.resolve(noTurnAnswer(rpc))) : undefined;
+			const agents = path.join(run.folders.tools.local, '.agents');
+			await fs.promises.mkdir(agents, { recursive: true });
+			await fs.promises.writeFile(path.join(agents, 'mcp_config.json'), JSON.stringify({ mcpServers: served && host.names.length ? { [BREEZELL_MCP_SERVER]: { ...served.entry, timeoutSeconds: -1, tools: eager } } : {} }, null, 1), 'utf8');
+			// Its own MCP calls asked about at each call (approvals.ts); a hook an earlier program left goes when there is none.
+			const hook = run.hook;
+			hooked = await writeAgyHook(agents, served?.endpoint && hook ? { endpoint: served.endpoint, command: address => hook.command(address) } : undefined);
+			if (run.answerAgent) {
+				const agents = path.join(run.folders.tools.local, '.agents', 'agents');
+				await fs.promises.mkdir(agents, { recursive: true });
+				await fs.promises.writeFile(path.join(agents, `${AGY_ANSWER_AGENT}.md`), AGY_ANSWER_AGENT_FILE, 'utf8');
+			}
 		}
 		// Attachments saved where it may read them.
 		const media = turn.continuing ? [] : turn.attachments.filter(a => a.data);
@@ -311,11 +423,12 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 		throw error;
 	}
 	const toldOwnMcp = turn.session ? run.ownMcpTold?.get(turn.session) ?? true : undefined;
-	const mcpNotice = turn.session && !turn.compact && run.ownMcpTold && toldOwnMcp !== ownMcp ? ownMcp ? OWN_MCP_ON_NOTE : OWN_MCP_OFF_NOTE : undefined;
+	// Told on or off only when its calls are not asked about at each call (no hook): that is what decides them then.
+	const mcpNotice = !hooked && turn.session && !turn.compact && run.ownMcpTold && toldOwnMcp !== ownMcp ? ownMcp ? OWN_MCP_ON_NOTE : OWN_MCP_OFF_NOTE : undefined;
 	const noticed: Turn = mcpNotice ? { ...turn, notices: [...turn.notices ?? [], mcpNotice] } : turn;
 	// Pictures and PDFs as files it opens; everything else as every agent gets it.
 	const given: Turn = saved.length ? { ...noticed, attachments: [...turn.attachments.filter(a => !a.data), ...saved] } : noticed;
-	const content = promptOf(given, pathFor, { media: false, newSession: agySessionNote(turn, pathFor, run.folders.tools.agent, { ownMcp }), modeNotes: { plan: PLAN_NOTE } });
+	const content = promptOf(given, pathFor, { media: false, newSession: run.answerAgent ? undefined : agySessionNote(turn, pathFor, run.folders.tools.agent, { ownMcp, asked: hooked }), modeNotes: { plan: PLAN_NOTE }, pluginModeTold: controls?.pluginModeTold });
 
 	// Its model's thoughts: Breezell's "Thinking" from each request of the lead's on (agy tells nothing meanwhile), their
 	// text from its transcript once each step is done. A Breezell that has no "Thinking" told after gets none of this.
@@ -440,12 +553,12 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 				f.calls.set(callId, { name: raw.name, hidden: true });
 				return;
 			}
-			const { name, input } = agyCallOf(raw.name, args);
+			const { name, input, mcp } = agyCallOf(raw.name, args);
 			if (OWN_TOOLS_OFF.has(name) || UNSHOWN_TOOLS.has(name)) {
 				f.calls.set(callId, { name, hidden: true });
 				return;
 			}
-			const view = viewOf(name, input);
+			const view = viewOfCall({ name, input, mcp });
 			f.calls.set(callId, { name, ...(input ? { input } : {}), ...(view ? { view } : {}) });
 			if (!told.has(callId)) {
 				tell(callId, name, input, 'running', view, f.id);
@@ -513,7 +626,7 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 		const ownServer = served;
 		agent.onExit(() => ownServer?.dispose());
 		if (keep && !taken?.busy) {
-			const extra: AgyKept = { route };
+			const extra: AgyKept = { route, hooked };
 			const candidate: KeptProcess = { agent, key, session: undefined, isWork: agyIsWork, extra };
 			kept = keep.pool.adopt(keep.conversation, candidate) ? candidate : undefined;
 		}
@@ -522,11 +635,18 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 	const keptHere = kept;
 	route.idle = keptHere && keep ? async rpc => { void keep.pool.retire(keep.conversation, keptHere, 'it called a tool between turns'); return noTurnAnswer(rpc); } : undefined;
 
-	return new Promise<TurnResult>((resolve, reject) => {
+	return new Promise<AgyProgramResult>((resolve, reject) => {
 		let session: string | undefined;
 		let error: string | undefined;
 		let apiError: string | undefined;
 		let gotResult = false;
+		/** Calls agy refused for want of an approval it could not ask for: its MCP servers' (`<server>/<tool>`), the rest by kind. */
+		const refusedMcp = new Set<string>();
+		const refusedOther = new Set<string>();
+		/** What its result says it refused so (agy ends its turn on such a call). */
+		let denied: string[] = [];
+		/** Its own MCP servers' calls of the turn as each ended, and whether with nothing to show (no output, no error). */
+		const ownMcpEnded: { readonly id: string; readonly name: string; readonly input?: Record<string, unknown>; readonly view?: ToolView; readonly parent?: string; readonly target: string; readonly empty: boolean }[] = [];
 		const stallMs = controls?.stallMs ?? AGY_STALL_MS;
 		// An agy here ends at its interrupt, as at Ctrl+C; one in WSL ends with wsl.exe. Ended if it does not.
 		const running = proc = new AgentProcess(agent, {
@@ -632,14 +752,14 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 							f.transcript = new AgyTranscript(file, true);
 							follow();
 						}
-					} else if (s.state === 'DONE' && !f.conversation) {
+					} else if (AGY_ENDED_STATES.has(String(s.state)) && !f.conversation) {
 						// Its call is over and no subagent started.
 						endFollowed(f, 'failed');
 					}
 				});
 				// Its call returns at once (its subagents work on): its model goes on, as after any call.
 				if (lead) {
-					if (s.state !== 'DONE') {
+					if (!AGY_ENDED_STATES.has(String(s.state))) {
 						leadCalls.add(id);
 					} else {
 						leadCalls.delete(id);
@@ -654,12 +774,12 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 				return;
 			}
 			const info = (s.tool_info && typeof s.tool_info === 'object' ? s.tool_info : {}) as { name?: unknown; parameters?: unknown; output?: unknown; error?: { message?: unknown } };
-			const { name, input } = agyCallOf(typeof s.tool_name === 'string' ? s.tool_name : typeof info.name === 'string' ? info.name : 'tool', info.parameters && typeof info.parameters === 'object' ? info.parameters as Record<string, unknown> : undefined);
+			const { name, input, mcp } = agyCallOf(typeof s.tool_name === 'string' ? s.tool_name : typeof info.name === 'string' ? info.name : 'tool', info.parameters && typeof info.parameters === 'object' ? info.parameters as Record<string, unknown> : undefined);
 			if (OWN_TOOLS_OFF.has(name) || UNSHOWN_TOOLS.has(name)) {
 				return;
 			}
-			const view = viewOf(name, input);
-			if (s.state !== 'DONE') {
+			const view = viewOfCall({ name, input, mcp });
+			if (!AGY_ENDED_STATES.has(String(s.state))) {
 				if (lead) {
 					leadCalls.add(id);
 				}
@@ -667,9 +787,20 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 				return;
 			}
 			const failure = info.error && typeof info.error.message === 'string' ? info.error.message : undefined;
+			// A call it refused for want of an approval it could not ask for: it ends its turn on it (its result says so).
+			const refusal = lead ? agyRefusalOf(failure) : undefined;
+			if (refusal?.kind === 'mcp') {
+				refusedMcp.add(refusal.target);
+			} else if (refusal) {
+				refusedOther.add(`${refusal.kind}(${refusal.target})`);
+			}
 			// A lookup in Breezell's memories: its row says what kind of result and how many, as the call returned them.
 			const shown = view?.kind === 'memories' ? memoriesViewOf(view, host.recalled(input)) : view;
 			tell(id, name, input, failure ? 'error' : 'done', shown, parent, failure ?? outputOf(info.output));
+			// One of its own MCP servers' calls: agy ends one it refused with nothing at all at times (its result says it refused one).
+			if (lead && mcp) {
+				ownMcpEnded.push({ id, name, ...(input ? { input } : {}), ...(shown ? { view: shown } : {}), ...(parent ? { parent } : {}), target: `${mcp.server}/${mcp.tool}`, empty: !failure && !outputOf(info.output) });
+			}
 			// Its calls are over: its model is asked again, with what they returned.
 			if (lead) {
 				leadCalls.delete(id);
@@ -683,6 +814,7 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 			if (typeof r.conversation_id === 'string' && r.conversation_id) {
 				session = r.conversation_id;
 			}
+			denied = Array.isArray(r.denied_actions) ? r.denied_actions.flatMap(d => d && typeof d === 'object' && typeof (d as { action?: unknown }).action === 'string' ? [(d as { action: string }).action] : []) : [];
 			const stoppedByUser = token.isCancellationRequested && (r.status === 'INTERRUPTED' || r.status === 'CANCELED');
 			if (r.status !== 'SUCCESS' && !stoppedByUser && !running.stalled) {
 				error = firstLine(r.error, 600) ?? `Antigravity CLI ended with ${String(r.status ?? 'an error')}.`;
@@ -737,9 +869,21 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 				served?.dispose();
 			}
 		};
-		const outcome = (): TurnResult => {
+		const outcome = (): AgyProgramResult => {
 			const failure = error && !token.isCancellationRequested ? error : undefined;
-			return { ...(session ? { session } : {}), ...(failure ? { error: failure } : {}), ...(failure && apiError ? { apiError } : {}) };
+			// Ended for want of approvals (its result says so): the calls it refused, and the kinds it names besides. agy names
+			// the MCP call it refused in that step's error, or at times ends the step with nothing: then the calls of its own
+			// servers that ended so are the ones, and their rows say they did not run.
+			if (denied.includes('mcp') && !refusedMcp.size) {
+				for (const call of ownMcpEnded.filter(c => c.empty)) {
+					refusedMcp.add(call.target);
+					tell(call.id, call.name, call.input, 'error', call.view, call.parent, AGY_NOT_RUN);
+				}
+			}
+			const mcp = denied.length ? [...refusedMcp] : [];
+			const named = denied.length ? [...refusedOther] : [];
+			const other = [...new Set([...named, ...denied.filter(action => action === 'mcp' ? !mcp.length : !named.some(n => n.startsWith(`${action}(`)))])];
+			return { ...(session ? { session } : {}), ...(failure ? { error: failure } : {}), ...(failure && apiError ? { apiError } : {}), ...(mcp.length || other.length ? { refused: { mcp, other } } : {}) };
 		};
 		/** Its turn went well: what its subagents wrote last told, the program left at rest for the next turn. */
 		const rest = async () => {

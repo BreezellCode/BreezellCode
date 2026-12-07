@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.4
+
+- Breezell's own tools for Claude Code and Antigravity CLI: `run_script`, a script of Breezell's read, search and edit calls whose changes show and are reviewed as Breezell's own edits; deleting and renaming files and folders, saving a memory, finding a setting, reading your terminals, and Breezell's browser and database tools, in the modes where Breezell's own model has them. Breezell asks you before them where its settings say so. A script that changed only one file is answered with a reminder that one edit call does that. Needs Breezell 1.4.7; an older Breezell's agents are not told of tools it does not offer.
+- A mode a plugin added, picked for the conversation, reaches Claude Code and Antigravity CLI: they are told its instructions once, and again when they change or the mode ends. Needs a Breezell newer than 1.4.697.
+- A message you send while Claude Code's subagents are at work no longer stops them: the reply ends, its subagents go on, and the next reply tells what they did and when they finished. With Box › Feature options › Subagents › "Stop subagents with the lead agent" off (the default), Stop does the same: the lead agent stops, its subagents finish, and their reports come with the next message. Needs a Breezell newer than 1.4.697 (for Stop, newer than 1.4.699).
+- Breezell's own background requests on a Claude Code or Antigravity CLI model (a conversation's title, memories, a commit message) leave no Claude Code session or agy conversation behind, and are answered without the agent's tools, project instructions, hooks or MCP servers. Needs Breezell 1.4.7.
+- Antigravity CLI: each call of agy's own MCP servers (`agy mcp list`) is asked about in Breezell as Breezell's own MCP tools are: it runs at once while auto-approve for MCP tools is on, and once you approve it otherwise. Turning auto-approve on or off counts from the next call, in a reply under way too. Before, with auto-approve off, agy refused such a call and ended its reply there with nothing said. Where agy still refuses one (in a project it does not trust it loads nothing Breezell gives it), Breezell asks you in its question card whether to let it through, or says why it stopped. A call agy refused no longer stays shown as running.
+
 ## 1.2.3
 
 - Breezell's context panel shows what a Claude Code conversation's context holds, not all of it as the conversation: Claude Code's system prompt, its tools (Breezell's among them), CLAUDE.md files and Breezell's rules, skills, MCP tools, its agents, and the memories Breezell gave the message. Claude Code counts them as its /context does, while the reply is written, with no model request. Needs a Breezell newer than 1.4.697.

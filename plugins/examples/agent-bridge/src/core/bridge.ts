@@ -17,11 +17,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { CheckCache, type SharedCheck } from './checks';
 import { installOf, locateProgram, nativeTarget, programStamp, wslPathOf, wslTarget, type Install, type ProgramSpec, type Runner, type Starter, type Target } from './cli';
+import { HandedOverProcesses } from './handOver';
 import { KEEP_ALIVE_SETTING, KeptProcesses, keepAliveMs } from './keepAlive';
 import type { UsageLine } from './limits';
 import { localPathOf, wslWindowOf } from './paths';
 import { keepAliveRow, languageKey, type LanguageKey, type SignInStatus } from './texts';
-import type { Reply, Turn, TurnControls, TurnFiles, TurnResult } from './turn';
+import { onceOf, pluginModeOf, pluginModeToldOf, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from './turn';
 import { folderFor, SameMachineHosts, textNow, uriOfPath } from './workspace';
 
 export const SECTION = 'agentBridge';
@@ -119,13 +120,15 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	/** Which agent (where, path, version) the models offered are of. */
 	private modelsOf: string | undefined;
 	/** The program the last check found, for the next quiet one. */
-	private located: Located | undefined;
+	protected located: Located | undefined;
 	/** SSH windows whose host is the agent's WSL distribution: their folders are its own. */
 	protected readonly hosts: SameMachineHosts;
 	/** What Breezell's windows share of this tile's checks. */
 	private readonly shared: CheckCache | undefined;
 	/** The agent's programs kept between their conversations' turns, while the user turned that on (keepAlive.ts). */
 	protected readonly kept: KeptProcesses;
+	/** Programs of turns that ended for a new message with subagents still at work in them, for their conversations' next turns (handOver.ts). */
+	protected readonly handedOver = new HandedOverProcesses({ log: line => console.log(line) });
 	protected disposed = false;
 
 	constructor(protected readonly deps: BridgeDeps, protected readonly tile: string, private readonly enabledKey: string, private readonly ownFolderName: string) {
@@ -192,8 +195,24 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		return Promise.resolve(undefined);
 	}
 
+	/** Where what a session of this agent was told of Breezell's plugin mode is kept (core/turn.ts pluginModeToldOf). */
+	private pluginModeToldKey(session: string): string {
+		return `${this.tile}.pluginModeTold.${session}`;
+	}
+
 	/** Starts listening and checking: the last thing a bridge's constructor does. */
 	protected start(): void {
+		// Conversations deleted in Breezell: what their sessions were told of a plugin mode goes with them.
+		const deleted = this.agentsApi()?.onDidDeleteConversations;
+		if (typeof deleted === 'function') {
+			this.listeners.push(deleted(e => {
+				if (e.tileId === this.tile) {
+					for (const { session } of e.conversations) {
+						void this.deps.memento?.update(this.pluginModeToldKey(session), undefined);
+					}
+				}
+			}));
+		}
 		// The mode of each turn as the user picked it (no content): Entanglement is said once in the conversation.
 		try {
 			const started = (vscode as { breezell?: { chat?: { onDidStartTurn?: vscode.Event<{ readonly mode: string }> } } }).breezell?.chat?.onDidStartTurn;
@@ -292,6 +311,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 				this.forgetTarget();
 				// Programs of another install (or of one no longer signed in) are not gone on with.
 				void this.kept.closeAll(signedIn ? 'another install' : 'not signed in');
+				void this.handedOver.closeAll(signedIn ? 'another install' : 'not signed in');
 			}
 			this.lastTargetKey = key;
 			this.lastCheck = check;
@@ -420,6 +440,9 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 			this.agent = agents.register(this.tile, {
 				runTurn: (turn, reply, token) => this.answer(turn, reply, token),
 				stopSubagent: (conversationId, toolId) => this.turns.get(conversationId)?.stopSubagent?.(toolId) ?? false,
+				// A new message (or a Stop that keeps them) while its subagents work: the turn ends without stopping them (an
+				// agent that cannot says false).
+				handOver: (conversationId, reason) => this.turns.get(conversationId)?.handOver?.(reason === 'stop' ? 'stop' : 'message') ?? false,
 			});
 			this.modelsOf = undefined;
 		}
@@ -447,6 +470,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		this.modelsOf = undefined;
 		// No more turns: none of its programs is kept.
 		void this.kept.closeAll('the agent is not offered now');
+		void this.handedOver.closeAll('the agent is not offered now');
 	}
 
 	/** A turn of a Breezell conversation on one of its models: the agent answers it in the conversation's folder. */
@@ -482,22 +506,37 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 			...(target.where === 'wsl' && localFolder ? { toolPathOf: (path: string) => path.startsWith('/') ? localPathOf(path, target) : undefined } : {}),
 		};
 		// Breezell's own tools its agent may call (its memory lookup, its terminal, its edits…), offered in this turn.
-		const breezellTools = typeof reply.breezellTools === 'function' && typeof reply.callBreezellTool === 'function'
+		// A request of Breezell's own is answered with none of them, and no program is kept for it.
+		const once = onceOf(turn as { conversationId: string; once?: unknown });
+		const breezellTools = !once && typeof reply.breezellTools === 'function' && typeof reply.callBreezellTool === 'function'
 			? await Promise.resolve(reply.breezellTools()).then(tools => tools, () => [])
 			: [];
 		// Breezell may stop one of its subagents (Stop on that subagent's page) while it runs.
 		// Its program kept between this conversation's turns, while the user turned that on.
 		const agentCwd = target.where === 'wsl' ? wslPathOf(cwd) : cwd;
-		const recordOf = this.kept.enabled ? await this.recordOf(target, agentCwd).catch(() => undefined) : undefined;
+		const keeps = this.kept.enabled && !once;
+		const recordOf = keeps ? await this.recordOf(target, agentCwd).catch(() => undefined) : undefined;
+		// Breezell's plugin mode for the conversation, and what its session was told of it (told again only when it changed)
+		const pluginMode = pluginModeOf((turn as { pluginMode?: unknown }).pluginMode);
+		const pluginModeTold = turn.session ? this.deps.memento?.get<string>(this.pluginModeToldKey(turn.session)) : undefined;
 		const controls: TurnControls = {
 			...this.controlsOf(),
+			...(typeof pluginModeTold === 'string' ? { pluginModeTold } : {}),
 			...(breezellTools.length ? { breezellTools, callBreezellTool: (...call: Parameters<NonNullable<typeof reply.callBreezellTool>>) => reply.callBreezellTool!(...call) } : {}),
-			...(this.kept.enabled ? { keepAlive: { pool: this.kept, conversation: turn.conversationId, ...(recordOf ? { recordOf } : {}) } } : {}),
+			...(keeps ? { keepAlive: { pool: this.kept, conversation: turn.conversationId, ...(recordOf ? { recordOf } : {}) } } : {}),
+			handedOver: { pool: this.handedOver, conversation: turn.conversationId },
 		};
 		this.turns.set(turn.conversationId, controls);
 		try {
-			return await this.runOn(target, { model: turn.model, text: turn.text, attachments: turn.attachments, cwd, session: turn.session, history: turn.history, effort: turn.effort, addDirs, memories: turn.memories, continuing: turn.continuing, notices: turn.notices, rules: turn.rules, mode: turn.mode, ...(turn.compact ? { compact: true } : {}), ...(turn.autoApprove ? { autoApprove: { mcp: turn.autoApprove.mcp === true } } : {}), ...(turn.teammate === true ? { teammate: true } : {}) }, reply, token,
+			const result = await this.runOn(target, { model: turn.model, text: turn.text, attachments: turn.attachments, cwd, session: turn.session, history: turn.history, effort: turn.effort, addDirs, memories: turn.memories, continuing: turn.continuing, notices: turn.notices, rules: turn.rules, mode: turn.mode, ...(pluginMode ? { pluginMode } : {}), ...(turn.compact ? { compact: true } : {}), ...(turn.autoApprove ? { autoApprove: { mcp: turn.autoApprove.mcp === true } } : {}), ...(turn.teammate === true ? { teammate: true } : {}), ...(turn.keepSubagentsOnStop === true ? { keepSubagentsOnStop: true } : {}), ...(once ? { once } : {}) }, reply, token,
 				path => target.where === 'wsl' ? wslPathOf(path) : path, files, controls, turn.conversationId);
+			// The session heard the mode with this message (a turn that failed is told it again with the next one)
+			const session = result.session ?? turn.session;
+			const told = pluginModeToldOf(pluginMode);
+			if (session && !result.error && !turn.compact && !turn.continuing && told !== (pluginModeTold ?? '')) {
+				void this.deps.memento?.update(this.pluginModeToldKey(session), told || undefined);
+			}
+			return result;
 		} finally {
 			// What it wrote stays, an error shows after it, and the session goes on next time either way.
 			if (this.turns.get(turn.conversationId) === controls) {
@@ -563,6 +602,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		this.disposed = true;
 		this.dropAgent();
 		this.kept.dispose();
+		void this.handedOver.closeAll('the plugin goes');
 		this.listeners.forEach(l => l.dispose());
 		this.listeners.length = 0;
 	}

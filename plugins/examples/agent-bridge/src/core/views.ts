@@ -18,6 +18,8 @@ export type ToolView =
 	| { kind: 'edit'; path: string; uri?: string; edits?: ViewEdit[] }
 	| { kind: 'create'; path: string; uri?: string; content?: string }
 	| { kind: 'command'; command: string; description?: string; background?: boolean; output?: string }
+	/** A script of Breezell's own tool calls (its run_script): its source, and what it is for. */
+	| { kind: 'script'; script: string; description?: string }
 	| { kind: 'search'; query: string; path?: string }
 	| { kind: 'files'; pattern: string; files?: string[] }
 	| { kind: 'list'; path: string; uri?: string }
@@ -97,7 +99,7 @@ export function changedLines(before: string, after: string): ViewEdit | undefine
 
 /**
  * A call of one of Breezell's own tools (`breezell`: its name, breezellToolOf), from its input: Breezell's memory
- * lookup, its edits and new files, its terminal. Undefined for its other tools, which have no view of their own.
+ * lookup, its edits and new files, its scripts, its terminal. Undefined for its other tools, which have no view of their own.
  */
 export function breezellToolView(breezell: string | undefined, input: Input): ToolView | undefined {
 	const i = input ?? {};
@@ -120,6 +122,11 @@ export function breezellToolView(breezell: string | undefined, input: Input): To
 			const command = nonEmpty(i.command);
 			const description = nonEmpty(i.explanation);
 			return command ? { kind: 'command', command, ...(description ? { description } : {}), ...(i.background === true || i.block_until_ms === 0 || i.purpose === 'serve' ? { background: true } : {}) } : undefined;
+		}
+		case 'run_script': {
+			const script = nonEmpty(i.script) ?? nonEmpty(i.code);
+			const description = nonEmpty(i.explanation);
+			return script && script.length <= VIEW_LIMITS.editChars ? { kind: 'script', script, ...(description ? { description } : {}) } : undefined;
 		}
 		default:
 			return undefined;

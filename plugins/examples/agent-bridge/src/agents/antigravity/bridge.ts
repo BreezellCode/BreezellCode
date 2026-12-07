@@ -15,9 +15,10 @@ import type { UsageLine } from '../../core/limits';
 import { MCP_RELAY_SCRIPT, McpHttpServer, type McpAnswer } from '../../core/mcpHttp';
 import { languageKey } from '../../core/texts';
 import type { Turn, TurnControls, TurnFiles, TurnResult } from '../../core/turn';
+import { AGY_HOOK_SCRIPT, agyHookCommand } from './approvals';
 import { deleteAgyConversations } from './conversations';
 import { agyDatabasePath, agyLiveSteps } from './liveSteps';
-import { AGY_PROGRAM, agyConfigDir, agyModelId, agyNotInstalled, fetchAgyUsage, groupAgyModels, inspectAgy, type AgyCheck, type AgyModel } from './program';
+import { AGY_PROGRAM, agyConfigDir, agyModelId, agyNotInstalled, fetchAgyUsage, forgetAgyConversation, groupAgyModels, inspectAgy, type AgyCheck, type AgyModel } from './program';
 import { AGY_TEXTS, agyStatusOf } from './texts';
 import { agyTranscriptPath } from './transcript';
 import { runAgyTurn, type AgyFolders, type AgyRun } from './turn';
@@ -32,6 +33,8 @@ const OWN_MCP_TOLD_PREFIX = 'antigravity.ownMcpTold.';
 
 export class AntigravityBridge extends AgentBridge<AgyCheck> {
 	protected readonly program = AGY_PROGRAM;
+	/** The agy installs (by where and path) that have no agents of one's own (AgyRun.answerAgent). */
+	private readonly noAnswerAgent = new Set<string>();
 	/** The models offered last, with the agy id of each effort level (agyModelId). */
 	private models: AgyModel[] = [];
 	private readonly mcp = new McpHttpServer();
@@ -120,10 +123,14 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 
 	protected async runOn(target: Target, turn: Turn, reply: vscode.breezell.AgentReply, token: vscode.CancellationToken, pathFor: (path: string) => string, files: TurnFiles, controls: TurnControls, conversationId: string): Promise<TurnResult> {
 		const configDir = await this.configDirOf(target);
+		// Its own MCP calls asked about at each call (approvals.ts); without the hook they run as its permissions allow.
+		const hook = await this.hookOf(target).catch(error => { console.warn(`[Agent Bridge] Antigravity CLI's MCP approvals are not asked at each call: ${error?.message ?? error}`); return undefined; });
 		const run: AgyRun = {
 			folders: this.foldersOf(conversationId, target),
 			model: agyModelId(this.models, turn.model, turn.effort),
 			serve: answer => this.serve(answer, target),
+			...(hook ? { hook } : {}),
+			texts: this.texts(),
 			...(configDir ? {
 				transcriptOf: (conversation: string) => agyTranscriptPath(configDir, conversation),
 				liveStepsOf: (conversation: string) => {
@@ -140,7 +147,38 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 			},
 			modelIdOf: agyModel => this.models.find(m => m.id === agyModel || Object.values(m.variants ?? {}).includes(agyModel))?.id,
 		};
-		return runAgyTurn(target, turn, asReply(reply), token, pathFor, run, files, controls);
+		if (!turn.once) {
+			return runAgyTurn(target, turn, asReply(reply), token, pathFor, run, files, controls);
+		}
+		// A request of Breezell's own is no conversation of the user's: nothing of it stays in agy or here.
+		let session: string | undefined;
+		const told = asReply(reply);
+		try {
+			const telling = { ...told, session: (id: string) => { session = id; told.session(id); } };
+			const answer = (answerAgent: boolean) => runAgyTurn(target, turn, telling, token, pathFor, { ...run, answerAgent }, files, controls);
+			// Answered by an agent of its own. An older agy has none: it ends before it begins, with no request to its
+			// model; it is asked as any other then, and from then on when that went well.
+			const key = `${target.where}\0${target.path}`;
+			const light = turn.once.textOnly === true && !this.noAnswerAgent.has(key);
+			let result = await answer(light);
+			if (light && result.error && !session && !result.session && !token.isCancellationRequested) {
+				result = await answer(false);
+				if (!result.error) {
+					this.noAnswerAgent.add(key);
+				}
+			}
+			session = result.session ?? session;
+			return result;
+		} finally {
+			if (session) {
+				void this.deps.memento?.update(`${OWN_MCP_TOLD_PREFIX}${session}`, undefined);
+				await forgetAgyConversation(target, this.located?.version, session);
+				if (configDir) {
+					await deleteAgyConversations(configDir, [session]).catch(error => console.warn(`[Agent Bridge] an Antigravity CLI conversation was not deleted: ${error?.message ?? error}`));
+				}
+			}
+			await fs.promises.rm(path.dirname(run.folders.tools.local), { recursive: true, force: true }).catch(() => undefined);
+		}
 	}
 
 	/** A conversation's transcript, in agy's own folder (agy writes it as its steps are done). */
@@ -174,11 +212,12 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 	 */
 	private async serve(answer: McpAnswer, target: Target): Promise<Awaited<ReturnType<AgyRun['serve']>>> {
 		const endpoint = await this.mcp.open(answer);
+		const address = { url: endpoint.url, token: endpoint.token };
 		if (target.where !== 'wsl') {
-			return { entry: { serverUrl: endpoint.url, headers: { Authorization: `Bearer ${endpoint.token}` } }, dispose: () => endpoint.dispose() };
+			return { entry: { serverUrl: endpoint.url, headers: { Authorization: `Bearer ${endpoint.token}` } }, endpoint: address, dispose: () => endpoint.dispose() };
 		}
 		try {
-			const relay = await this.relayScript();
+			const relay = await this.scriptFile('mcp-relay.js', MCP_RELAY_SCRIPT);
 			return {
 				entry: {
 					command: wslPathOf(this.deps.execPath ?? process.execPath),
@@ -186,6 +225,7 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 					// Windows' side gets only the variables WSLENV names.
 					env: { ELECTRON_RUN_AS_NODE: '1', BREEZELL_MCP_URL: endpoint.url, BREEZELL_MCP_TOKEN: endpoint.token, WSLENV: 'ELECTRON_RUN_AS_NODE:BREEZELL_MCP_URL:BREEZELL_MCP_TOKEN' },
 				},
+				endpoint: address,
 				dispose: () => endpoint.dispose(),
 			};
 		} catch (error) {
@@ -194,13 +234,26 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 		}
 	}
 
-	/** The relay script in the plugin's folder (written again when this version's differs). */
-	private async relayScript(): Promise<string> {
-		const file = path.join(this.storageRoot(), 'antigravity', 'mcp-relay.js');
+	/**
+	 * agy's hook for its own MCP calls (approvals.ts): Breezell's own program run as Node with the hook script, as agy's
+	 * shell starts it (cmd for an agy on Windows; sh elsewhere, an agy in WSL starting Breezell's Windows program). The
+	 * script and the address file are read by Breezell's program, so they are named as this computer names them.
+	 */
+	private async hookOf(target: Target): Promise<NonNullable<AgyRun['hook']>> {
+		const exec = this.deps.execPath ?? process.execPath;
+		const script = await this.scriptFile('agy-hook.cjs', AGY_HOOK_SCRIPT);
+		const wsl = target.where === 'wsl';
+		const shell = !wsl && this.deps.platform === 'win32' ? 'cmd' : 'sh';
+		return { command: address => agyHookCommand({ shell, exec: wsl ? wslPathOf(exec) : exec, script, address, wsl }) };
+	}
+
+	/** A script of the plugin's in its folder (written again when this version's differs): the relay, the hook. */
+	private async scriptFile(name: string, content: string): Promise<string> {
+		const file = path.join(this.storageRoot(), 'antigravity', name);
 		const now = await fs.promises.readFile(file, 'utf8').catch(() => undefined);
-		if (now !== MCP_RELAY_SCRIPT) {
+		if (now !== content) {
 			await fs.promises.mkdir(path.dirname(file), { recursive: true });
-			await fs.promises.writeFile(file, MCP_RELAY_SCRIPT, 'utf8');
+			await fs.promises.writeFile(file, content, 'utf8');
 		}
 		return file;
 	}
