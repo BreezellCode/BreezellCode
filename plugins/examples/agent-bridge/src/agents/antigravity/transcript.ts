@@ -24,6 +24,10 @@ export const AGY_THOUGHT_WAIT_MS = 2_000;
 const THOUGHT_POLL_MS = 40;
 /** A line of the transcript longer than this (a huge tool output) is passed over unread. */
 const TRANSCRIPT_LINE_MAX = 32 * 1024 * 1024;
+/** Fixed read slice so growing transcripts never allocate one multi-megabyte buffer per poll. */
+const READ_CHUNK_BYTES = 256 * 1024;
+/** Recent model steps retained in memory for `stepOf` / `waitFor`. */
+const STEPS_KEPT = 64;
 /** How long a transcript may show no growth before it is looked at by its name again (written anew in another file). */
 const SAME_FILE_CHECK_MS = 2_000;
 /** The type of agy's model steps, as it writes it in a step's line. */
@@ -48,10 +52,14 @@ export type AgyWrittenStep = { readonly thinking?: string; readonly content?: st
 
 export class AgyTranscript {
 	private handle: fs.promises.FileHandle | undefined;
+	/** The file the handle has open (its device and number), where the system tells them: a file written anew in its place is another. */
+	private identity: string | undefined;
 	private offset = 0;
 	private checkedAt = 0;
 	private readonly lines = new LineSplitter(TRANSCRIPT_LINE_MAX);
 	private readonly steps = new Map<number, AgyWrittenStep>();
+	/** The steps read already (by their index): a file read again from its start (written anew) gives only the others. */
+	private readonly given = new Set<number>();
 	private reading: Promise<unknown> = Promise.resolve();
 	private disposed = false;
 
@@ -104,39 +112,43 @@ export class AgyTranscript {
 			}
 			const { size } = await handle.stat();
 			if (size === this.offset && this.now() - this.checkedAt >= SAME_FILE_CHECK_MS) {
-				// No growth for a while: still the file its name is (not written anew in another one)?
+				// No growth for a while: still the file its name is (not written anew in another one)? Its device and
+				// number say so where the system tells them (a new file of the same size too); its size otherwise.
 				this.checkedAt = this.now();
 				const named = await fs.promises.stat(this.file).catch(() => undefined);
-				if (named && named.size !== size) {
+				const namedIdentity = named ? identityOf(named) : undefined;
+				if (named && (this.identity && namedIdentity ? namedIdentity !== this.identity : named.size !== size)) {
+					// Another file: read from its start, the steps read already passed over.
 					await this.reopen();
+					this.offset = 0;
+					this.lines.reset();
 					return this.readMore();
 				}
 			}
 			if (size < this.offset) {
-				// Written anew: from its start.
+				// Written anew: from its start (the steps read already passed over).
 				this.offset = 0;
 				this.lines.reset();
 			}
 			if (size === this.offset) {
 				return [];
 			}
-			const chunk = Buffer.alloc(size - this.offset);
-			let got = 0;
-			while (got < chunk.length) {
-				const { bytesRead } = await handle.read(chunk, got, chunk.length - got, this.offset + got);
+			const out: AgyTranscriptStep[] = [];
+			const chunk = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, size - this.offset));
+			while (this.offset < size) {
+				const want = Math.min(chunk.length, size - this.offset);
+				const { bytesRead } = await handle.read(chunk, 0, want, this.offset);
 				if (!bytesRead) {
 					break;
 				}
-				got += bytesRead;
+				this.offset += bytesRead;
+				this.lines.push(chunk.subarray(0, bytesRead), line => {
+					const step = this.stepIn(line);
+					if (step) {
+						out.push(step);
+					}
+				});
 			}
-			this.offset += got;
-			const out: AgyTranscriptStep[] = [];
-			this.lines.push(chunk.subarray(0, got), line => {
-				const step = this.stepIn(line);
-				if (step) {
-					out.push(step);
-				}
-			});
 			return out;
 		} catch {
 			// Not there (yet), or not readable: nothing of it; opened again next time.
@@ -161,8 +173,18 @@ export class AgyTranscript {
 			return undefined;
 		}
 		if (step.type === MODEL_STEP) {
+			if (this.steps.has(step.step_index)) {
+				this.steps.delete(step.step_index);
+			}
 			this.steps.set(step.step_index, { ...(typeof step.thinking === 'string' ? { thinking: step.thinking } : {}), ...(typeof step.content === 'string' ? { content: step.content } : {}) });
+			while (this.steps.size > STEPS_KEPT) {
+				this.steps.delete(this.steps.keys().next().value!);
+			}
 		}
+		if (this.given.has(step.step_index)) {
+			return undefined;
+		}
+		this.given.add(step.step_index);
 		return step as AgyTranscriptStep;
 	}
 
@@ -170,6 +192,7 @@ export class AgyTranscript {
 		if (!this.handle && !this.disposed) {
 			this.handle = await fs.promises.open(this.file, 'r').catch(() => undefined);
 			this.checkedAt = this.now();
+			this.identity = this.handle ? await this.handle.stat().then(identityOf, () => undefined) : undefined;
 			if (this.disposed) {
 				void this.handle?.close().catch(() => undefined);
 				this.handle = undefined;
@@ -183,6 +206,11 @@ export class AgyTranscript {
 		this.handle = undefined;
 		await handle?.close().catch(() => undefined);
 	}
+}
+
+/** A file's device and number, as the system tells them; none where it tells none (a file in WSL read from Windows: 0). */
+function identityOf(stat: { readonly dev: number; readonly ino: number }): string | undefined {
+	return stat.ino ? `${stat.dev}:${stat.ino}` : undefined;
 }
 
 /** A call's output as agy writes it down: without the times it puts first. */

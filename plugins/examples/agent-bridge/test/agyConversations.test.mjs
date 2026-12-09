@@ -24,7 +24,11 @@ const SUB_B = '8834516b-52ec-440d-87df-c2f0f55b7b55';
 const SUB_OF_A = '3006137b-4d29-4fa0-bad5-5ea0f004699f';
 const NAMED = '11111111-2222-4333-8444-555555555555';
 const OTHER = '99999999-8888-4777-8666-555555555555';
+/** Another conversation's subagent, whose task only names the lead (named in the lead's transcript too). */
+const IMPOSTOR = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const line = step => `${JSON.stringify(step)}\n`;
+/** The first line agy 1.5.x writes for a subagent: a SYSTEM_MESSAGE that the conversation starting it sent. */
+const started = (sender, task) => line({ step_index: 0, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', status: 'DONE', content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-07T12:26:50Z sender=${sender} priority=MESSAGE_PRIORITY_HIGH content=${task}\n</SYSTEM_MESSAGE>` });
 
 /** agy's folder with these conversations: each one's record, lock and transcript (its first line as given). */
 function agyFolder(conversations) {
@@ -49,16 +53,18 @@ const there = (dir, id) => ['conversations/' + id + '.db', 'conversations/' + id
 const conversations = () => ({
 	[LEAD]: [
 		line({ step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: `Look at ${NAMED}` }),
-		line({ step_index: 3, type: 'GENERIC', status: 'DONE', content: `Started subagents ${SUB_A} and ${SUB_B}.` }),
+		line({ step_index: 3, type: 'GENERIC', status: 'DONE', content: `Started subagents ${SUB_A} and ${SUB_B}. See also ${IMPOSTOR}.` }),
 	],
 	[SUB_A]: [
-		line({ step_index: 0, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: `You are a subagent of ${LEAD}. Your task: read.` }),
+		started(LEAD, 'Your task: read.'),
 		line({ step_index: 2, type: 'GENERIC', status: 'DONE', content: `Started ${SUB_OF_A}.` }),
 	],
 	[SUB_B]: [line({ step_index: 0, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: `Report to ${LEAD}.` })],
 	[SUB_OF_A]: [line({ step_index: 0, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: `Report to ${SUB_A}.` })],
 	// Named in the lead's words, a conversation of its own: not a subagent of it.
 	[NAMED]: [line({ step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: 'Something else.' })],
+	// Started by another conversation, its task naming the lead: not a subagent of the lead.
+	[IMPOSTOR]: [started(OTHER, `Compare with what ${LEAD} found.`)],
 	[OTHER]: [line({ step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: 'Unrelated.' })],
 });
 
@@ -78,12 +84,20 @@ test('deleted: the conversation and its subagents\' (theirs too), every file of 
 	for (const id of [LEAD, SUB_A, SUB_B, SUB_OF_A]) {
 		assert.deepEqual(there(dir, id), [], `${id} gone`);
 	}
-	for (const id of [NAMED, OTHER]) {
+	for (const id of [NAMED, OTHER, IMPOSTOR]) {
 		assert.equal(there(dir, id).length, 5, `${id} stays`);
 	}
 	// Deleting again, or a conversation agy no longer has: nothing to do.
 	assert.deepEqual(await convs.deleteAgyConversations(dir, [LEAD]), [LEAD]);
 	rmSync(dir, { recursive: true, force: true });
+});
+
+test('a subagent\'s start: the lead sent it (agy\'s sender), not a message of another conversation that only names the lead', () => {
+	assert.equal(convs.isSubagentStart(started(LEAD, 'Read.').trim(), LEAD), true);
+	assert.equal(convs.isSubagentStart(started(OTHER, `Ask ${LEAD}.`).trim(), LEAD), false);
+	assert.equal(convs.isSubagentStart(line({ step_index: 0, type: 'USER_INPUT', content: LEAD }).trim(), LEAD), false);
+	assert.equal(convs.isSubagentStart(line({ step_index: 1, type: 'SYSTEM_MESSAGE', content: `[Message] sender=${LEAD}` }).trim(), LEAD), false, 'only its first step');
+	assert.equal(convs.isSubagentStart('not json', LEAD), false);
 });
 
 test('a link inside its folder (a symlink, a junction on Windows) is never followed nor deleted: what it points at stays, and so does the folder holding it', async () => {

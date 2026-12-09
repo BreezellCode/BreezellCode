@@ -3,7 +3,7 @@
 	"publisher": "breezell",
 	"displayName": "%displayName%",
 	"description": "%description%",
-	"version": "1.2.5",
+	"version": "1.2.6",
 	"license": "MIT",
 	"author": {
 		"name": "DreamfallSerena"
@@ -40,10 +40,31 @@
 			"chat.agent",
 			"chat.events"
 		],
+		"optionalPermissions": [
+			"models.select"
+		],
 		"source": "open"
 	},
 	"contributes": {
 		"breezell": {
+			"restart": {
+				"afterInstall": {
+					"scope": "window",
+					"reason": "Reload the window so Agent Bridge panels, quota bars, and toolbar buttons appear.",
+					"l10n": {
+						"zh-CN": "重新加载窗口以显示 Agent Bridge 面板、额度条与工具栏按钮。",
+						"zh-TW": "重新載入視窗以顯示 Agent Bridge 面板、額度列與工具列按鈕。"
+					}
+				},
+				"afterUpdate": {
+					"scope": "window",
+					"reason": "Reload the window so updated panels, quota bars, toolbar buttons, and agent bridges take effect.",
+					"l10n": {
+						"zh-CN": "重新加载窗口，使更新后的面板、额度条、工具栏按钮与代理连接全面生效。",
+						"zh-TW": "重新載入視窗，使更新後的面板、額度列、工具列按鈕與代理連接全面生效。"
+					}
+				}
+			},
 			"launcher": {
 				"signIn": "claudeCode",
 				"sidebar": true
@@ -205,6 +226,19 @@
 						},
 						"actions": [
 							{
+								"command": "agentBridge.antigravity.configureProxy",
+								"title": "Network & proxy…",
+								"l10n": {
+									"zh-TW": "網路與代理…",
+									"zh-CN": "网络与代理…"
+								},
+								"description": "Choose how Antigravity CLI connects to Google servers: Auto (uses your Clash / V2Ray System Proxy automatically without TUN mode when reachable, or connects directly when available), System proxy, Direct, or Custom HTTP / SOCKS5 proxy, with one-click connectivity diagnostics.",
+								"descriptionL10n": {
+									"zh-TW": "選擇 Antigravity CLI 連線至 Google 伺服器的路由方式：智慧自動（開啟 Clash / V2Ray 系統代理且可連通時自動直通、免開 TUN 模式，否則自動走本機直連）、系統代理、本機直連或自訂 HTTP / SOCKS5 代理，並支援一鍵檢測連線延遲與狀態。",
+									"zh-CN": "选择 Antigravity CLI 连接 Google 服务器的路由方式：智能自动（开启 Clash / V2Ray 系统代理且能连通时自动直通、免开 TUN 模式，否则自动走本机直连）、系统代理、本机直连或自定义 HTTP / SOCKS5 代理，并支持一键检测连通延迟与状态。"
+								}
+							},
+							{
 								"command": "agentBridge.keepAlive.configure",
 								"title": "Keep running between messages…",
 								"l10n": {
@@ -248,10 +282,500 @@
 										"zh-CN": "开启"
 									}
 								}
+							},
+							{
+								"setting": "agentBridge.sharedSkills",
+								"title": "Share skills across agents",
+								"l10n": {
+									"zh-TW": "跨代理共用技能（智慧軟連結）",
+									"zh-CN": "跨代理共享技能（智能软链接）"
+								},
+								"description": "For Claude Code and Antigravity CLI alike. On: skills in .breezell/skills, .claude/skills, .agents/skills and your global skill folders are linked across agents in Breezell's own storage folder, without modifying your project or global settings, and symlinked skill folders are allowed to be read.",
+								"descriptionL10n": {
+									"zh-TW": "Claude Code 和 Antigravity CLI 共用這個設定。開啟：.breezell/skills、.claude/skills、.agents/skills 與全域技能資料夾中的技能，會在 Breezell 自己的儲存資料夾中透過目錄連結跨代理共用，不改動專案或全域設定，並允許讀取軟連結指向的技能資料夾。",
+									"zh-CN": "Claude Code 和 Antigravity CLI 共用这个设置。开启：.breezell/skills、.claude/skills、.agents/skills 与全局技能文件夹中的技能，会在 Breezell 自己的存储文件夹中通过目录链接跨代理共享，不改动项目或全局配置，并允许读取软链接指向的技能文件夹。"
+								}
 							}
 						],
 						"command": "agentBridge.antigravity.recheck",
 						"agent": true
+					}
+				],
+				"modes": [
+					{
+						"id": "entanglement",
+						"title": "Entanglement (Agent Bridge)",
+						"l10n": {
+							"zh-TW": "糾纏模式（Agent Bridge）",
+							"zh-CN": "纠缠模式（Agent Bridge）"
+						},
+						"description": "Causal verification with live dashboard across every window and background project.",
+						"descriptionL10n": {
+							"zh-TW": "全視窗與背景專案通用的因果驗證與即時儀表板。",
+							"zh-CN": "全窗口与后台项目通用的因果验证与实时仪表盘。"
+						},
+						"base": "agent",
+						"icon": "git-compare",
+						"instructions": "modes/entanglement.md"
+					}
+				],
+				"buttons": [
+					{
+						"id": "toggleUsagePanel",
+						"slot": "chat.input.toolbar",
+						"title": "Usage Quota Details (Agent Bridge)",
+						"l10n": {
+							"zh-TW": "用量詳細資訊（Agent Bridge）",
+							"zh-CN": "用量详细信息（Agent Bridge）"
+						},
+						"icon": "pulse",
+						"command": "agentBridge.usage.togglePanel",
+						"order": 10
+					}
+				],
+				"slashCommands": [
+					{
+						"name": "entanglement",
+						"description": "Toggle Entanglement causal verification for this conversation",
+						"l10n": {
+							"zh-TW": "為目前對話開啟或關閉糾纏因果驗證",
+							"zh-CN": "为当前对话开启或关闭纠缠因果验证"
+						},
+						"icon": "git-compare",
+						"command": "agentBridge.entanglement.toggle"
+					},
+					{
+						"name": "usage",
+						"description": "Show or refresh 5h and 7d usage quotas in the chat panel",
+						"l10n": {
+							"zh-TW": "在聊天面板顯示或重新整理 5h 與 7d 用量額度",
+							"zh-CN": "在聊天面板显示或刷新 5h 与 7d 用量额度"
+						},
+						"icon": "pulse",
+						"command": "agentBridge.usage.togglePanel"
+					},
+					{
+						"name": "proxy",
+						"description": "Configure network route, system proxy, or test connectivity for Antigravity CLI",
+						"l10n": {
+							"zh-TW": "設定 Antigravity CLI 網路路由、系統代理或測試連通性",
+							"zh-CN": "配置 Antigravity CLI 网络路由、系统代理或测试连通性"
+						},
+						"icon": "globe",
+						"command": "agentBridge.antigravity.configureProxy"
+					}
+				],
+				"surfaces": [
+					{
+						"id": "entanglementBar",
+						"title": "Entanglement Dashboard",
+						"l10n": {
+							"zh-TW": "糾纏儀表板",
+							"zh-CN": "纠缠仪表盘"
+						},
+						"entry": "media/entanglement-dashboard.html",
+						"slot": "chat.messages.top",
+						"height": 0
+					},
+					{
+						"id": "usageBar",
+						"title": "Agent Usage Quota",
+						"l10n": {
+							"zh-TW": "代理即時額度",
+							"zh-CN": "代理实时额度"
+						},
+						"entry": "media/usage-bar.html",
+						"slot": "chat.input.above",
+						"height": 0
+					}
+				],
+				"options": {
+					"title": "Agent Bridge",
+					"l10n": {
+						"zh-TW": "Agent Bridge",
+						"zh-CN": "Agent Bridge"
+					},
+					"items": [
+						{
+							"setting": "agentBridge.antigravity.proxyMode",
+							"title": "Antigravity network route",
+							"l10n": {
+								"zh-TW": "Antigravity 網路路由",
+								"zh-CN": "Antigravity 网络路由"
+							},
+							"description": "Auto uses an active Clash / V2Ray System Proxy without TUN mode when reachable, or connects directly when available.",
+							"descriptionL10n": {
+								"zh-TW": "「智慧自動」在偵測到可連通的系統代理時自動走代理（免開 Clash TUN），未開代理且直連可用時自動走本機直連。",
+								"zh-CN": "“智能自动”在检测到可连通的系统代理时自动走代理（免开 Clash TUN），未开代理且直连可用时自动走本机直连。"
+							},
+							"choices": [
+								{
+									"value": "auto",
+									"title": "Auto (Direct / System proxy)",
+									"l10n": {
+										"zh-TW": "智慧自動（直連 / 系統代理）",
+										"zh-CN": "智能自动（直连 / 系统代理）"
+									}
+								},
+								{
+									"value": "system",
+									"title": "System proxy (no TUN needed)",
+									"l10n": {
+										"zh-TW": "系統代理（免開 TUN）",
+										"zh-CN": "系统代理（免开 TUN）"
+									}
+								},
+								{
+									"value": "direct",
+									"title": "Direct",
+									"l10n": {
+										"zh-TW": "本機直連",
+										"zh-CN": "本机直连"
+									}
+								},
+								{
+									"value": "custom",
+									"title": "Custom proxy",
+									"l10n": {
+										"zh-TW": "自訂代理",
+										"zh-CN": "自定义代理"
+									}
+								}
+							]
+						},
+						{
+							"setting": "agentBridge.antigravity.proxyUrl",
+							"title": "Antigravity custom proxy URL",
+							"l10n": {
+								"zh-TW": "Antigravity 自訂代理位址",
+								"zh-CN": "Antigravity 自定义代理地址"
+							},
+							"description": "Used when network route is Custom proxy (supports http://, https://, and socks5://, e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:10808).",
+							"descriptionL10n": {
+								"zh-TW": "選擇「自訂代理」時使用（支援 http://、https:// 與 socks5://，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:10808）。",
+								"zh-CN": "选择“自定义代理”时使用（支持 http://、https:// 与 socks5://，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:10808）。"
+							}
+						},
+						{
+							"setting": "agentBridge.usageBar.display",
+							"title": "Chat input quota drawer",
+							"l10n": {
+								"zh-TW": "輸入框上方額度面板",
+								"zh-CN": "输入框上方额度面板"
+							},
+							"description": "Usage quotas appear only when an Antigravity CLI (Gemini CLI) model is selected. Choose whether the drawer above the chat box opens on demand (/usage or toolbar button) or stays pinned.",
+							"descriptionL10n": {
+								"zh-TW": "僅在選取 Antigravity CLI（Gemini CLI）模型時顯示用量。選擇聊天輸入框上方的額度面板是按需呼出（工具列按鈕或 /usage）或常駐顯示。",
+								"zh-CN": "仅在选中 Antigravity CLI（Gemini CLI）模型时显示用量。选择聊天输入框上方的额度面板是按需呼出（工具栏按钮或 /usage）还是常驻显示。"
+							},
+							"choices": [
+								{
+									"value": "statusBarOnly",
+									"title": "On demand (/usage or toolbar button)",
+									"l10n": {
+										"zh-TW": "按需呼出（預設不常駐輸入框上方）",
+										"zh-CN": "按需呼出（默认不常驻输入框上方）"
+									}
+								},
+								{
+									"value": "always",
+									"title": "Pin above input for Gemini CLI",
+									"l10n": {
+										"zh-TW": "選取 Gemini CLI 時常駐於輸入框上方",
+										"zh-CN": "选中 Gemini CLI 时常驻于输入框上方"
+									}
+								},
+								{
+									"value": "entanglementOnly",
+									"title": "Entanglement conversations only",
+									"l10n": {
+										"zh-TW": "僅在糾纏對話常駐於輸入框上方",
+										"zh-CN": "仅在纠缠对话常驻于输入框上方"
+									}
+								}
+							]
+						},
+						{
+							"setting": "agentBridge.taskContinuity.enabled",
+							"title": "Smart mid-task interjection continuity",
+							"l10n": {
+								"zh-TW": "執行中插話智慧推進與主任務保護",
+								"zh-CN": "运行中插话智能推进与主任务保护"
+							},
+							"description": "Preserve the unfinished primary task when you interject mid-run (e.g. checking syntax): report the check and automatically resume the task.",
+							"descriptionL10n": {
+								"zh-TW": "在任務執行中途插話（如檢查語法或補充約束）時鎖定保護主任務，輸出簡報後自動繼續完成原任務。",
+								"zh-CN": "在任务运行中途插话（如检查语法或补充约束）时锁定保护主任务，输出中间简报后自动继续推进原任务。"
+							}
+						},
+						{
+							"setting": "agentBridge.sharedSkills",
+							"title": "Share skills across agents",
+							"l10n": {
+								"zh-TW": "跨代理共用技能（智慧軟連結）",
+								"zh-CN": "跨代理共享技能（智能软链接）"
+							},
+							"description": "Share workspace and global skills across CLI agents via directory links in plugin storage.",
+							"descriptionL10n": {
+								"zh-TW": "透過外掛儲存區目錄連結跨代理共用技能，不改動專案設定。",
+								"zh-CN": "通过插件存储区目录链接跨代理共享技能，不改动项目配置。"
+							}
+						},
+						{
+							"setting": "agentBridge.keepAlive.minutes",
+							"title": "Keep agents running (minutes)",
+							"l10n": {
+								"zh-TW": "訊息之間常駐分鐘數",
+								"zh-CN": "消息之间常驻分钟数"
+							},
+							"description": "Minutes an idle agent process stays warm between messages (0 = off).",
+							"descriptionL10n": {
+								"zh-TW": "代理程序在回覆後保持待命的分鐘數（0 為關閉）。",
+								"zh-CN": "代理进程在回复后保持热待命的分钟数（0 为关闭）。"
+							}
+						}
+					]
+				},
+				"spaces": [
+					{
+						"id": "entanglement",
+						"title": "Entanglement",
+						"l10n": {
+							"zh-TW": "糾纏儀表板",
+							"zh-CN": "纠缠仪表盘"
+						},
+						"subtitle": "Causal Trace · Evidence · Graph",
+						"subtitleL10n": {
+							"zh-TW": "因果追蹤 · 證據 · 因果圖",
+							"zh-CN": "因果追踪 · 证据 · 因果图"
+						},
+						"icon": "git-compare",
+						"pages": [
+							{
+								"id": "overview",
+								"title": "Overview",
+								"l10n": {
+									"zh-TW": "總覽",
+									"zh-CN": "总览"
+								},
+								"description": "Live phase, confidence, root cause, and hypotheses of the selected Entanglement conversation.",
+								"descriptionL10n": {
+									"zh-TW": "所選糾纏對話的即時階段、信心、根因與假設。",
+									"zh-CN": "所选纠缠对话的实时阶段、置信度、根因与假设。"
+								},
+								"blocks": [
+									{
+										"type": "text",
+										"text": "No active Entanglement conversation yet. Switch a chat on Antigravity CLI or Claude Code to Entanglement mode to stream live causal state here.",
+										"textL10n": {
+											"zh-TW": "目前尚無進行中的糾纏對話。將 Antigravity CLI 或 Claude Code 的對話切到糾纏模式後，即時因果狀態會同步顯示在此。",
+											"zh-CN": "当前尚无进行中的纠缠对话。将 Antigravity CLI 或 Claude Code 的对话切到纠缠模式后，实时因果状态会同步显示在这里。"
+										},
+										"state": "headline"
+									},
+									{
+										"type": "meters",
+										"title": "Confidence & Progress",
+										"l10n": {
+											"zh-TW": "信心與進度",
+											"zh-CN": "置信度与进度"
+										},
+										"state": "meters"
+									},
+									{
+										"type": "rows",
+										"title": "Causal State",
+										"l10n": {
+											"zh-TW": "因果狀態",
+											"zh-CN": "因果状态"
+										},
+										"state": "summary"
+									},
+									{
+										"type": "list",
+										"title": "Hypotheses",
+										"l10n": {
+											"zh-TW": "假設清單",
+											"zh-CN": "假设列表"
+										},
+										"state": "hypotheses"
+									},
+									{
+										"type": "button",
+										"command": "agentBridge.entanglement.refresh",
+										"title": "Refresh",
+										"l10n": {
+											"zh-TW": "重新整理",
+											"zh-CN": "刷新"
+										},
+										"description": "Push the latest causal runtime state to every dashboard view.",
+										"descriptionL10n": {
+											"zh-TW": "重新同步最新因果狀態到所有儀表板檢視。",
+											"zh-CN": "重新同步最新因果状态到所有仪表盘视图。"
+										},
+										"icon": "refresh"
+									}
+								]
+							},
+							{
+								"id": "evidence",
+								"title": "Evidence",
+								"l10n": {
+									"zh-TW": "證據與澄清",
+									"zh-CN": "证据与澄清"
+								},
+								"description": "Tool-grounded observations, user clarifications, and causal engine guards.",
+								"descriptionL10n": {
+									"zh-TW": "由工具落地驗證的觀察證據、使用者澄清與因果引擎糾偏紀錄。",
+									"zh-CN": "由工具落地验证的观察证据、用户澄清与因果引擎纠偏记录。"
+								},
+								"blocks": [
+									{
+										"type": "list",
+										"title": "Evidence Log",
+										"l10n": {
+											"zh-TW": "證據日誌",
+											"zh-CN": "证据日志"
+										},
+										"state": "evidence"
+									},
+									{
+										"type": "list",
+										"title": "Clarifications",
+										"l10n": {
+											"zh-TW": "澄清紀錄",
+											"zh-CN": "澄清记录"
+										},
+										"state": "clarifications"
+									},
+									{
+										"type": "list",
+										"title": "Engine Guards",
+										"l10n": {
+											"zh-TW": "引擎糾偏",
+											"zh-CN": "引擎纠偏"
+										},
+										"state": "corrections"
+									}
+								]
+							},
+							{
+								"id": "graph",
+								"title": "Causal Graph",
+								"l10n": {
+									"zh-TW": "因果圖",
+									"zh-CN": "因果图"
+								},
+								"description": "Interactive causal graph, phase stepper, and live runtime view.",
+								"descriptionL10n": {
+									"zh-TW": "互動式因果圖、階段進度條與即時追蹤儀表板。",
+									"zh-CN": "交互式因果图、阶段进度条与实时追踪仪表盘。"
+								},
+								"frame": {
+									"entry": "media/entanglement-dashboard.html"
+								}
+							},
+							{
+								"id": "sessions",
+								"title": "Conversations",
+								"l10n": {
+									"zh-TW": "對話切換",
+									"zh-CN": "对话切换"
+								},
+								"description": "Switch which Entanglement conversation is inspected, or inspect archived episodes.",
+								"descriptionL10n": {
+									"zh-TW": "選擇要檢視的糾纏對話，並查看該對話已歸檔的調查回合。",
+									"zh-CN": "选择要查看的纠缠对话，并浏览该对话已归档的调查回合。"
+								},
+								"blocks": [
+									{
+										"type": "text",
+										"text": "Pick a conversation below to inspect its live causal state across Overview, Evidence, and Causal Graph.",
+										"textL10n": {
+											"zh-TW": "在下方點選對話，即可在總覽、證據與因果圖頁面切換檢視其即時狀態。",
+											"zh-CN": "在下方点击对话，即可在总览、证据与因果图页面切换查看其实时状态。"
+										},
+										"state": "sessionsNote"
+									},
+									{
+										"type": "list",
+										"title": "Active Conversations",
+										"l10n": {
+											"zh-TW": "糾纏對話清單",
+											"zh-CN": "纠缠对话列表"
+										},
+										"state": "conversations",
+										"command": "agentBridge.entanglement.select"
+									},
+									{
+										"type": "list",
+										"title": "Episode History",
+										"l10n": {
+											"zh-TW": "歷史回合",
+											"zh-CN": "历史回合"
+										},
+										"state": "history"
+									}
+								]
+							},
+							{
+								"id": "quota",
+								"title": "Quota & Status",
+								"l10n": {
+									"zh-TW": "額度與狀態",
+									"zh-CN": "额度与状态"
+								},
+								"description": "Live 5-hour and 7-day usage limits across connected CLI agents.",
+								"descriptionL10n": {
+									"zh-TW": "已連接外部代理程式的即時 5 小時與 7 天用量額度。",
+									"zh-CN": "已连接外部代理程序的实时 5 小时与 7 天用量额度。"
+								},
+								"blocks": [
+									{
+										"type": "text",
+										"text": "No connected agent usage limits yet.",
+										"textL10n": {
+											"zh-TW": "目前尚無已連接的外部代理額度。",
+											"zh-CN": "当前尚无已连接的外部代理额度。"
+										},
+										"state": "quotaHeadline"
+									},
+									{
+										"type": "meters",
+										"title": "Usage Meters (5h / 7d)",
+										"l10n": {
+											"zh-TW": "用量進度條（5h / 7d）",
+											"zh-CN": "用量进度条（5h / 7d）"
+										},
+										"state": "quotaMeters"
+									},
+									{
+										"type": "rows",
+										"title": "Limit Breakdown",
+										"l10n": {
+											"zh-TW": "限額明細",
+											"zh-CN": "限额明细"
+										},
+										"state": "quotaRows"
+									},
+									{
+										"type": "button",
+										"command": "agentBridge.usage.refresh",
+										"title": "Refresh Quotas",
+										"l10n": {
+											"zh-TW": "重新整理額度",
+											"zh-CN": "刷新额度"
+										},
+										"description": "Fetch the latest 5h and 7d usage limits from connected CLI agents.",
+										"descriptionL10n": {
+											"zh-TW": "立即向已連接的外部代理查詢最新 5h 與 7d 額度。",
+											"zh-CN": "立即向已连接的外部代理查询最新 5h 与 7d 额度。"
+										},
+										"icon": "refresh"
+									}
+								]
+							}
+						]
 					}
 				]
 			}
@@ -273,8 +797,38 @@
 				"category": "%displayName%"
 			},
 			{
+				"command": "agentBridge.antigravity.configureProxy",
+				"title": "%command.antigravityProxy%",
+				"category": "%displayName%"
+			},
+			{
 				"command": "agentBridge.keepAlive.configure",
 				"title": "%command.keepAlive%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "agentBridge.entanglement.refresh",
+				"title": "%command.entanglementRefresh%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "agentBridge.entanglement.select",
+				"title": "%command.entanglementSelect%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "agentBridge.entanglement.toggle",
+				"title": "%command.entanglementToggle%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "agentBridge.usage.refresh",
+				"title": "%command.usageRefresh%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "agentBridge.usage.togglePanel",
+				"title": "%command.usageTogglePanel%",
 				"category": "%displayName%"
 			}
 		],
@@ -317,13 +871,64 @@
 					"scope": "application",
 					"description": "%config.antigravityDeleteConversations%"
 				},
+				"agentBridge.antigravity.readablePaths": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": [],
+					"scope": "application",
+					"description": "%config.antigravityReadablePaths%"
+				},
+				"agentBridge.antigravity.proxyMode": {
+					"type": "string",
+					"enum": [
+						"auto",
+						"system",
+						"direct",
+						"custom"
+					],
+					"default": "auto",
+					"scope": "application",
+					"description": "%config.antigravityProxyMode%"
+				},
+				"agentBridge.antigravity.proxyUrl": {
+					"type": "string",
+					"default": "",
+					"scope": "application",
+					"description": "%config.antigravityProxyUrl%"
+				},
+				"agentBridge.sharedSkills": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"description": "%config.sharedSkills%"
+				},
 				"agentBridge.keepAlive.minutes": {
 					"type": "number",
 					"default": 0,
 					"minimum": 0,
 					"maximum": 240,
+					"multipleOf": 5,
 					"scope": "application",
 					"description": "%config.keepAlive%"
+				},
+				"agentBridge.usageBar.display": {
+					"type": "string",
+					"enum": [
+						"statusBarOnly",
+						"always",
+						"entanglementOnly"
+					],
+					"default": "statusBarOnly",
+					"scope": "application",
+					"description": "%config.usageBarDisplay%"
+				},
+				"agentBridge.taskContinuity.enabled": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"description": "%config.taskContinuity%"
 				}
 			}
 		}

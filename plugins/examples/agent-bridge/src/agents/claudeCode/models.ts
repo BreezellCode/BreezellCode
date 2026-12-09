@@ -18,19 +18,21 @@ type Effort = typeof EFFORTS[number];
 /**
  * The models Claude Code's own model picker offers, from its answer to `initialize` (each `value` is what
  * `--model` takes: an alias such as `opus`, or a full id such as `claude-opus-4-8`). "Default" is named
- * after the model it stands for: Default (Opus 5.5).
+ * after the model it stands for: Default (Opus 5.5); one that does not say which keeps its own name.
  */
 export function modelsOfInitialize(raw: unknown): ClaudeModel[] {
 	type Listed = { value: string; displayName?: unknown; description?: unknown; resolvedModel?: unknown; supportsEffort?: unknown; supportedEffortLevels?: unknown };
 	const listed = (Array.isArray(raw) ? raw : []).filter((m): m is Listed => !!m && typeof m === 'object' && typeof (m as Listed).value === 'string' && !!(m as Listed).value);
 	const nameOf = (m: Listed) => typeof m.displayName === 'string' && m.displayName.trim() ? m.displayName.trim() : m.value;
-	const named = new Map<unknown, string>(listed.filter(m => m.value !== 'default').map(m => [m.resolvedModel, nameOf(m)]));
+	// Only by a model each names: two that name none are not the same model.
+	const resolvedOf = (m: Listed) => typeof m.resolvedModel === 'string' && m.resolvedModel ? m.resolvedModel : undefined;
+	const named = new Map<string, string>(listed.flatMap(m => m.value !== 'default' && resolvedOf(m) ? [[resolvedOf(m)!, nameOf(m)] as const] : []));
 	return listed.map(m => {
 		const description = typeof m.description === 'string' && m.description.trim() ? m.description.trim() : undefined;
-		const title = m.value === 'default' && named.has(m.resolvedModel) ? `Default (${named.get(m.resolvedModel)})` : nameOf(m);
+		const resolved = resolvedOf(m);
+		const title = m.value === 'default' && resolved && named.has(resolved) ? `Default (${named.get(resolved)})` : nameOf(m);
 		const levels = m.supportsEffort === true && Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels : [];
 		const efforts = EFFORTS.filter(level => levels.includes(level));
-		const resolved = typeof m.resolvedModel === 'string' && m.resolvedModel ? m.resolvedModel : undefined;
 		return { id: m.value, title, ...(description ? { description } : {}), family: 'claude' as const, ...(efforts.length ? { efforts } : {}), ...(resolved ? { resolved } : {}) };
 	});
 }

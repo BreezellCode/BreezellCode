@@ -18,6 +18,7 @@ export interface RunResult {
 
 export interface RunOptions {
 	readonly timeoutMs?: number;
+	readonly env?: Readonly<Record<string, string>>;
 }
 
 /** Runs one program with fixed arguments; rejects when it cannot be started or takes too long. */
@@ -30,7 +31,7 @@ export interface Target {
 	readonly path: string;
 	/** The WSL distribution it is in. */
 	readonly distro?: string;
-	readonly ask: (args: readonly string[]) => Promise<RunResult>;
+	readonly ask: (args: readonly string[], env?: Readonly<Record<string, string>>) => Promise<RunResult>;
 	/** Starts it with its input and output open, in `cwd` (a path where it runs: inside WSL for a WSL one); `env`: variables of its own besides. */
 	readonly start: (args: readonly string[], cwd: string | undefined, env?: Readonly<Record<string, string>>) => ChildProcess;
 	/** Its config folder (where its sessions are), as this computer reaches it; undefined when it cannot be told. */
@@ -48,7 +49,7 @@ export function createStarter(env: NodeJS.ProcessEnv = process.env, platform: st
 		const win = platform === 'win32';
 		const batch = win && /\.(cmd|bat)$/i.test(file);
 		const command = batch ? (envValue(env, 'ComSpec') || 'cmd.exe') : file;
-		const commandArgs = batch ? ['/d', '/s', '/c', `"${[`"${file}"`, ...args].join(' ')}"`] : [...args];
+		const commandArgs = batch ? batchArgs(file, args) : [...args];
 		return spawn(command, commandArgs, {
 			cwd: options.cwd || undefined,
 			env: withFolderOnPath(options.env ? { ...env, ...options.env } : env, (win ? path.win32 : path.posix).dirname(file), win),
@@ -57,6 +58,29 @@ export function createStarter(env: NodeJS.ProcessEnv = process.env, platform: st
 			stdio: ['pipe', 'pipe', 'pipe'],
 		});
 	};
+}
+
+/**
+ * The arguments of cmd.exe that run a batch file (`file`: npm's .cmd launcher) with `args`, each reaching the program
+ * the launcher runs as it was. cmd.exe reads the line twice: as this command, and again where the launcher passes its
+ * arguments on (%*). So each one is quoted as a Windows program reads its command line (CommandLineToArgvW: the
+ * backslashes before a quote doubled, the quote escaped), then each of cmd.exe's special characters in it is escaped
+ * with ^ for both readings, as cross-spawn does. One of letters, digits and -_+.:/\@ only goes as it is: nothing in it
+ * is special to either.
+ */
+export function batchArgs(file: string, args: readonly string[]): string[] {
+	return ['/d', '/s', '/c', `"${[`"${file}"`, ...args.map(batchArg)].join(' ')}"`];
+}
+
+/** What cmd.exe reads as more than a character of a word (cross-spawn's list). */
+const CMD_SPECIAL = /([()\][%!^"`<>&|;, *?])/g;
+
+function batchArg(arg: string): string {
+	if (/^[A-Za-z0-9_\-+.:/\\@]+$/.test(arg) && !arg.endsWith('\\')) {
+		return arg;
+	}
+	const quoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
+	return quoted.replace(CMD_SPECIAL, '^$1').replace(CMD_SPECIAL, '^$1');
 }
 
 /** How long one call to an agent may take: its first start on Windows can be slow. */
@@ -99,6 +123,8 @@ export interface ProgramSpec {
 	readonly names: readonly string[];
 	/** Folders of its own under the home folder (['.claude', 'local']), looked at after the usual ones. */
 	readonly homeFolders?: readonly (readonly string[])[];
+	/** Folders of its own under `%LOCALAPPDATA%` on Windows (['agy', 'bin']), looked at after the usual ones. */
+	readonly localAppDataFolders?: readonly (readonly string[])[];
 	/** Its folder of its own inside WSL ($HOME/.claude/local), looked at after ~/.local/bin. */
 	readonly wslHomeFolders?: readonly string[];
 	/** A shell line inside WSL printing its config folder (Claude Code: ${CLAUDE_CONFIG_DIR:-$HOME/.claude}); none: not told. */
@@ -125,6 +151,10 @@ export function programCandidates(spec: ProgramSpec, env: Env, platform: string,
 		add(home, 'scoop', 'shims');
 		add(home, '.bun', 'bin');
 		add(home, '.volta', 'bin');
+		const winLocalRoot = localAppData || (home ? join(home, 'AppData', 'Local') : undefined);
+		for (const own of spec.localAppDataFolders ?? []) {
+			add(winLocalRoot, ...own);
+		}
 	} else {
 		add(home, '.local', 'bin');                               // the native installers
 		if (platform === 'darwin') {
@@ -251,7 +281,7 @@ export function wslTarget(spec: Pick<ProgramSpec, 'wslConfigDir'>, file: string,
 		where: 'wsl',
 		path: file,
 		distro,
-		ask: args => run(exe, wslArgs(where, wslRunScript(file, args), false), { timeoutMs: WSL_TIMEOUT_MS }),
+		ask: (args, vars) => run(exe, wslArgs(where, wslRunScript(file, args, vars), false), { timeoutMs: WSL_TIMEOUT_MS }),
 		start: (args, cwd, vars) => starter(exe, wslArgs(where, wslRunScript(file, args, vars), false, cwd ? wslPathOf(cwd) : '~'), {}),
 		// Asked of the distribution itself (no double quotes: see wslRunScript), then reached through \\wsl$.
 		configDir: async () => {
@@ -271,7 +301,25 @@ export function wslTarget(spec: Pick<ProgramSpec, 'wslConfigDir'>, file: string,
 
 export function nativeTarget(file: string, run: Runner, start?: Starter, configDir?: string): Target {
 	const starter = start ?? createStarter();
-	return { where: 'native', path: file, ask: args => run(file, args, { timeoutMs: RUN_TIMEOUT_MS }), start: (args, cwd, env) => starter(file, args, { cwd, ...(env ? { env } : {}) }), configDir: async () => configDir };
+	return {
+		where: 'native',
+		path: file,
+		ask: (args, env) => run(file, args, env && Object.keys(env).length ? { timeoutMs: RUN_TIMEOUT_MS, env } : { timeoutMs: RUN_TIMEOUT_MS }),
+		start: (args, cwd, env) => starter(file, args, { cwd, ...(env && Object.keys(env).length ? { env } : {}) }),
+		configDir: async () => configDir,
+	};
+}
+
+/** Wraps a `Target` so every `ask` and `start` call inherits `baseEnv` (e.g. `HTTPS_PROXY` + `NO_PROXY`) unless overridden. */
+export function withTargetEnv(target: Target, baseEnv: Readonly<Record<string, string>> | undefined): Target {
+	if (!baseEnv || !Object.keys(baseEnv).length) {
+		return target;
+	}
+	return {
+		...target,
+		ask: (args, env) => target.ask(args, env ? { ...baseEnv, ...env } : baseEnv),
+		start: (args, cwd, env) => target.start(args, cwd, env ? { ...baseEnv, ...env } : baseEnv),
+	};
 }
 
 export interface LocateOptions {
@@ -327,11 +375,12 @@ export function createRunner(home: string, env: NodeJS.ProcessEnv = process.env,
 		const win = platform === 'win32';
 		const batch = win && /\.(cmd|bat)$/i.test(file);
 		const command = batch ? (envValue(env, 'ComSpec') || 'cmd.exe') : file;
-		const commandArgs = batch ? ['/d', '/s', '/c', `"${[`"${file}"`, ...args].join(' ')}"`] : [...args];
+		const commandArgs = batch ? batchArgs(file, args) : [...args];
 		const timeout = options?.timeoutMs ?? RUN_TIMEOUT_MS;
+		const mergedEnv = options?.env ? { ...env, ...options.env } : env;
 		execFile(command, commandArgs, {
 			cwd: home || undefined,
-			env: withFolderOnPath(env, (win ? path.win32 : path.posix).dirname(file), win),
+			env: withFolderOnPath(mergedEnv, (win ? path.win32 : path.posix).dirname(file), win),
 			timeout,
 			windowsHide: true,
 			windowsVerbatimArguments: batch,

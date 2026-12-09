@@ -19,6 +19,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { isAgentId, joinFor } from '../../core/paths';
+import type { ContextParts } from '../../core/turn';
 
 /** A model step as agy has written it so far. */
 export interface AgyModelStep {
@@ -26,10 +27,32 @@ export interface AgyModelStep {
 	readonly text: string;
 }
 
+/** One nested group inside agy's TokenBreakdown (tools, prompt sections, rules, MCP servers). */
+export interface AgyTokenGroup {
+	readonly name: string;
+	readonly tokens: number;
+	readonly children?: readonly AgyTokenGroup[];
+}
+
+/** One top-level group in agy's TokenBreakdown (TokenType enum in field 2). */
+export interface AgyTopTokenGroup extends AgyTokenGroup {
+	readonly type: number;
+}
+
+/** What agy's latest gen_metadata row says of the model's context window and token breakdown. */
+export interface AgyContextMetadata {
+	readonly estimatedTokens?: number;
+	readonly maxContextTokens?: number;
+	readonly totalTokens?: number;
+	readonly groups?: readonly AgyTopTokenGroup[];
+}
+
 /** A conversation's record, read again each time. */
 export interface AgyLiveSteps {
 	/** Its model steps from this one on, as written now; none when it cannot be read now. */
 	read(from: number): Promise<Map<number, AgyModelStep> | undefined>;
+	/** Its latest context window and token breakdown from gen_metadata; none when unavailable. */
+	readContext?(): Promise<AgyContextMetadata | undefined>;
 	dispose(): void;
 }
 
@@ -69,6 +92,36 @@ export function agyLiveSteps(file: string, options?: { readonly copy?: boolean }
 /** Each step's size, without loading it (SQLite answers length() of a blob from its record's header). */
 const SIZES_FROM = 'select idx, length(step_payload) as size from steps where idx >= ? order by idx';
 const STEP_AT = 'select step_payload from steps where idx = ?';
+/** Latest generator metadata row (holds ContextWindowMetadata: max_context_tokens and TokenBreakdown). */
+const LATEST_GEN_META = 'select idx, length(data) as size from gen_metadata order by idx desc limit 1';
+const GEN_META_AT = 'select data from gen_metadata where idx = ?';
+
+/** Caches the latest gen_metadata context breakdown by row index and blob size so unchanged rows are not re-decoded. */
+class ContextCache {
+	private seen: { readonly idx: number; readonly size: unknown } | undefined;
+	private value: AgyContextMetadata | undefined;
+
+	get current(): AgyContextMetadata | undefined {
+		return this.value;
+	}
+
+	refresh(statements: { readonly latest: Statement; readonly at: Statement }): AgyContextMetadata | undefined {
+		const row = statements.latest.get();
+		if (!row || typeof row.idx !== 'number') {
+			return this.value;
+		}
+		if (this.seen && this.seen.idx === row.idx && this.seen.size === row.size) {
+			return this.value;
+		}
+		const data = statements.at.get(row.idx)?.data;
+		this.seen = { idx: row.idx, size: row.size };
+		const decoded = data instanceof Uint8Array ? agyContextMetadataOf(data) : undefined;
+		if (decoded) {
+			this.value = decoded;
+		}
+		return this.value;
+	}
+}
 
 /**
  * The steps read so far, and the size each had then: a step is loaded again only once its size changed. agy writes a
@@ -80,9 +133,11 @@ class StepCache {
 	private readonly sizes = new Map<number, unknown>();
 	private readonly steps = new Map<number, AgyModelStep>();
 	private order: number[] = [];
+	private lastView: { readonly from: number; readonly map: Map<number, AgyModelStep> } | undefined;
 
 	/** Reads what changed of the steps from `from` on (through an open database's statements). */
 	refresh(statements: { readonly sizes: Statement; readonly step: Statement }, from: number): void {
+		this.lastView = undefined;
 		const rows = statements.sizes.all(from);
 		const order: number[] = [];
 		for (const row of rows) {
@@ -116,6 +171,9 @@ class StepCache {
 
 	/** The model steps from `from` on, in their order. */
 	view(from: number): Map<number, AgyModelStep> {
+		if (this.lastView?.from === from) {
+			return this.lastView.map;
+		}
 		const out = new Map<number, AgyModelStep>();
 		for (const idx of this.order) {
 			const step = idx >= from ? this.steps.get(idx) : undefined;
@@ -123,6 +181,7 @@ class StepCache {
 				out.set(idx, step);
 			}
 		}
+		this.lastView = { from, map: out };
 		return out;
 	}
 }
@@ -132,9 +191,11 @@ class StepCache {
  * whether another connection (agy's) committed anything since the last read, and nothing is read while it did not.
  */
 class OpenedDatabase implements AgyLiveSteps {
-	private db: { readonly db: Database; readonly sizes: Statement; readonly step: Statement; readonly version: Statement } | undefined;
+	private db: { readonly db: Database; readonly sizes: Statement; readonly step: Statement; readonly version: Statement; meta?: { readonly latest: Statement; readonly at: Statement } | null } | undefined;
 	private readonly cache = new StepCache();
+	private readonly contextCache = new ContextCache();
 	private seen: { readonly version: unknown; readonly from: number } | undefined;
+	private seenContextVersion: unknown;
 
 	constructor(private readonly sql: Sqlite, private readonly file: string) { }
 
@@ -154,11 +215,36 @@ class OpenedDatabase implements AgyLiveSteps {
 		}
 	}
 
+	async readContext(): Promise<AgyContextMetadata | undefined> {
+		try {
+			const open = this.db ??= this.open();
+			const version = open.version.get()?.data_version;
+			if (this.seenContextVersion === undefined || this.seenContextVersion !== version) {
+				if (open.meta === undefined) {
+					try {
+						open.meta = { latest: open.db.prepare(LATEST_GEN_META), at: open.db.prepare(GEN_META_AT) };
+					} catch {
+						// Older or minimal database without gen_metadata: do not disturb steps reading.
+						open.meta = null;
+					}
+				}
+				if (open.meta) {
+					this.contextCache.refresh(open.meta);
+				}
+				this.seenContextVersion = version;
+			}
+			return this.contextCache.current;
+		} catch {
+			this.close();
+			return undefined;
+		}
+	}
+
 	dispose(): void {
 		this.close();
 	}
 
-	private open() {
+	private open(): NonNullable<OpenedDatabase['db']> {
 		const db = new this.sql.DatabaseSync(this.file, { readOnly: true });
 		try {
 			return { db, sizes: db.prepare(SIZES_FROM), step: db.prepare(STEP_AT), version: db.prepare('pragma data_version') };
@@ -172,6 +258,7 @@ class OpenedDatabase implements AgyLiveSteps {
 		const open = this.db;
 		this.db = undefined;
 		this.seen = undefined;
+		this.seenContextVersion = undefined;
 		try {
 			open?.db.close();
 		} catch {
@@ -248,7 +335,10 @@ class CopiedDatabase implements AgyLiveSteps {
 	private copied = false;
 	/** The copy changed since its steps were last read. */
 	private changed = true;
+	/** The copy changed since its gen_metadata was last read. */
+	private contextChanged = true;
 	private readonly cache = new StepCache();
+	private readonly contextCache = new ContextCache();
 	private lastFrom: number | undefined;
 	private copyFailedAt: number | undefined;
 	private disposed = false;
@@ -279,6 +369,31 @@ class CopiedDatabase implements AgyLiveSteps {
 			return this.cache.view(from);
 		} catch {
 			// Not one of agy's records yet (no steps written): read again once agy wrote more.
+			return undefined;
+		}
+	}
+
+	async readContext(): Promise<AgyContextMetadata | undefined> {
+		try {
+			if (!await this.update()) {
+				return undefined;
+			}
+		} catch {
+			this.copied = false;
+			return undefined;
+		}
+		try {
+			if (this.contextChanged) {
+				const db = new this.sql.DatabaseSync(this.copyPath(), { readOnly: true });
+				try {
+					this.contextCache.refresh({ latest: db.prepare(LATEST_GEN_META), at: db.prepare(GEN_META_AT) });
+				} finally {
+					db.close();
+				}
+				this.contextChanged = false;
+			}
+			return this.contextCache.current;
+		} catch {
 			return undefined;
 		}
 	}
@@ -381,6 +496,7 @@ class CopiedDatabase implements AgyLiveSteps {
 				if ((!header && !still) || (header && still && header.salt1 === still.salt1 && header.salt2 === still.salt2)) {
 					this.copied = true;
 					this.changed = true;
+					this.contextChanged = true;
 					this.logStamp = before ? `${before.size}:${before.mtimeMs}` : 'none';
 					this.logSize = before?.size ?? 0;
 					return true;
@@ -447,12 +563,13 @@ class CopiedDatabase implements AgyLiveSteps {
 		await this.copy!.truncate(size * pageSize);
 		pages.clear();
 		this.changed = true;
+		this.contextChanged = true;
 	}
 }
 
 /** `length` bytes of a file from `position` (fewer at its end). */
 async function readAt(handle: fs.promises.FileHandle, position: number, length: number): Promise<Buffer> {
-	const bytes = Buffer.alloc(length);
+	const bytes = Buffer.allocUnsafe(length);
 	let got = 0;
 	while (got < length) {
 		const { bytesRead } = await handle.read(bytes, got, length - got, position + got);
@@ -479,6 +596,50 @@ function varintAt(bytes: Uint8Array, at: number): [number, number] | undefined {
 
 /** The first length-delimited field `want` of a protobuf message; none when it has none or is not one. */
 function fieldOf(bytes: Uint8Array, want: number): Uint8Array | undefined {
+	return fieldsOf(bytes, want)[0];
+}
+
+/** Every length-delimited value of field `want` in a protobuf message. */
+function fieldsOf(bytes: Uint8Array, want: number): Uint8Array[] {
+	const out: Uint8Array[] = [];
+	let at = 0;
+	while (at < bytes.length) {
+		const key = varintAt(bytes, at);
+		if (!key) {
+			return out;
+		}
+		at = key[1];
+		const field = Math.floor(key[0] / 8);
+		switch (key[0] % 8) {
+			case 0: {
+				const skipped = varintAt(bytes, at);
+				if (!skipped) {
+					return out;
+				}
+				at = skipped[1];
+				break;
+			}
+			case 1: at += 8; break;
+			case 5: at += 4; break;
+			case 2: {
+				const length = varintAt(bytes, at);
+				if (!length || length[1] + length[0] > bytes.length) {
+					return out;
+				}
+				if (field === want) {
+					out.push(bytes.subarray(length[1], length[1] + length[0]));
+				}
+				at = length[1] + length[0];
+				break;
+			}
+			default: return out;
+		}
+	}
+	return out;
+}
+
+/** The first varint value of field `want` in a protobuf message; none when absent or malformed. */
+function varintFieldOf(bytes: Uint8Array, want: number): number | undefined {
 	let at = 0;
 	while (at < bytes.length) {
 		const key = varintAt(bytes, at);
@@ -489,11 +650,14 @@ function fieldOf(bytes: Uint8Array, want: number): Uint8Array | undefined {
 		const field = Math.floor(key[0] / 8);
 		switch (key[0] % 8) {
 			case 0: {
-				const skipped = varintAt(bytes, at);
-				if (!skipped) {
+				const value = varintAt(bytes, at);
+				if (!value) {
 					return undefined;
 				}
-				at = skipped[1];
+				if (field === want) {
+					return value[0];
+				}
+				at = value[1];
 				break;
 			}
 			case 1: at += 8; break;
@@ -502,10 +666,6 @@ function fieldOf(bytes: Uint8Array, want: number): Uint8Array | undefined {
 				const length = varintAt(bytes, at);
 				if (!length || length[1] + length[0] > bytes.length) {
 					return undefined;
-				}
-				const value = bytes.subarray(length[1], length[1] + length[0]);
-				if (field === want) {
-					return value;
 				}
 				at = length[1] + length[0];
 				break;
@@ -527,4 +687,132 @@ export function agyModelStepOf(payload: Uint8Array): AgyModelStep | undefined {
 	const thinking = fieldOf(response, 3);
 	const text = fieldOf(response, 1);
 	return { thinking: thinking ? utf8.decode(thinking) : '', text: text ? utf8.decode(text) : '' };
+}
+
+/** Decodes one nested TokenGroup (1: name, 2: repeated children, 3: num_tokens). */
+function tokenGroupOf(bytes: Uint8Array): AgyTokenGroup {
+	const name = fieldOf(bytes, 1);
+	const rawChildren = fieldsOf(bytes, 2);
+	const tokens = varintFieldOf(bytes, 3) ?? 0;
+	const children = rawChildren.length ? rawChildren.map(tokenGroupOf) : undefined;
+	return { name: name ? utf8.decode(name) : '', tokens: tokens > 0 ? tokens : 0, ...(children ? { children } : {}) };
+}
+
+/**
+ * Decodes ContextWindowMetadata from a `gen_metadata` row (`CortexStepGeneratorMetadata`:
+ * 1=chat_model -> 9=chat_start_metadata -> 10=context_window_metadata).
+ * Holds `max_context_tokens` (4) and `token_breakdown` (3: groups + total_tokens).
+ */
+export function agyContextMetadataOf(data: Uint8Array): AgyContextMetadata | undefined {
+	const chatModel = fieldOf(data, 1);
+	const chatStart = chatModel ? fieldOf(chatModel, 9) : undefined;
+	const windowMeta = chatStart ? fieldOf(chatStart, 10) : undefined;
+	if (!windowMeta) {
+		return undefined;
+	}
+	const estimated = varintFieldOf(windowMeta, 1);
+	const maxContext = varintFieldOf(windowMeta, 4);
+	const breakdown = fieldOf(windowMeta, 3);
+	let totalTokens: number | undefined;
+	let groups: AgyTopTokenGroup[] | undefined;
+	if (breakdown) {
+		const total = varintFieldOf(breakdown, 2);
+		if (total !== undefined && total > 0) {
+			totalTokens = total;
+		}
+		const rawGroups = fieldsOf(breakdown, 1);
+		if (rawGroups.length) {
+			groups = rawGroups.map(raw => {
+				const name = fieldOf(raw, 1);
+				const type = varintFieldOf(raw, 2) ?? 0;
+				const tokens = varintFieldOf(raw, 4) ?? 0;
+				const rawChildren = fieldsOf(raw, 5);
+				const children = rawChildren.length ? rawChildren.map(tokenGroupOf) : undefined;
+				return { name: name ? utf8.decode(name) : '', type, tokens: tokens > 0 ? tokens : 0, ...(children ? { children } : {}) };
+			});
+		}
+	}
+	if (!estimated && !maxContext && !groups?.length) {
+		return undefined;
+	}
+	return {
+		...(estimated && estimated > 0 ? { estimatedTokens: estimated } : {}),
+		...(maxContext && maxContext > 0 ? { maxContextTokens: maxContext } : {}),
+		...(totalTokens ? { totalTokens } : {}),
+		...(groups?.length ? { groups } : {}),
+	};
+}
+
+/** Eager MCP tool tokens inside agy's TOOLS group that belong under MCP rather than built-in/Breezell tools. */
+function externalMcpTokensOf(children: readonly AgyTokenGroup[] | undefined, server: string, ownTools: ReadonlySet<string> | undefined): number {
+	if (!children?.length) {
+		return 0;
+	}
+	const prefix = `mcp_${server}_`;
+	let sum = 0;
+	for (const child of children) {
+		if (child.children?.length) {
+			sum += externalMcpTokensOf(child.children, server, ownTools);
+		} else if (child.name.startsWith('mcp_')) {
+			const isOwn = child.name.startsWith(prefix) && (ownTools ? ownTools.has(child.name.slice(prefix.length)) : !child.name.slice(prefix.length).startsWith('mcp_'));
+			if (!isOwn && child.tokens > 0) {
+				sum += child.tokens;
+			}
+		}
+	}
+	return sum;
+}
+
+/**
+ * Maps agy's TokenBreakdown into Breezell's ContextParts (systemPrompt, tools, rules, skills, mcp, subagents).
+ * Eager MCP tools inside agy's TOOLS group (other than Breezell's own tools on `server`) move to `mcp`, matching
+ * Claude Code's `contextPartsOf`. When agy's estimated total exceeds the model's reported `actualTokens`, parts are
+ * scaled proportionally by `actualTokens / total` so the conversation slice keeps its real share.
+ */
+export function agyContextPartsOf(meta: AgyContextMetadata | undefined, actualTokens: number, server: string, ownTools?: ReadonlySet<string>): ContextParts | undefined {
+	if (!meta?.groups?.length) {
+		return undefined;
+	}
+	let systemPrompt = 0;
+	let tools = 0;
+	let rules = 0;
+	let skills = 0;
+	let mcp = 0;
+	let subagents = 0;
+	let groupSum = 0;
+	for (const group of meta.groups) {
+		const n = group.tokens > 0 ? group.tokens : 0;
+		groupSum += n;
+		switch (group.type) {
+			case 1: systemPrompt += n; break;
+			case 2: {
+				const moved = Math.min(externalMcpTokensOf(group.children, server, ownTools), n);
+				tools += n - moved;
+				mcp += moved;
+				break;
+			}
+			case 3: rules += n; break;
+			case 4: mcp += n; break;
+			case 5:
+			case 8:
+			case 9:
+			case 10: skills += n; break;
+			case 6: subagents += n; break;
+			default: break;
+		}
+	}
+	if (!systemPrompt && !tools && !rules && !skills && !mcp && !subagents) {
+		return undefined;
+	}
+	const total = Math.max(meta.totalTokens ?? 0, groupSum);
+	const scale = actualTokens > 0 && total > actualTokens ? actualTokens / total : 1;
+	const scaled = (n: number) => Math.round(n * scale);
+	return {
+		systemPrompt: scaled(systemPrompt),
+		tools: scaled(tools),
+		rules: scaled(rules),
+		skills: scaled(skills),
+		mcp: scaled(mcp),
+		subagents: scaled(subagents),
+	};
 }

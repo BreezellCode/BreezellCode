@@ -38,6 +38,38 @@ export function folderFor(uri: string | undefined, target: Pick<Target, 'where' 
 	return !target.distro || !distro || distro.toLowerCase() === target.distro.toLowerCase() ? parsed.path : undefined;
 }
 
+/** A remote workspace folder (`vscode-remote://…/path`, such as SSH, tunnels or dev containers) not on this machine. */
+export interface RemoteWorkspace {
+	readonly host: string;
+	readonly path: string;
+	readonly uri: string;
+}
+
+export function remoteWorkspaceOf(uri: string | undefined): RemoteWorkspace | undefined {
+	if (!uri) {
+		return undefined;
+	}
+	try {
+		const parsed = vscode.Uri.parse(uri);
+		if (parsed.scheme !== 'vscode-remote' || !parsed.path.startsWith('/')) {
+			return undefined;
+		}
+		let authority = parsed.authority;
+		try {
+			authority = decodeURIComponent(authority);
+		} catch {
+			// as it is
+		}
+		if (!authority || authority.startsWith('wsl+')) {
+			return undefined;
+		}
+		const host = authority.replace(/^[a-z0-9-]+?\+/i, '') || authority;
+		return { host, path: parsed.path.replace(/\/+$/, '') || '/', uri };
+	} catch {
+		return undefined;
+	}
+}
+
 /** A folder of an SSH window (`vscode-remote://ssh-remote+…/path`), parsed; undefined for any other. */
 function sshFolder(uri: string | undefined): vscode.Uri | undefined {
 	if (!uri) {
@@ -113,16 +145,23 @@ export class SameMachineHosts {
  * A path an agent names, as Breezell opens it (a URI): in the distribution of a WSL window (the folder the
  * conversation is in tells), otherwise as this computer reaches it. Undefined when Breezell cannot.
  */
-export function uriOfPath(path: string, folder: string | undefined, target: Pick<Target, 'where' | 'distro'>, sameMachine = false): string | undefined {
+export function uriOfPath(path: string, folder: string | undefined, target: Pick<Target, 'where' | 'distro'>, sameMachine = false, remote?: Pick<RemoteWorkspace, 'path'>): string | undefined {
 	let parsed: vscode.Uri | undefined;
 	try {
 		parsed = folder ? vscode.Uri.parse(folder) : undefined;
 	} catch {
 		parsed = undefined;
 	}
-	// A WSL window, or an SSH window whose host is that distribution (SameMachineHosts): the window opens its paths.
+	// A WSL window, an SSH window whose host is that distribution (SameMachineHosts), or a bridged remote workspace: the window opens its paths.
 	if (parsed && parsed.scheme === 'vscode-remote') {
-		return target.where === 'wsl' && (folderFor(folder, target) !== undefined || sameMachine) && path.startsWith('/') ? parsed.with({ path, query: '', fragment: '' }).toString() : undefined;
+		if (target.where === 'wsl' && (folderFor(folder, target) !== undefined || sameMachine)) {
+			return path.startsWith('/') ? parsed.with({ path, query: '', fragment: '' }).toString() : undefined;
+		}
+		if (remote) {
+			const full = path.startsWith('/') ? path : !/^[A-Za-z]:[\\/]/.test(path) && !path.startsWith('\\') ? `${remote.path.replace(/\/+$/, '')}/${path.replace(/^\.\//, '')}` : undefined;
+			return full ? parsed.with({ path: full, query: '', fragment: '' }).toString() : undefined;
+		}
+		return undefined;
 	}
 	const local = localPathOf(path, target);
 	return local ? vscode.Uri.file(local).toString() : undefined;

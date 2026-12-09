@@ -75,7 +75,47 @@ const isTaskNotification = (record: Record<string, any>, said: string): boolean 
 	record.origin?.kind === 'task-notification' || (record.origin === undefined && TASK_NOTIFICATION.test(said));
 const tagOf = (text: string, tag: string): string | undefined => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(text)?.[1]?.trim() || undefined;
 
-const cut = (text: string, max: number) => text.length > max ? `${text.slice(0, max)}\n… (${text.length - max} more characters)` : text;
+const cut = (text: string, max: number) => unpin(text.length > max ? `${text.slice(0, max)}\n… (${text.length - max} more characters)` : text);
+
+/** Detaches a retained slice from a multi-megabyte JSONL parent string so V8 can reclaim the file buffer. */
+const unpin = (text: string): string => text.length >= 16 ? Buffer.from(text, 'utf8').toString('utf8') : text;
+
+/** Fast lower-bound walk so multi-megabyte tool inputs fail `toolInputChars` in O(1) without calling JSON.stringify. */
+function withinJsonBudget(value: unknown, limit: number): boolean {
+	let minChars = 0;
+	const walk = (node: unknown, depth: number): boolean => {
+		if (minChars > limit || depth > 40) {
+			return minChars <= limit;
+		}
+		if (typeof node === 'string') {
+			minChars += node.length + 2;
+			return minChars <= limit;
+		}
+		if (node === null || typeof node !== 'object') {
+			minChars += 1;
+			return minChars <= limit;
+		}
+		if (Array.isArray(node)) {
+			minChars += 2 + Math.max(0, node.length - 1);
+			for (const item of node) {
+				if (!walk(item, depth + 1)) {
+					return false;
+				}
+			}
+			return minChars <= limit;
+		}
+		const entries = Object.entries(node as Record<string, unknown>);
+		minChars += 2 + Math.max(0, entries.length - 1);
+		for (const [k, v] of entries) {
+			minChars += k.length + 3;
+			if (!walk(v, depth + 1)) {
+				return false;
+			}
+		}
+		return minChars <= limit;
+	};
+	return walk(value, 0) && JSON.stringify(value).length <= limit;
+}
 
 const textOf = (content: unknown): string => {
 	if (typeof content === 'string') {
@@ -110,7 +150,7 @@ export function parseSession(id: string, text: string, cwd: string, titleOf: Tit
 	}
 	const first = settled.find((m): m is Extract<SessionMessage, { role: 'user' }> => m.role === 'user')!;
 	const line = (summary ?? first.text).split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? '';
-	const title = line.length > SESSION_LIMITS.titleChars ? `${line.slice(0, SESSION_LIMITS.titleChars - 1)}…` : line;
+	const title = unpin(line.length > SESSION_LIMITS.titleChars ? `${line.slice(0, SESSION_LIMITS.titleChars - 1)}…` : line);
 	return { id, ...(title ? { title } : {}), ...(model ? { model } : {}), messages: withinViewBudget(settled.slice(-SESSION_LIMITS.messages)) };
 }
 
@@ -149,10 +189,16 @@ function readMessages(text: string, cwd: string, titleOf: TitleOf, uriOf: ((path
 	};
 	let summary: string | undefined;
 	let model: string | undefined;
-	for (const line of text.split('\n')) {
-		if (!line.startsWith('{')) {
+	for (let lineStart = 0; lineStart < text.length;) {
+		const nl = text.indexOf('\n', lineStart);
+		const lineEnd = nl < 0 ? text.length : nl;
+		const nextStart = nl < 0 ? text.length : nl + 1;
+		if (lineEnd <= lineStart || text.charCodeAt(lineStart) !== 0x7b /* '{' */) {
+			lineStart = nextStart;
 			continue;
 		}
+		const line = text.slice(lineStart, text.charCodeAt(lineEnd - 1) === 0x0d ? lineEnd - 1 : lineEnd);
+		lineStart = nextStart;
 		let r: Record<string, any>;
 		try {
 			r = JSON.parse(line);
@@ -160,7 +206,7 @@ function readMessages(text: string, cwd: string, titleOf: TitleOf, uriOf: ((path
 			continue;
 		}
 		if (r.type === 'summary' && typeof r.summary === 'string') {
-			summary = r.summary;
+			summary = unpin(r.summary);
 			continue;
 		}
 		if ((r.type !== 'user' && r.type !== 'assistant') || (r.isSidechain === true) !== sidechain || r.isMeta || r.isCompactSummary || typeof r.uuid !== 'string' || typeof r.cwd !== 'string' || !sameFolder(r.cwd, cwd)) {
@@ -219,10 +265,10 @@ function readMessages(text: string, cwd: string, titleOf: TitleOf, uriOf: ((path
 				// Claude Code looking up its own tools: not shown, nor waited for.
 				hidden.add(part.id);
 			} else if (part?.type === 'tool_use' && typeof part.id === 'string' && typeof part.name === 'string') {
-				const input = part.input && typeof part.input === 'object' && JSON.stringify(part.input).length <= SESSION_LIMITS.toolInputChars ? part.input as Record<string, unknown> : undefined;
+				const input = part.input && typeof part.input === 'object' && withinJsonBudget(part.input, SESSION_LIMITS.toolInputChars) ? part.input as Record<string, unknown> : undefined;
 				const title = titleOf(part.name, part.input);
 				// Done or failed once its result is read; until then it is what ends the conversation for now.
-				const tool: Extract<SessionMessage, { role: 'tool' }> = { entry, role: 'tool', id: part.id, name: part.name, status: 'error', ...(title ? { title } : {}), ...(input ? { input } : {}), ...at };
+				const tool: Extract<SessionMessage, { role: 'tool' }> = { entry, role: 'tool', id: part.id, name: part.name, status: 'error', ...(title ? { title: unpin(title) } : {}), ...(input ? { input } : {}), ...at };
 				pending.set(part.id, tool);
 				messages.push(tool);
 			}
@@ -271,7 +317,10 @@ export async function deleteSession(root: string, cwd: string | undefined, sessi
 		return false;
 	}
 	const projects = join(root, 'projects');
-	const has = async (dir: string) => fs.promises.lstat(join(dir, `${session}.jsonl`)).then(s => s.isFile(), () => false);
+	const has = async (dir: string) => fs.promises.lstat(join(dir, `${session}.jsonl`)).then(
+		s => s.isFile() || s.isSymbolicLink(),
+		() => fs.promises.lstat(join(dir, session)).then(s => s.isDirectory() || s.isSymbolicLink(), () => false),
+	);
 	let dir = cwd ? join(projects, projectDirName(cwd)) : undefined;
 	if (!dir || !(await has(dir))) {
 		dir = undefined;
@@ -299,20 +348,21 @@ export async function listSessionFiles(dir: string, join: (...parts: string[]) =
 	} catch {
 		return [];
 	}
-	const files: SessionFile[] = [];
-	for (const name of names) {
+	const candidates = names.flatMap(name => {
 		const id = SESSION_FILE.exec(name)?.[1];
-		if (!id) {
-			continue;
-		}
-		const file = join(dir, name);
-		try {
-			const stat = await fs.promises.stat(file);
-			if (stat.isFile() && stat.size <= SESSION_LIMITS.fileBytes) {
-				files.push({ id, file, mtimeMs: stat.mtimeMs, size: stat.size });
+		return id ? [{ id, file: join(dir, name) }] : [];
+	});
+	const files: SessionFile[] = [];
+	const STAT_BATCH = 16;
+	for (let i = 0; i < candidates.length; i += STAT_BATCH) {
+		const batch = await Promise.all(candidates.slice(i, i + STAT_BATCH).map(async ({ id, file }) => {
+			const stat = await fs.promises.stat(file).catch(() => undefined);
+			return stat?.isFile() && stat.size <= SESSION_LIMITS.fileBytes ? { id, file, mtimeMs: stat.mtimeMs, size: stat.size } : undefined;
+		}));
+		for (const item of batch) {
+			if (item) {
+				files.push(item);
 			}
-		} catch {
-			// gone meanwhile
 		}
 	}
 	return files.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, SESSION_LIMITS.sessions);

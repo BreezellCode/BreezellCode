@@ -40,17 +40,25 @@ export interface SyncDeps {
 	/** Tests give their own. */
 	readonly list?: (dir: string, join: (...parts: string[]) => string) => Promise<SessionFile[]>;
 	readonly read?: (file: string) => Promise<string>;
+	/** A file's time and size, nothing read; undefined when it is not there. Tests give their own. */
+	readonly stat?: (file: string) => Promise<{ mtimeMs: number; size: number } | undefined>;
 	/** Where what a sync settled is kept between runs (the project's workspace state); none: read anew each run. */
 	readonly kept?: { get(): unknown; set(value: unknown): void };
 }
 
-/** What a settled file was then: its time and size, whether it is a conversation, and whether it is kept between runs. */
-type Settled = { readonly mtimeMs: number; readonly size: number; readonly counted: boolean; readonly keep: boolean };
+/** A subagent's file as it was when its session was read: its time and size (-1: it was not there). */
+type SubagentStamp = { readonly id: string; readonly mtimeMs: number; readonly size: number };
+/**
+ * What a settled file was then: its time and size, whether it is a conversation, and whether it is kept between runs.
+ * `subagents`: its subagents' files then (stat only), which Claude Code writes while the session's own file may stay as
+ * it is (a subagent in the background); one that changed has the session read again.
+ */
+type Settled = { readonly mtimeMs: number; readonly size: number; readonly counted: boolean; readonly keep: boolean; readonly subagents?: readonly SubagentStamp[] };
 /**
  * The shape of what is kept between runs. Raised when what a session file is brought in as changes (sessions.ts):
- * every file is then read again once.
+ * every file is then read again once. 2: its subagents' files with it.
  */
-export const SYNC_KEPT_FORMAT = 1;
+export const SYNC_KEPT_FORMAT = 2;
 /** Files kept between runs at most (200 a folder, a few folders). */
 const KEPT_FILES_MAX = 2000;
 const targetKey = (target: Target): string => `${target.where}:${target.distro ?? ''}:${target.path}`;
@@ -95,13 +103,15 @@ export class SessionSync {
 			return;
 		}
 		this.restoredFor = key;
-		const kept = this.deps.kept?.get() as { format?: unknown; target?: unknown; files?: Record<string, { mtimeMs?: unknown; size?: unknown; counted?: unknown }> } | undefined;
+		const kept = this.deps.kept?.get() as { format?: unknown; target?: unknown; files?: Record<string, { mtimeMs?: unknown; size?: unknown; counted?: unknown; subagents?: unknown }> } | undefined;
 		if (!kept || kept.format !== SYNC_KEPT_FORMAT || kept.target !== key || !kept.files || typeof kept.files !== 'object') {
 			return;
 		}
 		for (const [file, was] of Object.entries(kept.files)) {
 			if (typeof was?.mtimeMs === 'number' && typeof was.size === 'number' && !this.settled.has(file)) {
-				this.settled.set(file, { mtimeMs: was.mtimeMs, size: was.size, counted: was.counted === true, keep: true });
+				const subagents = (Array.isArray(was.subagents) ? was.subagents as Partial<SubagentStamp>[] : [])
+					.filter((sub): sub is SubagentStamp => typeof sub?.id === 'string' && typeof sub.mtimeMs === 'number' && typeof sub.size === 'number');
+				this.settled.set(file, { mtimeMs: was.mtimeMs, size: was.size, counted: was.counted === true, keep: true, ...(subagents.length ? { subagents } : {}) });
 			}
 		}
 	}
@@ -112,7 +122,7 @@ export class SessionSync {
 			return;
 		}
 		const files = [...this.settled].filter(([, settled]) => settled.keep).slice(-KEPT_FILES_MAX)
-			.map(([file, settled]) => [file, { mtimeMs: settled.mtimeMs, size: settled.size, counted: settled.counted }] as const);
+			.map(([file, settled]) => [file, { mtimeMs: settled.mtimeMs, size: settled.size, counted: settled.counted, ...(settled.subagents ? { subagents: settled.subagents } : {}) }] as const);
 		this.deps.kept.set({ format: SYNC_KEPT_FORMAT, target: targetKey(target), files: Object.fromEntries(files) });
 	}
 
@@ -125,6 +135,24 @@ export class SessionSync {
 		const again = this.again;
 		this.again = undefined;
 		return again;
+	}
+
+	/** A file's time and size now (-1: it is not there): stat only, nothing read. */
+	private async stampOf(file: string): Promise<{ mtimeMs: number; size: number }> {
+		const stat = this.deps.stat ?? (async (at: string) => fs.promises.stat(at).then((s: { mtimeMs: number; size: number }) => ({ mtimeMs: s.mtimeMs, size: s.size }), () => undefined));
+		const now = await stat(file).catch(() => undefined);
+		return now ? { mtimeMs: now.mtimeMs, size: now.size } : { mtimeMs: -1, size: -1 };
+	}
+
+	/** Whether the subagent files a settled session was read with are as they were then. */
+	private async subagentsUnchanged(settled: Settled, fileOf: (id: string) => string): Promise<boolean> {
+		for (const was of settled.subagents ?? []) {
+			const now = await this.stampOf(fileOf(was.id));
+			if (now.mtimeMs !== was.mtimeMs || now.size !== was.size) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private async once(loud: boolean): Promise<void> {
@@ -166,7 +194,8 @@ export class SessionSync {
 						return;
 					}
 					const known = this.settled.get(file.file);
-					if (known && known.mtimeMs === file.mtimeMs && known.size === file.size) {
+					const subFileOf = (agentId: string) => join(root, 'projects', projectDirName(cwd), file.id, 'subagents', `agent-${agentId}.jsonl`);
+					if (known && known.mtimeMs === file.mtimeMs && known.size === file.size && await this.subagentsUnchanged(known, subFileOf)) {
 						found += known.counted ? 1 : 0;
 						continue;
 					}
@@ -182,12 +211,16 @@ export class SessionSync {
 						continue;
 					}
 					found++;
+					/** Its subagents' files as they are now: one in the background writes its own while the session's stays as it is. */
+					const subagents: SubagentStamp[] = [];
 					// Each subagent's own records, from its file beside the session's: Breezell gives it its own page.
 					for (const message of session.messages) {
 						if (message.role !== 'tool' || !message.agentId) {
 							continue;
 						}
-						const subFile = join(root, 'projects', projectDirName(cwd), file.id, 'subagents', `agent-${message.agentId}.jsonl`);
+						const subFile = subFileOf(message.agentId);
+						// Stamped before it is read: one that grows meanwhile is read again next time.
+						subagents.push({ id: message.agentId, ...await this.stampOf(subFile) });
 						const subText = await read(subFile).catch(() => undefined);
 						const subMessages = subText && subText.length <= SESSION_LIMITS.fileBytes ? parseSubagent(subText, cwd, this.deps.titleOf, path => this.deps.uriOf?.(path, folder, target)) : [];
 						delete message.agentId;
@@ -200,7 +233,7 @@ export class SessionSync {
 					updated += status === 'updated' ? 1 : 0;
 					// A conversation running a turn now is read again next time; one shown in another window, next run.
 					if (status !== 'busy') {
-						this.settled.set(file.file, { mtimeMs: file.mtimeMs, size: file.size, counted: true, keep: status !== 'elsewhere' });
+						this.settled.set(file.file, { mtimeMs: file.mtimeMs, size: file.size, counted: true, keep: status !== 'elsewhere', ...(subagents.length ? { subagents } : {}) });
 					}
 				}
 			}

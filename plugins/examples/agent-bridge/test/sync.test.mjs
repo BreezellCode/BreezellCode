@@ -48,6 +48,8 @@ function setup({ folders = ['vscode-remote://wsl%2BUbuntu/home/u/proj'], configD
 		changed: state => states.push(state),
 		list: async (dir, joinPath) => { listed.push([dir, joinPath === win32.join ? 'win32' : joinPath === posix.join ? 'posix' : '?']); return files; },
 		read: async file => { reads.push(file); return texts[file]; },
+		// Its subagents' files are looked at by their size and time only; none here (no real file is asked).
+		stat: async () => undefined,
 		...(kept ? { kept } : {}),
 	});
 	return { sync, states, sent, reads, listed, files, texts, target, tick: ms => { clock += ms; } };

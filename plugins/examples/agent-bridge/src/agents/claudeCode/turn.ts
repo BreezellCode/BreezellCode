@@ -8,11 +8,12 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { CAUSAL_TRACE_DESCRIPTION, CAUSAL_TRACE_SCHEMA, CAUSAL_TRACE_TOOL, CausalSession, CausalTextStreamFilter, entanglementSessionBootstrapNotice, toEoaToolInput } from '../../core/causalRuntime';
 import type { Target } from '../../core/cli';
 import { withoutArg, type KeptProcess } from '../../core/keepAlive';
 import { AgentChild, AgentProcess, type ChildListener } from '../../core/process';
-import { BREEZELL_MCP_SERVER, UNASKED_BREEZELL_TOOLS, breezellToolUnasked, createBreezellToolHost, mcpToolViews } from '../../core/tools';
-import { attachedOutside, EFFORTS, firstLine, planCardOf, PLAN_SHOWN, promptOf, rulesTextOf, sentWithMessage, type Cancel, type ContextParts, type ModelUsage, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
+import { BREEZELL_MCP_SERVER, breezellToolUnasked, createBreezellToolHost, isUnaskedBreezellTool, mcpToolViews, type OwnTool } from '../../core/tools';
+import { attachedOutside, EFFORTS, firstLine, normalizedMediaType, planCardOf, PLAN_SHOWN, promptOf, rulesTextOf, sentWithMessage, type Cancel, type ContextParts, type ModelUsage, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
 import { addUsage, hasTokens, tokenCount } from '../../core/usage';
 import { memoriesViewOf, withUri, type ToolView } from '../../core/views';
 import { contextOfReport, contextPartsOf, contextWindowOf, rememberContextWindows, requestRows, requestUsageOf, turnUsageOf, usageSince } from './tokens';
@@ -63,7 +64,7 @@ export function toolKind(name: string): 'edit' | 'command' | 'other' {
 	if (name === BREEZELL_EDIT_TOOL || name === BREEZELL_WRITE_TOOL || name === BREEZELL_SCRIPT_TOOL) {
 		return 'edit';
 	}
-	return /^(Bash|BashOutput|KillShell|KillBash)$/.test(name) || name === BREEZELL_TERMINAL_TOOL ? 'command' : 'other';
+	return /^(Bash|BashOutput|KillShell|KillBash|Monitor)$/.test(name) || name === BREEZELL_TERMINAL_TOOL ? 'command' : 'other';
 }
 
 /** One line saying what a tool call does: the command, the file, the pattern, the page. */
@@ -126,18 +127,25 @@ export function onceArgs(turn: Pick<Turn, 'once'>, refused?: ReadonlySet<string>
 export const keepsOnceSession = (target: Target): boolean => refusedOnce.get(installKey(target))?.has(ONCE_ARGS[0]) === true;
 
 /** The user message Claude Code gets: the prompt, and the pictures and PDFs attached in Breezell as blocks of their own. */
-export function contentOf(turn: Turn, pathFor: (path: string) => string, pluginModeTold?: string): string | unknown[] {
+export function contentOf(turn: Turn, pathFor: (path: string) => string, pluginModeTold?: string, causalState?: string, taskContinuity?: string): string | unknown[] {
 	// Breezell's Manual compress: Claude Code's own command, alone.
 	if (turn.compact) {
 		return '/compact';
 	}
 	// Breezell's plugin mode, in the message (it can change within the session): once, and again only when it changed.
-	const prompt = promptOf(turn, pathFor, { pluginModeTold });
+	const prompt = promptOf(turn, pathFor, {
+		pluginModeTold,
+		...(causalState ? { causalState } : {}),
+		...(taskContinuity ? { taskContinuity } : {}),
+	});
 	const media = turn.continuing ? [] : sentWithMessage(turn.attachments);
 	if (!media.length) {
 		return prompt;
 	}
-	return [{ type: 'text', text: prompt }, ...media.map(a => ({ type: a.kind === 'document' ? 'document' : 'image', source: { type: 'base64', media_type: a.data!.mimeType, data: a.data!.base64 } }))];
+	return [{ type: 'text', text: prompt }, ...media.map(a => {
+		const mime = normalizedMediaType(a.data!.mimeType);
+		return { type: mime === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: mime, data: a.data!.base64 } };
+	})];
 }
 
 /**
@@ -159,6 +167,30 @@ export function attachedReadRules(turn: Turn, pathFor: (path: string) => string)
 	}
 	return rules;
 }
+
+/** Permission rules letting Claude Code read, glob and grep resolved external skill or symlink target folders. */
+export function folderReadRulesOf(dirs: readonly string[]): string[] {
+	const rules: string[] = [];
+	for (const raw of dirs) {
+		const at = raw.replace(/[\\/]+$/, '');
+		const drive = /^([A-Za-z]):(?:[\\/]|$)/.exec(at);
+		const posix = drive ? `/${drive[1].toLowerCase()}/${at.slice(3).replace(/\\/g, '/')}` : at.startsWith('/') ? at : undefined;
+		if (!posix || /[,*?[\]{}()!\\"']/.test(posix)) {
+			continue;
+		}
+		const spelled = `/${posix.replace(/\/+$/, '')}`;
+		for (const tool of ['Read', 'Glob', 'Grep']) {
+			const rule = `${tool}(${spelled}/**)`;
+			if (!rules.includes(rule)) {
+				rules.push(rule);
+			}
+		}
+	}
+	return rules;
+}
+
+/** Local workspace file tools turned off when `turn.remote` bridges an SSH/remote workspace through Breezell's tools. */
+const REMOTE_LOCAL_TOOLS_OFF: readonly string[] = ['Read', 'Glob', 'Grep', 'LS', 'NotebookRead', 'NotebookEdit'];
 
 /** Claude Code's own tools a mode turns off: commands always go through Breezell's terminal, and Analyze and Chat change nothing. */
 export function toolsOffIn(mode: Turn['mode']): string[] {
@@ -227,6 +259,14 @@ export function answersOf(input: unknown, card: NonNullable<ReturnType<typeof qu
  * call waits for is part of the answer Stop ends, one in the background is not.
  */
 export const BACKGROUND_SUBAGENTS_NOTE = 'Whenever you start a subagent with the Agent tool, set run_in_background: true, also when you need its result: you are told its report when it ends, and you go on from there. In Breezell the user\'s Stop ends only your own answer: subagents in the background keep working, while a subagent you wait for in the foreground is stopped with your answer.';
+/** Appended to Claude Code's system prompt on new Entanglement conversations: drives `update_causal_trace` without text-fence ceremony. */
+export const CLAUDE_ENTANGLEMENT_SYSTEM_PROMPT = [
+	'# Entanglement (Causal Verification) Mode',
+	'Record causal state exclusively through `mcp__breezell__update_causal_trace` — emit it IN PARALLEL with read, edit, or test tool calls so it adds zero extra turns.',
+	'- INTENT & TASK-STACK CONTINUITY: When the user explicitly orders a specific standalone change, inspect, apply, verify, and record one `CONVERGE` trace without artificial multi-turn diagnosis ceremony. When the cause is unknown or multi-module, state falsifiable hypotheses (`H1: mechanism | Kill: decisive observation`), set `intervention` + `predict`, and close with `verdict: matched/mismatched`. If an unfinished primary task is in progress (`<breezell-task-continuity>`) and the user interjects with a side check (e.g. syntax/lint/test check) or an incremental constraint, keep `target` locked on the primary task: handle the interjection, give a 1-3 sentence interim report, and immediately continue the unfinished primary task in the same turn unless the user explicitly asked to stop or switch tasks.',
+	'- PROOF: Set `proof` (`diagnostics` | `test` | `user`) on the first trace of an episode. Never claim fixed until diagnostics and required checks pass.',
+	'- REPLY STYLE: Lead with the concrete answer. NEVER write ```causal fences, causal field lists, or `<current_causal_state>` in visible replies.',
+].join('\n');
 export function rulesPromptOf(rules: string): string {
 	return `# The user's rules from Breezell\n\n${rulesTextOf(rules, 'CLAUDE.md')}\n`;
 }
@@ -281,12 +321,42 @@ export function claudeIsWork(message: Record<string, unknown>): boolean {
  */
 export async function runTurn(target: Target, turn: Turn, reply: Reply, token: Cancel, pathFor: (path: string) => string = p => p, files?: TurnFiles, controls?: TurnControls): Promise<TurnResult> {
 	const named = (view: ToolView | undefined) => files ? withUri(view, path => files.uriOf(path)) : view;
+	const causal = turn.entanglement ? (controls?.causal ?? new CausalSession('claude')) : undefined;
+	const taskContinuity = controls?.taskContinuity;
+	const causalToolMcpName = `mcp__${BREEZELL_MCP_SERVER}__${CAUSAL_TRACE_TOOL}`;
+	let causalSeq = 0;
+	const own: OwnTool[] = [];
+	if (turn.entanglement && causal) {
+		own.push({
+			name: CAUSAL_TRACE_TOOL,
+			description: CAUSAL_TRACE_DESCRIPTION,
+			inputSchema: CAUSAL_TRACE_SCHEMA,
+			run: async input => {
+				const ingested = causal.ingestTraceCall(input);
+				return { text: ingested.feedback };
+			},
+		});
+	}
 	// Breezell's tools, as the MCP server this plugin hosts: Claude Code names each call (its tool_use id), and has
 	// asked for it already (can_use_tool) when it is one Breezell asks about. Loaded at the start: see loadsAtStart.
 	const host = createBreezellToolHost(controls, {
+		own,
 		toolPathOf: files?.toolPathOf,
 		callIdOf: params => typeof (params?._meta as Record<string, unknown> | undefined)?.['claudecode/toolUseId'] === 'string' ? (params!._meta as Record<string, string>)['claudecode/toolUseId'] : undefined,
 		listed: (_name, eager) => eager ? { _meta: { 'anthropic/alwaysLoad': true } } : undefined,
+		onCallStart: call => {
+			if (call.name !== CAUSAL_TRACE_TOOL) {
+				causal?.recordToolStart(call.callId, call.name, call.input);
+				taskContinuity?.recordToolStart(call.callId, call.name, call.input);
+			}
+		},
+		onCallResult: call => {
+			if (call.name !== CAUSAL_TRACE_TOOL) {
+				const id = call.callId ?? `breezell-${++causalSeq}`;
+				causal?.recordToolResult(id, call.name, call.input, call.result);
+				taskContinuity?.recordToolResult(id, call.name, call.input, call.result);
+			}
+		},
 	});
 	// A tool of one of the user's MCP servers in Breezell (under this plugin's server): its server and tool, for Breezell's MCP row.
 	const mcpViews = mcpToolViews(controls, name => `mcp__${BREEZELL_MCP_SERVER}__${name}`);
@@ -294,10 +364,17 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 	// Breezell's tools it is offered: a lookup or a wait runs without asking; a command or a change is asked about
 	// as Breezell's own are, and Claude Code's own tools for those are off, so every command and change goes there.
 	const offered = host.offered;
-	const allowed = [...offered.filter(tool => UNASKED_BREEZELL_TOOLS.has(tool.name)).map(tool => `mcp__${BREEZELL_MCP_SERVER}__${tool.name}`), ...attachedReadRules(turn, pathFor)];
-	const replaced = [...new Set([...offered.flatMap(tool => OWN_TOOLS_REPLACED[tool.name] ?? []), ...toolsOffIn(turn.mode), ...(turn.teammate ? TEAMMATE_TOOLS_OFF : [])])];
+	const allowed = [
+		...offered.filter(tool => isUnaskedBreezellTool(tool.name)).map(tool => `mcp__${BREEZELL_MCP_SERVER}__${tool.name}`),
+		...(turn.entanglement && causal ? [causalToolMcpName] : []),
+		...attachedReadRules(turn, pathFor),
+		...folderReadRulesOf(controls?.skillDirs?.readDirs ?? []),
+	];
+	const remoteOff = turn.remote && offered.some(tool => tool.name === 'run_script' || tool.name === 'run_terminal_cmd') ? REMOTE_LOCAL_TOOLS_OFF : [];
+	const replaced = [...new Set([...offered.flatMap(tool => OWN_TOOLS_REPLACED[tool.name] ?? []), ...remoteOff, ...toolsOffIn(turn.mode), ...(turn.teammate ? TEAMMATE_TOOLS_OFF : [])])];
 	const args = [
 		...turnArgs(turn, !refusedThinkingDisplay.has(installKey(target))),
+		...(controls?.skillDirs?.addDirs ?? []).flatMap(dir => ['--add-dir', dir]),
 		...(allowed.length ? ['--allowedTools', allowed.join(',')] : []),
 		...(replaced.length ? ['--disallowedTools', replaced.join(',')] : []),
 		...onceArgs(turn, refusedOnce.get(installKey(target))),
@@ -308,18 +385,34 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 	const env = turn.once?.textOnly ? { ...following, ...TEXT_ONLY_ENV } : following;
 	// Its program kept between this conversation's turns: the kept one, when it was started just so (its session aside).
 	const keep = controls?.keepAlive?.pool.enabled ? controls.keepAlive : undefined;
-	const key = JSON.stringify({ args: [...withoutArg(args, '--resume'), ...strict], cwd: turn.cwd ?? '', env: env ?? {}, tools: host.listTools() });
+	const key = JSON.stringify({ args: [...withoutArg(args, '--resume'), ...strict], cwd: turn.cwd ?? '', env: env ?? {}, tools: host.listTools(), entanglement: Boolean(turn.entanglement) });
 	// Its program left by the last turn, which ended for this message with subagents still at work in it: this turn goes
-	// on there, whatever it would start a program with (ending it would end them).
+	// on there when it was started just so (its session aside), as for a kept one.
 	const handedOver = controls?.handedOver;
-	const takenOver = handedOver ? handedOver.pool.take<ClaudeHandedState>(handedOver.conversation, turn.session) : undefined;
+	const handed = handedOver ? handedOver.pool.take<ClaudeHandedState>(handedOver.conversation, turn.session) : undefined;
+	// One started otherwise (another model, effort or mode, other tools…): a running Claude Code's arguments do not change
+	// (this plugin sends no request that would), and a Plan, Analyze or Chat turn must never go on where changes are
+	// allowed. Its subagents are stopped and it ends; this turn starts its own in the session, and tells them stopped.
+	const unfit = handed && handed.key !== key ? handed : undefined;
+	if (unfit && handedOver) {
+		for (const [, task] of unfit.state.tasks) {
+			if (!task.ended) {
+				unfit.agent.write({ type: 'control_request', request_id: `${STOP_TASK}-handed-${task.id}`, request: { subtype: 'stop_task', task_id: task.id } });
+			}
+		}
+		await handedOver.pool.close(handedOver.conversation, unfit, 'started otherwise than the next turn');
+	}
+	const takenOver = unfit ? undefined : handed;
+	// Its session, should the turn name none (a new one, which took the program): the one its program went on in.
+	const resumed = unfit?.session && !turn.session ? ['--resume', unfit.session] : [];
 	const taken = keep && !takenOver ? await keep.pool.take(keep.conversation, key, turn.session, turn.session ? keep.recordOf?.(turn.session) : undefined) : undefined;
 	let agent: AgentChild;
 	let kept: KeptProcess | undefined;
 	// A new session's rules from Breezell, in its system prompt: through a file (a command line has a length limit), gone once read.
 	// With them, or alone in a program started now, that its subagents go to the background (Turn.keepSubagentsOnStop).
 	const rulesText = !turn.session && turn.rules?.trim() ? rulesPromptOf(turn.rules) : '';
-	const systemText = [rulesText, turn.keepSubagentsOnStop && !turn.teammate ? BACKGROUND_SUBAGENTS_NOTE : ''].filter(Boolean).join('\n\n');
+	const entanglementText = !turn.session && turn.entanglement ? CLAUDE_ENTANGLEMENT_SYSTEM_PROMPT : '';
+	const systemText = [rulesText, entanglementText, turn.keepSubagentsOnStop && !turn.teammate ? BACKGROUND_SUBAGENTS_NOTE : ''].filter(Boolean).join('\n\n');
 	const rulesFile = !taken?.kept && !takenOver && systemText ? path.join(os.tmpdir(), `breezell-rules-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`) : undefined;
 	const dropRulesFile = () => { if (rulesFile) { try { fs.rmSync(rulesFile, { force: true }); } catch { /* already gone */ } } };
 	if (takenOver) {
@@ -333,7 +426,7 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 			if (rulesFile) {
 				fs.writeFileSync(rulesFile, systemText, 'utf8');
 			}
-			agent = new AgentChild(target.start([...args, ...(rulesFile ? ['--append-system-prompt-file', pathFor(rulesFile)] : []), ...strict], turn.cwd, env));
+			agent = new AgentChild(target.start([...args, ...resumed, ...(rulesFile ? ['--append-system-prompt-file', pathFor(rulesFile)] : []), ...strict], turn.cwd, env));
 		} catch (error) {
 			dropRulesFile();
 			throw error;
@@ -430,11 +523,30 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 		 * (Claude Code going on after a background subagent ended) start a new paragraph, not the same line.
 		 */
 		const lastWords = new Map<string, { message: string | undefined; called: boolean }>();
+		const textFilter = causal ? new CausalTextStreamFilter() : undefined;
+		let protocolDropRecorded = false;
+		const flushTextFilter = () => {
+			if (!textFilter) {
+				return;
+			}
+			const tailText = textFilter.flush();
+			if (tailText) {
+				reply.text(tailText);
+			}
+			if (textFilter.dropped && !protocolDropRecorded) {
+				protocolDropRecorded = true;
+				causal?.recordProtocolDrop();
+			}
+		};
 		const say = (text: string, message: string | undefined, parent?: string) => {
+			const emitted = !parent && textFilter ? textFilter.push(text) : text;
+			if (!emitted) {
+				return;
+			}
 			const before = lastWords.get(parent ?? '');
 			const apart = !!before && !before.called && before.message !== undefined && message !== undefined && before.message !== message;
 			lastWords.set(parent ?? '', { message, called: false });
-			reply.text(apart ? `\n\n${text}` : text, parent);
+			reply.text(apart ? `\n\n${emitted}` : emitted, parent);
 		};
 		const called = (parent?: string) => {
 			const before = lastWords.get(parent ?? '');
@@ -456,16 +568,19 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 		let replaying = false;
 		/** Its model was answering by itself when this turn took the program (a subagent's end came): that answer's result is not this turn's. */
 		let resultsToSkip = 0;
-		if (takenOver) {
-			for (const [id, task] of takenOver.state.tasks) {
+		// Its subagents as the last turn left them: gone on with here, or (its program unfit, ended) told stopped.
+		if (handed) {
+			for (const [id, task] of handed.state.tasks) {
 				tasks.set(id, { ...task });
 			}
-			for (const [id, call] of takenOver.state.tools) {
+			for (const [id, call] of handed.state.tools) {
 				tools.set(id, { ...call });
 			}
-			for (const id of takenOver.state.modelTold) {
+			for (const id of handed.state.modelTold) {
 				modelTold.add(id);
 			}
+		}
+		if (takenOver) {
 			session = takenOver.session;
 		}
 		const write = (message: unknown) => proc.write(message);
@@ -645,7 +760,7 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 						const call = writing.get(event.index);
 						const known = call ? tools.get(call.id) : undefined;
 						// A subagent's call is told once whole: its half-written task would name its page.
-						if (call && known && !known.hidden && !isSubagentTool(call.name) && typeof event.delta.partial_json === 'string') {
+						if (call && known && !known.hidden && !isSubagentTool(call.name) && call.name !== causalToolMcpName && typeof event.delta.partial_json === 'string') {
 							call.json += event.delta.partial_json;
 							const now = Date.now();
 							if (now - call.toldAt >= WRITING_TOLD_MS) {
@@ -663,6 +778,7 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 					}
 					if (event.type === 'message_stop') {
 						streaming = false;
+						flushTextFilter();
 					}
 					if (event.type === 'message_start') {
 						streaming = true;
@@ -721,8 +837,16 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 							const hidden = UNSHOWN_TOOLS.has(b.name);
 							tools.set(b.id, { name: b.name, input: b.input, parent, hidden });
 							if (!hidden) {
-								const view = named(viewOfUse(b.name, b.input));
-								reply.tool({ ...told(b.id, b.name, b.input, parent), status: 'running', ...(view ? { view } : {}) });
+								if (b.name === causalToolMcpName) {
+									reply.tool({ id: b.id, name: CAUSAL_TRACE_TOOL, input: toEoaToolInput(b.input ?? {}), status: 'running', ...(parent ? { parent } : {}) });
+								} else {
+									if (!parent && !b.name.startsWith(`mcp__${BREEZELL_MCP_SERVER}__`)) {
+										causal?.recordToolStart(b.id, b.name, b.input);
+										taskContinuity?.recordToolStart(b.id, b.name, b.input);
+									}
+									const view = named(viewOfUse(b.name, b.input));
+									reply.tool({ ...told(b.id, b.name, b.input, parent), status: 'running', ...(view ? { view } : {}) });
+								}
 							}
 						}
 					}
@@ -752,6 +876,12 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 							}
 							continue;
 						}
+						if (name === causalToolMcpName) {
+							const output = resultText(b.content);
+							const rowParent = call?.parent ?? parent;
+							reply.tool({ id: b.tool_use_id, name: CAUSAL_TRACE_TOOL, input: toEoaToolInput(call?.input ?? {}), status: b.is_error ? 'error' : 'done', output, ...(rowParent ? { parent: rowParent } : {}) });
+							continue;
+						}
 						// Claude Code's structured result is of the message's one result.
 						const seen = named(b.is_error ? viewOfUse(name, call?.input) : viewOfResult(name, call?.input, results.length === 1 ? message.tool_use_result : undefined));
 						// A lookup in Breezell's memories: its row says what kind of result and how many, as the call returned them.
@@ -759,6 +889,11 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 						// A subagent the user stopped ends as an error of its call: it was stopped, not failed.
 						const view = found?.kind === 'subagent' && b.is_error && tasks.get(b.tool_use_id)?.stopped ? { ...found, stopped: true } : found;
 						const output = view?.kind === 'subagent' && view.report ? view.report : resultText(b.content);
+						if (!call?.parent && !parent && !name.startsWith(`mcp__${BREEZELL_MCP_SERVER}__`)) {
+							const toolRes = { text: output, isError: Boolean(b.is_error) };
+							causal?.recordToolResult(b.tool_use_id, name, call?.input, toolRes);
+							taskContinuity?.recordToolResult(b.tool_use_id, name, call?.input, toolRes);
+						}
 						reply.tool({ ...told(b.tool_use_id, name, call?.input, call?.parent ?? parent), status: b.is_error ? 'error' : 'done', output, ...(view ? { view } : {}) });
 					}
 					return;
@@ -812,6 +947,10 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 					const card = name === 'AskUserQuestion' && controls?.callBreezellTool && controls.breezellTools?.some(tool => tool.name === 'ask_question') ? questionCardOf(request.input) : undefined;
 					if (card) {
 						Promise.resolve(controls!.callBreezellTool!('ask_question', { questions: card.questions }, request.tool_use_id)).then(result => {
+							taskContinuity?.recordToolResult(request.tool_use_id ?? requestId, 'ask_question', { questions: card.questions }, result);
+							if (causal && !result.isError && result.answers?.length) {
+								causal.recordToolResult(request.tool_use_id ?? requestId, 'ask_question', { questions: card.questions }, result);
+							}
 							const answers = !result.isError && result.answers ? answersOf(request.input, card, result.answers) : {};
 							write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response: Object.keys(answers).length
 								? { behavior: 'allow', updatedInput: { ...(request.input ?? {}), answers } }
@@ -843,6 +982,7 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 					return;
 				}
 				case 'result': {
+					flushTextFilter();
 					if (!replaying) {
 						gotResult = true;
 					}
@@ -911,6 +1051,19 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 					// Stopped as stalled: what the interruption ends with is not the error.
 					if (!proc.stalled && (message.is_error || (typeof message.subtype === 'string' && message.subtype !== 'success'))) {
 						error = firstLine(message.result, 600) ?? `Claude Code ended with ${String(message.subtype ?? 'an error')}.`;
+					} else if (!turn.compact && !turn.once && !error && !proc.stalled && !proc.stopAsked && !token.isCancellationRequested && !tasksRunning() && agent.alive) {
+						// In-stream Stop-Guard continuation for Claude Code (Entanglement trace/proof guards + Mid-Task Interjection continuity):
+						// writes at most 1 bounded recovery prompt per guard directly into Claude Code's open stream-json stdin before closing.
+						const causalStop = causal?.evaluateStopGuard();
+						const stopDecision = causalStop?.decision === 'continue' ? causalStop : taskContinuity?.evaluateStopGuard();
+						if (stopDecision?.decision === 'continue' && stopDecision.reason) {
+							gotResult = false;
+							write({ type: 'user', message: { role: 'user', content: stopDecision.reason }, parent_tool_use_id: null });
+							return;
+						}
+						causal?.finalizeTurn();
+					} else if (!turn.compact && !error) {
+						causal?.finalizeTurn();
 					}
 					// The context compressed: its size now, asked before the run ends.
 					if (turn.compact && !error && compacted) {
@@ -1027,10 +1180,17 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 				modelTold: [...modelTold].filter(id => workingIds.has(id)),
 				leadAnswering: false,
 			};
-			const keptHere = kept && keep && keep.pool.holds(keep.conversation, kept) ? { pool: keep.pool, process: kept } : undefined;
+			// Still the conversation's kept program: in its session from now, and stamped with its record when it is let go idle
+			// (as endTurn releases one), so that a later turn does not go on in it once something else changed that record.
+			const keptHere = kept && keep && keep.pool.holds(keep.conversation, kept) ? kept : undefined;
+			if (keptHere) {
+				keptHere.session = session ?? keptHere.session;
+			}
+			const record = keptHere?.session ? keep!.recordOf?.(keptHere.session) : undefined;
 			controls.handedOver.pool.put<ClaudeHandedState>(controls.handedOver.conversation, {
 				agent,
-				...(keptHere ? { kept: keptHere } : {}),
+				...(keptHere ? { kept: { pool: keep!.pool, process: keptHere, ...(record ? { record } : {}) } } : {}),
+				key,
 				session,
 				state,
 				busy: message => {
@@ -1051,23 +1211,59 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 		agent.listen(listener);
 		// What its program said while it waited for this turn: told first, as it came (a subagent's steps and end, its
 		// model going on after it); then this turn's message.
-		if (takenOver) {
+		if (handed) {
 			replaying = true;
 			try {
-				for (const said of takenOver.said) {
-					handle(said);
+				for (const said of handed.said) {
+					// What an unfit program asked (an approval, its MCP calls) ended with it: not this program's to answer.
+					if (!unfit || said.type !== 'control_request') {
+						handle(said);
+					}
 				}
 			} finally {
 				replaying = false;
 			}
-			resultsToSkip = takenOver.state.leadAnswering ? 1 : 0;
+			if (takenOver) {
+				resultsToSkip = takenOver.state.leadAnswering ? 1 : 0;
+			} else {
+				// Its subagents still at work were stopped with it: told so. None of its tasks or calls is this program's.
+				for (const [callId, task] of tasks) {
+					const call = tools.get(callId);
+					if (!task.ended && call) {
+						endAsync(callId, call, { stopped: true, status: 'stopped' });
+					}
+				}
+				tasks.clear();
+				tools.clear();
+				modelTold.clear();
+				// Nor what it was writing: this program's answer starts anew.
+				writing.clear();
+				streaming = false;
+			}
 		}
 		// Breezell's tools, through the MCP server this plugin hosts here (named before the first message, as the SDK
 		// does): once a program, which keeps them.
 		if (started && host.names.length) {
 			write({ type: 'control_request', request_id: `breezell-init-${nextRequest++}`, request: { subtype: 'initialize', sdkMcpServers: [BREEZELL_MCP_SERVER] } });
 		}
-		write({ type: 'user', message: { role: 'user', content: contentOf(turn, pathFor, controls?.pluginModeTold) }, parent_tool_use_id: null });
+		const needsEntanglementBootstrap = Boolean(turn.entanglement && turn.session && !turn.compact && !turn.continuing && controls?.entanglementTold !== true);
+		const turnForMessage: Turn = needsEntanglementBootstrap
+			? { ...turn, notices: [...turn.notices ?? [], entanglementSessionBootstrapNotice()] }
+			: turn;
+		write({
+			type: 'user',
+			message: {
+				role: 'user',
+				content: contentOf(
+					turnForMessage,
+					pathFor,
+					controls?.pluginModeTold,
+					causal?.formatStateForPrompt(turn.teammate ? 'lead' : 'self'),
+					taskContinuity?.currentTurnContext.promptBlock,
+				),
+			},
+			parent_tool_use_id: null,
+		});
 		// What its context holds besides the conversation, as its /context counts it: no model request, and asked
 		// beside the message, so the turn waits for nothing (its system prompt, tools and rules stay as they are).
 		if (reply.usage && !turn.compact && !turn.once) {

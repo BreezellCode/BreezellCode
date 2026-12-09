@@ -6,12 +6,17 @@
  * shares: its process (process.ts), its output's lines (lines.ts), Breezell's tools (tools.ts).
  */
 import { createHash } from 'node:crypto';
+import type { CausalSession } from './causalRuntime';
 import type { HandedOverProcesses } from './handOver';
 import type { KeptProcesses } from './keepAlive';
+import type { ConversationTaskTracker } from './taskContinuity';
 import type { ToolView } from './views';
 
 /** A mode a Breezell plugin added (vscode.breezell.AgentPluginMode, kept plain here). */
 export type PluginMode = { readonly id: string; readonly plugin: string; readonly title: string; readonly instructions: string };
+
+/** A remote workspace (SSH, tunnel or dev container) bridged through Breezell's remote-capable tools. */
+export type RemoteTurnFolder = { readonly host: string; readonly path: string; readonly uri: string; readonly otherPaths?: readonly string[] };
 
 export type Attachment = { readonly name: string; readonly kind: string; readonly path?: string; readonly lines?: readonly [number, number]; readonly text?: string; readonly data?: { readonly mimeType: string; readonly base64: string } };
 
@@ -32,6 +37,8 @@ export interface Turn {
 	 * file or runs a command. None or `agent`: as it is set up to work.
 	 */
 	readonly mode?: 'agent' | 'plan' | 'analyze' | 'chat';
+	/** Breezell's Entanglement (Causal Verification) mode is active for this turn (runs CausalRuntime v2 + `update_causal_trace`). */
+	readonly entanglement?: true;
 	/**
 	 * A mode a Breezell plugin added that the user picked for the conversation (vscode.breezell.AgentTurn.pluginMode; none
 	 * from a Breezell up to 1.4.697), on `mode`, whose tools and limits it has: its instructions are told to the session as
@@ -58,6 +65,8 @@ export interface Turn {
 	readonly keepSubagentsOnStop?: true;
 	/** The folder it works in, as a path of this computer or of WSL. */
 	readonly cwd?: string;
+	/** Set when the window's workspace is on a remote host (SSH/tunnel/container) and `cwd` is only a local scratch folder. */
+	readonly remote?: RemoteTurnFolder;
 	readonly session?: string;
 	/** The effort level the user picked for the model; none: the agent's own. */
 	readonly effort?: string;
@@ -109,7 +118,7 @@ export interface Reply {
 }
 
 export type ModelUsage = { model: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
-export type Usage = { context?: { tokens: number; window?: number; parts?: ContextParts }; models: ModelUsage[] };
+export type Usage = { context?: { tokens: number; window?: number; parts?: ContextParts; rulesInConversation?: boolean }; models: ModelUsage[] };
 /**
  * What the context holds besides the conversation, in tokens, as the agent counts it (vscode.breezell.AgentContextParts):
  * Breezell counts the rest of `tokens` as the conversation.
@@ -158,6 +167,14 @@ export interface TurnControls {
 	keepAlive?: { readonly pool: KeptProcesses; readonly conversation: string; readonly recordOf?: (session: string) => string | undefined };
 	/** What the session in `turn.session` was told of Breezell's plugin mode (pluginModeToldOf), as kept with the plugin; none: nothing. */
 	pluginModeTold?: string;
+	/** Cross-ecosystem smart skill folders and symlink realpath read directories prepared for this run (skills.ts). */
+	skillDirs?: { readonly addDirs?: readonly string[]; readonly readDirs?: readonly string[] };
+	/** Plugin-side CausalRuntime v2 controller active during Entanglement mode turns (causalRuntime.ts). */
+	causal?: CausalSession;
+	/** Per-conversation primary task stack & mid-task interjection controller (taskContinuity.ts). */
+	taskContinuity?: ConversationTaskTracker;
+	/** True when `turn.session` was already given Entanglement instructions (new session system prompt or bootstrap notice). */
+	readonly entanglementTold?: boolean;
 }
 
 /** The files the agent names, as Breezell reaches them: their URIs, and (for a Write it asks about) their text now. */
@@ -194,9 +211,19 @@ export const firstLine = (value: unknown, max = 160): string | undefined => {
 	return line ? (line.length > max ? `${line.slice(0, max - 1)}…` : line) : undefined;
 };
 
+/** Normalized MIME type for multimodal blocks (`image/jpg` -> `image/jpeg`). */
+export const normalizedMediaType = (mimeType: string): string => mimeType.trim().toLowerCase().replace(/^image\/jpg$/, 'image/jpeg');
+
 /** Pictures and PDFs whose bytes go with the message (Claude Code takes them as image and document blocks). */
 export function sentWithMessage(attachments: readonly Attachment[]): Attachment[] {
-	return attachments.filter(a => a.data && (a.kind === 'image' ? /^image\/(png|jpeg|gif|webp)$/.test(a.data.mimeType) : a.kind === 'document' && a.data.mimeType === 'application/pdf'));
+	return attachments.filter(a => {
+		if (!a.data) {
+			return false;
+		}
+		const mime = normalizedMediaType(a.data.mimeType);
+		return ((a.kind === 'image' || a.kind === 'file') && /^image\/(png|jpeg|gif|webp)$/.test(mime))
+			|| ((a.kind === 'document' || a.kind === 'file') && mime === 'application/pdf');
+	});
 }
 
 /** How one agent takes its message, beyond what every agent gets. */
@@ -212,6 +239,23 @@ export interface PromptOptions {
 	readonly modeNotes?: Partial<Record<NonNullable<Turn['mode']>, string>>;
 	/** What the session was told of Breezell's plugin mode (TurnControls.pluginModeTold): a change is told with this message. */
 	readonly pluginModeTold?: string;
+	/** True when `newSession` already explained a remote workspace (`Turn.remote`). */
+	readonly remoteInSession?: boolean;
+	/** Dynamic `<current_causal_state>` block injected on Entanglement turns when an episode has state. */
+	readonly causalState?: string;
+	/** Dynamic `<breezell-task-continuity>` block injected when a mid-task interjection occurs over an unfinished primary task. */
+	readonly taskContinuity?: string;
+}
+
+/** Instructions for a new session working on a remote SSH/container workspace through Breezell's remote tools. */
+export function remoteWorkspaceNoteOf(remote: RemoteTurnFolder): string {
+	const more = remote.otherPaths?.length ? ` (and ${remote.otherPaths.join(', ')})` : '';
+	return [
+		'<breezell-remote>',
+		`This workspace lives on the remote host "${remote.host}" at ${remote.path}${more}, not in your local working directory.`,
+		`Your own local file tools see only this computer, not the remote machine. Operate on the remote workspace exclusively through Breezell's tools with remote POSIX paths under ${remote.path}: read and search files with run_script (tools.read, tools.read_slices, tools.grep_search, tools.glob_search, tools.browse_folder_tree) and Breezell's language tools (find_symbol, read_lint_errors, breezell_lsp_*), edit and create files with edit_file and write_to_file, and run commands on the remote host with run_terminal_cmd.`,
+		'</breezell-remote>',
+	].join('\n');
 }
 
 /**
@@ -224,11 +268,16 @@ export function promptOf(turn: Turn, pathFor: (path: string) => string, options:
 		const after = turn.continuing.after.split(/\r?\n/)[0].trim().slice(0, 300);
 		return `Your previous request to the model failed before you finished${after ? ` (${after})` : ''}. Continue the task from where you stopped. Do not start over, and do not repeat steps that are already done.`;
 	}
-	const files = turn.attachments.filter(a => a.path && !a.text && !a.data).map(a => `- ${a.kind === 'folder' ? 'Folder' : 'File'}: ${pathFor(a.path!)}`);
 	const withMessage = options.media === false ? [] : sentWithMessage(turn.attachments);
-	const sent = withMessage.map(a => `- ${a.kind === 'document' ? 'PDF' : 'Image'}: ${a.name} (with this message)`);
+	const fileHint = (a: Attachment): string => options.media === false && a.kind === 'image'
+		? ' (attached image — call read_file on this path to view its pixels)'
+		: options.media === false && a.kind === 'document'
+			? ' (attached PDF — call read_file on this path to read it)'
+			: '';
+	const files = turn.attachments.filter(a => a.path && !a.text && !withMessage.includes(a)).map(a => `- ${a.kind === 'folder' ? 'Folder' : 'File'}: ${pathFor(a.path!)}${fileHint(a)}`);
+	const sent = withMessage.map(a => `- ${normalizedMediaType(a.data!.mimeType) === 'application/pdf' ? 'PDF' : 'Image'}: ${a.name} (with this message)`);
 	// Neither a path to open, nor sent, nor told as text (a video, a kind the agent does not take, one too large): its name.
-	const others = turn.attachments.filter(a => !a.text && !withMessage.includes(a) && !(a.path && !a.data)).map(a => `- ${a.name} (${a.kind}, not passed on)`);
+	const others = turn.attachments.filter(a => !a.text && !withMessage.includes(a) && !a.path).map(a => `- ${a.name} (${a.kind}, not passed on)`);
 	const lines = [...files, ...sent, ...others];
 	// Code selections, problems, console output and the like, as Breezell's own model is given them: with the agent's paths.
 	const texts = turn.attachments.filter(a => a.text).map(a => a.path ? a.text!.split(a.path).join(pathFor(a.path)) : a.text!);
@@ -246,7 +295,10 @@ export function promptOf(turn: Turn, pathFor: (path: string) => string, options:
 	const text = turn.text.trim() ? turn.text : 'No new message from the user. Breezell has news of commands you ran in its terminal:';
 	const modeNote = (turn.mode && options.modeNotes?.[turn.mode]) || modeNoteOf(turn.mode);
 	const pluginModeNote = pluginModeNoteOf(turn, options.pluginModeTold);
-	const message = [(lines.length ? `${text}\n\nAttached in Breezell:\n${lines.join('\n')}` : text), ...texts, remembered.trim(), rulesChange, pluginModeNote, noticed, modeNote].filter(Boolean).join('\n\n');
+	const causalState = !turn.compact && options.causalState?.trim() ? options.causalState.trim() : '';
+	const taskContinuity = !turn.compact && options.taskContinuity?.trim() ? options.taskContinuity.trim() : '';
+	const remoteNote = !turn.session && !turn.compact && turn.remote && !options.remoteInSession ? remoteWorkspaceNoteOf(turn.remote) : '';
+	const message = [(lines.length ? `${text}\n\nAttached in Breezell:\n${lines.join('\n')}` : text), ...texts, remoteNote, remembered.trim(), rulesChange, pluginModeNote, taskContinuity, causalState, noticed, modeNote].filter(Boolean).join('\n\n');
 	const preface = !turn.session && options.newSession?.trim() ? `${options.newSession.trim()}\n\n` : '';
 	if (!turn.history?.length) {
 		return `${preface}${message}`;
@@ -262,9 +314,13 @@ export function promptOf(turn: Turn, pathFor: (path: string) => string, options:
 export function attachedOutside(turn: Turn, pathFor: (path: string) => string): { readonly path: string; readonly folder: boolean }[] {
 	const comparable = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 	const roots = [turn.cwd, turn.cwd && pathFor(turn.cwd), ...(turn.addDirs ?? [])].filter((dir): dir is string => !!dir).map(comparable);
+	const remoteRoots = turn.remote ? [turn.remote.path, ...(turn.remote.otherPaths ?? [])].map(p => p.replace(/\/+$/, '')) : [];
 	const out: { path: string; folder: boolean }[] = [];
 	for (const attachment of turn.continuing ? [] : turn.attachments) {
-		if (!attachment.path || attachment.data || (attachment.kind !== 'file' && attachment.kind !== 'folder')) {
+		if (!attachment.path || attachment.lines || (attachment.text && !attachment.data) || (attachment.kind !== 'file' && attachment.kind !== 'folder' && attachment.kind !== 'image' && attachment.kind !== 'document')) {
+			continue;
+		}
+		if (remoteRoots.some(root => attachment.path === root || attachment.path!.startsWith(`${root}/`))) {
 			continue;
 		}
 		const at = pathFor(attachment.path);
@@ -288,6 +344,15 @@ export function pluginModeOf(value: unknown): PluginMode | undefined {
 	return mode && typeof mode === 'object' && typeof mode.id === 'string' && typeof mode.title === 'string' && typeof mode.instructions === 'string' && mode.instructions.trim()
 		? { id: mode.id, plugin: typeof mode.plugin === 'string' ? mode.plugin : '', title: mode.title, instructions: mode.instructions }
 		: undefined;
+}
+
+/** Mode id and sentinel marker for Agent Bridge's own cross-window Entanglement mode (`modes/entanglement.md`). */
+export const AGENT_BRIDGE_ENTANGLEMENT_MODE_ID = 'entanglement';
+export const AGENT_BRIDGE_ENTANGLEMENT_MODE_MARKER = '<!-- agent-bridge:entanglement-mode -->';
+
+/** True when `mode` is Agent Bridge's own Entanglement mode (reliably forwarded per-thread across all windows & background projects). */
+export function isAgentBridgeEntanglementMode(mode: PluginMode | undefined): boolean {
+	return Boolean(mode && mode.id === AGENT_BRIDGE_ENTANGLEMENT_MODE_ID && mode.instructions.includes(AGENT_BRIDGE_ENTANGLEMENT_MODE_MARKER));
 }
 
 /** What a session is told of a plugin mode, in short ('' for none): told again only when this changes. */

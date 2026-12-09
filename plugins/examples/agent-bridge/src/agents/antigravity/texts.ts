@@ -42,6 +42,8 @@ export interface AgyTexts {
 	 * card asking to let them through ({tools}) and its answers; why it stopped, when they were not let through.
 	 */
 	readonly grantQuestion: string;
+	/** The question card for refused calls that are not only MCP tools (a file agy wants to read): {items}. */
+	readonly grantAnyQuestion: string;
 	readonly grantAllow: string;
 	readonly grantDeny: string;
 	/** {tools} */
@@ -67,7 +69,7 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		models: 'Models',
 		modelCount: '{count} available',
 		notConnected: 'Antigravity CLI is not connected. Turn it on in Box › Models › Sign in, then send again.',
-		entanglementNote: 'Antigravity CLI works in Agent mode here. Entanglement is a mode of Breezell\'s own models, so the Entanglement Dashboard does not apply.',
+		entanglementNote: 'Antigravity CLI runs Entanglement causal tracing here (inline Causal Trace cards, live top Entanglement Dashboard bar, and Box › Entanglement space).',
 		folderUnreachable: 'The Antigravity CLI connected cannot work in this conversation\'s folder ({folder}). Install agy where the folder is (in WSL for a WSL folder), or open a folder of this computer.',
 		limitOf: '{limit} ({group})',
 		fiveHourLimit: '5-hour limit',
@@ -77,6 +79,7 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		resets: 'Resets {time}',
 		locale: 'en-US',
 		grantQuestion: 'Antigravity CLI wants to use {tools}, an MCP tool of its own, and needs your approval: it cannot ask for it here, and stops without it. Allow it and let it go on?',
+		grantAnyQuestion: 'Antigravity CLI needs your approval for {items}: it cannot ask for it here, and stops without it. Allow it for this reply and let it go on?',
 		grantAllow: 'Allow and go on',
 		grantDeny: 'Do not allow',
 		refusedByUser: 'Antigravity CLI stopped here: you did not allow {tools}.',
@@ -97,7 +100,7 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		models: '模型',
 		modelCount: '可用 {count} 個',
 		notConnected: 'Antigravity CLI 尚未連接。請在 Box › 模型 › 帳號登入 中開啟後再送出。',
-		entanglementNote: 'Antigravity CLI 在這裡以「代理」模式運作。「糾纏」是 Breezell 自己模型的模式，所以不會顯示糾纏模式面板。',
+		entanglementNote: 'Antigravity CLI 在這裡以糾纏因果追蹤模式運作（對話串因果卡片、頂部即時糾纏儀表板，以及 Box › 糾纏儀表板 空間同步顯示）。',
 		folderUnreachable: '目前連接的 Antigravity CLI 無法在這個對話的資料夾（{folder}）中工作。請在資料夾所在的環境安裝 agy（WSL 資料夾就裝在 WSL 裡），或開啟這台電腦上的資料夾。',
 		limitOf: '{limit}（{group}）',
 		fiveHourLimit: '5 小時限額',
@@ -107,6 +110,7 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		resets: '重設時間：{time}',
 		locale: 'zh-TW',
 		grantQuestion: 'Antigravity CLI 要使用它自己的 MCP 工具 {tools}，需要你核准；它在這裡無法自己詢問，沒有核准就會停下。要允許並讓它繼續嗎？',
+		grantAnyQuestion: 'Antigravity CLI 需要你核准 {items}；它在這裡無法自己詢問，沒有核准就會停下。要在這次回覆中允許並讓它繼續嗎？',
 		grantAllow: '允許並繼續',
 		grantDeny: '不允許',
 		refusedByUser: 'Antigravity CLI 停在這裡：你沒有允許 {tools}。',
@@ -127,7 +131,7 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		models: '模型',
 		modelCount: '可用 {count} 个',
 		notConnected: 'Antigravity CLI 尚未连接。请在 Box › 模型 › 账号登录 中开启后再发送。',
-		entanglementNote: 'Antigravity CLI 在这里以“代理”模式运行。“纠缠”是 Breezell 自己模型的模式，所以不会显示纠缠模式面板。',
+		entanglementNote: 'Antigravity CLI 在这里以纠缠因果追踪模式运行（聊天流因果卡片、顶部实时纠缠仪表盘，以及 Box › 纠缠仪表盘 空间同步显示）。',
 		folderUnreachable: '当前连接的 Antigravity CLI 无法在这个对话的文件夹（{folder}）中工作。请在文件夹所在的环境安装 agy（WSL 文件夹就装在 WSL 里），或打开这台电脑上的文件夹。',
 		limitOf: '{limit}（{group}）',
 		fiveHourLimit: '5 小时限额',
@@ -137,6 +141,7 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		resets: '重置时间：{time}',
 		locale: 'zh-CN',
 		grantQuestion: 'Antigravity CLI 要使用它自己的 MCP 工具 {tools}，需要你批准；它在这里无法自己询问，没有批准就会停下。要允许并让它继续吗？',
+		grantAnyQuestion: 'Antigravity CLI 需要你批准 {items}；它在这里无法自己询问，没有批准就会停下。要在这次回复中允许并让它继续吗？',
 		grantAllow: '允许并继续',
 		grantDeny: '不允许',
 		refusedByUser: 'Antigravity CLI 停在这里：你没有允许 {tools}。',
@@ -153,14 +158,21 @@ export function agyLimitLabel(line: UsageLine, texts: AgyTexts): string {
 }
 
 /** What Antigravity CLI's tile page shows of a check, and of its limits (agy's `/usage`) while connected. */
-export function agyStatusOf(check: AgyCheck, texts: AgyTexts, usage?: readonly UsageLine[], now: Date = new Date()): SignInStatus {
+export function agyStatusOf(
+	check: AgyCheck,
+	texts: AgyTexts,
+	usage?: readonly UsageLine[],
+	now: Date = new Date(),
+	extra?: { readonly networkRow?: { readonly label: string; readonly value: string }; readonly networkHint?: string },
+): SignInStatus {
+	const withHint = (base: string) => (extra?.networkHint ? `${base} ${extra.networkHint}` : base).slice(0, 300);
 	switch (check.kind) {
 		case 'notInstalled':
 			return { connected: false, detail: check.lookedInWsl ? texts.notInstalledWindows : texts.notInstalled };
 		case 'notSignedIn':
-			return { connected: false, detail: fill(texts.notSignedIn, { version: check.version, said: check.message ? texts.saidAs.replace('{said}', check.message) : '' }).slice(0, 300) };
+			return { connected: false, detail: withHint(fill(texts.notSignedIn, { version: check.version, said: check.message ? texts.saidAs.replace('{said}', check.message) : '' })) };
 		case 'failed':
-			return { connected: false, detail: fill(texts.failed, { message: check.message }).slice(0, 300) };
+			return { connected: false, detail: withHint(fill(texts.failed, { message: check.message })) };
 		case 'signedIn':
 			return {
 				connected: true,
@@ -169,6 +181,7 @@ export function agyStatusOf(check: AgyCheck, texts: AgyTexts, usage?: readonly U
 					...(check.version ? [{ label: texts.version, value: check.version }] : []),
 					{ label: texts.location, value: locationText(check, texts.wslLocation) },
 					{ label: texts.models, value: fill(texts.modelCount, { count: String(check.models.length) }) },
+					...(extra?.networkRow ? [extra.networkRow] : []),
 				],
 				...(usage?.length ? { usage: usage.slice(0, 6).map(line => usageMeter(line, agyLimitLabel(line, texts), texts, now)) } : {}),
 			};

@@ -19,28 +19,55 @@ function objectOf(raw: string): Record<string, unknown> | undefined {
 	}
 }
 
-/** Each JSON object an agent writes on `stream`, one a line (stream-json); other lines are passed over. */
-export function onJsonLines(stream: NodeJS.ReadableStream | null | undefined, handle: (message: Record<string, unknown>) => void): void {
-	/** The line begun in earlier chunks, in pieces. */
+/**
+ * The longest line onJsonLines gathers, in characters: a longer one is passed over up to its end. A string much longer
+ * is more than Node can hold at all (joining its pieces would throw, in the middle of reading the agent's output).
+ */
+const MAX_JSON_LINE = 256 * 1024 * 1024;
+
+/** Each JSON object an agent writes on `stream`, one a line (stream-json); other lines are passed over, and so is one longer than `maxLine`. */
+export function onJsonLines(stream: NodeJS.ReadableStream | null | undefined, handle: (message: Record<string, unknown>) => void, maxLine = MAX_JSON_LINE): void {
+	/** The line begun in earlier chunks, in pieces, and their length. */
 	let pieces: string[] = [];
+	let pending = 0;
+	/** The line under way is too long: passed over up to its end. */
+	let skipping = false;
 	stream?.setEncoding('utf8');
 	stream?.on('data', (data: string) => {
 		let start = 0;
 		for (let end = data.indexOf('\n'); end >= 0; end = data.indexOf('\n', start)) {
 			let line = data.slice(start, end);
+			start = end + 1;
+			if (skipping) {
+				skipping = false;
+				continue;
+			}
+			if (pending + line.length > maxLine) {
+				pieces = [];
+				pending = 0;
+				continue;
+			}
 			if (pieces.length) {
 				pieces.push(line);
 				line = pieces.join('');
 				pieces = [];
+				pending = 0;
 			}
-			start = end + 1;
 			const message = objectOf(line);
 			if (message) {
 				handle(message);
 			}
 		}
-		if (start < data.length) {
-			pieces.push(start ? data.slice(start) : data);
+		if (start < data.length && !skipping) {
+			const rest = start ? data.slice(start) : data;
+			if (pending + rest.length > maxLine) {
+				skipping = true;
+				pieces = [];
+				pending = 0;
+			} else {
+				pieces.push(rest);
+				pending += rest.length;
+			}
 		}
 	});
 }
@@ -64,6 +91,12 @@ export class LineSplitter {
 			start = end + 1;
 			if (this.skipping) {
 				this.skipping = false;
+				continue;
+			}
+			if (this.pending + tail.length > this.maxLine) {
+				// Too long though it ended here (in this chunk, or with what came before): passed over as well.
+				this.pieces = [];
+				this.pending = 0;
 				continue;
 			}
 			if (this.pieces.length) {

@@ -1,10 +1,10 @@
 // What package.json promises: a tile on Box › Models › Sign in for each agent (Claude Code, Antigravity CLI)
 // whose switch is off until the user turns it on, a consent that names what is read and where conversations go,
-// no permission beyond ui.contribute and chat.agent, nothing that passes for Breezell or uses anyone's logo, and
+// no permission beyond ui.contribute, chat.agent and chat.events, nothing that passes for Breezell or uses anyone's logo, and
 // every text in English, Traditional and Simplified Chinese.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 
 const read = path => JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'));
 const pkg = read('package.json');
@@ -24,7 +24,7 @@ test('a tile for each agent, each turned by the plugin\'s own setting, which is 
 	assert.equal(agy.command, 'agentBridge.antigravity.recheck');
 });
 
-test('only ui.contribute and chat.agent (the tile answers conversations); runs on the user\'s own computer, where their Claude Code is', () => {
+test('only ui.contribute, chat.agent and chat.events (the tile answers conversations, and hears of deleted ones); runs on the user\'s own computer, where their Claude Code is', () => {
 	assert.deepEqual(pkg.breezell.permissions, ['ui.contribute', 'chat.agent', 'chat.events']);
 	assert.equal(tile.agent, true);
 	assert.deepEqual(pkg.extensionKind, ['ui']);
@@ -105,6 +105,31 @@ test('Antigravity CLI\'s tile: a plain codicon, its note and consent say who sig
 	}
 });
 
+test('files agy may read beyond its project, shared skills and clean update reload: declared and translated in every language', () => {
+	const setting = pkg.contributes.configuration.properties['agentBridge.antigravity.readablePaths'];
+	assert.deepEqual([setting.type, setting.items, setting.default, setting.scope, setting.description], ['array', { type: 'string' }, [], 'application', '%config.antigravityReadablePaths%']);
+	const shared = pkg.contributes.configuration.properties['agentBridge.sharedSkills'];
+	assert.deepEqual([shared.type, shared.default, shared.scope, shared.description], ['boolean', true, 'application', '%config.sharedSkills%']);
+	const sharedOption = agy.options.find(o => o.setting === 'agentBridge.sharedSkills');
+	assert.ok(sharedOption && agy.options.length <= 3);
+	assert.deepEqual(Object.keys(sharedOption.l10n).sort(), ['zh-CN', 'zh-TW']);
+	assert.deepEqual(Object.keys(sharedOption.descriptionL10n).sort(), ['zh-CN', 'zh-TW']);
+	for (const title of [sharedOption.title, ...Object.values(sharedOption.l10n)]) {
+		assert.doesNotMatch(title, /breezell/i);
+	}
+	for (const key of ['afterInstall', 'afterUpdate']) {
+		const entry = pkg.contributes.breezell.restart[key];
+		assert.equal(entry.scope, 'window', key);
+		assert.ok(entry.reason.length > 0 && entry.reason.length <= 300, key);
+		assert.equal(entry.force, undefined, key);
+		assert.deepEqual(Object.keys(entry.l10n).sort(), ['zh-CN', 'zh-TW'], key);
+	}
+	for (const nls of ['package.nls.json', 'i18n/package.nls.zh-tw.json', 'i18n/package.nls.zh-cn.json']) {
+		assert.ok(read(nls)['config.antigravityReadablePaths'], nls);
+		assert.ok(read(nls)['config.sharedSkills'], nls);
+	}
+});
+
 test('the note and the consent say what the user asked them to say, in every language', () => {
 	assert.match(tile.descriptionL10n['zh-TW'], /因為 Anthropic 的規定.*無法採用直接登入帳號的方式.*在 Claude Code 中登入帳號/);
 	for (const consent of [tile.consent.messageL10n['zh-TW'], tile.consent.messageL10n['zh-CN'], tile.consent.message]) {
@@ -124,5 +149,131 @@ test('the note and the consent say what the user asked them to say, in every lan
 	const en = read('package.nls.json');
 	for (const nls of ['i18n/package.nls.zh-tw.json', 'i18n/package.nls.zh-cn.json']) {
 		assert.deepEqual(Object.keys(read(nls)).sort(), Object.keys(en).sort(), nls);
+	}
+});
+
+test('Entanglement Dashboard & Agent Panel Quota: official ui.spaces + surfaces + buttons + slashCommands + options, zero extra permissions, full l10n, and entry HTML exists', () => {
+	const ui = pkg.contributes.breezell.ui;
+	assert.deepEqual(pkg.breezell.permissions, ['ui.contribute', 'chat.agent', 'chat.events']);
+	assert.deepEqual(pkg.breezell.optionalPermissions, ['models.select']);
+	assert.equal(pkg.contributes.configuration.properties['agentBridge.usageBar.display'].default, 'statusBarOnly');
+	assert.equal(ui.surfaces.length, 2);
+	const [bar, usageSurface] = ui.surfaces;
+	assert.deepEqual([bar.id, bar.slot, bar.height, bar.entry], ['entanglementBar', 'chat.messages.top', 0, 'media/entanglement-dashboard.html']);
+	assert.deepEqual([usageSurface.id, usageSurface.slot, usageSurface.height, usageSurface.entry], ['usageBar', 'chat.input.above', 0, 'media/usage-bar.html']);
+	for (const s of ui.surfaces) {
+		assert.equal(s.network, undefined, 'zero network origins');
+		assert.ok(existsSync(new URL(`../${s.entry}`, import.meta.url)), `surface entry HTML exists: ${s.entry}`);
+		assert.deepEqual(Object.keys(s.l10n).sort(), ['zh-CN', 'zh-TW']);
+		for (const text of [s.title, ...Object.values(s.l10n)]) {
+			assert.doesNotMatch(text, /breezell/i);
+			assert.ok(text.length <= 40);
+		}
+	}
+
+	assert.equal(ui.spaces.length, 1);
+	const space = ui.spaces[0];
+	assert.equal(space.id, 'entanglement');
+	assert.equal(space.icon, 'git-compare');
+	assert.ok(space.title.length <= 40 && space.subtitle.length <= 40);
+	assert.deepEqual(Object.keys(space.l10n).sort(), ['zh-CN', 'zh-TW']);
+	assert.deepEqual(Object.keys(space.subtitleL10n).sort(), ['zh-CN', 'zh-TW']);
+	for (const text of [space.title, space.subtitle, ...Object.values(space.l10n), ...Object.values(space.subtitleL10n)]) {
+		assert.doesNotMatch(text, /breezell/i);
+		assert.ok(text.length <= 40, `space label within 40 chars: ${text}`);
+	}
+	assert.deepEqual(space.pages.map(p => p.id), ['overview', 'evidence', 'graph', 'sessions', 'quota']);
+	const ownCommands = new Set(pkg.contributes.commands.map(c => c.command));
+	const stateTypes = new Map();
+	for (const page of space.pages) {
+		assert.deepEqual(Object.keys(page.l10n).sort(), ['zh-CN', 'zh-TW'], page.id);
+		assert.deepEqual(Object.keys(page.descriptionL10n).sort(), ['zh-CN', 'zh-TW'], page.id);
+		for (const text of [page.title, ...Object.values(page.l10n)]) {
+			assert.doesNotMatch(text, /breezell/i);
+			assert.ok(text.length <= 40);
+		}
+		for (const desc of [page.description, ...Object.values(page.descriptionL10n)]) {
+			assert.doesNotMatch(desc, /breezell/i);
+			assert.ok(desc.length <= 200);
+		}
+		if (page.frame) {
+			assert.equal(page.frame.entry, 'media/entanglement-dashboard.html');
+			assert.equal(page.blocks, undefined);
+		} else {
+			assert.ok(Array.isArray(page.blocks) && page.blocks.length <= 24);
+			for (const block of page.blocks) {
+				if (block.command) {
+					assert.ok(ownCommands.has(block.command), `command registered: ${block.command}`);
+					assert.doesNotMatch(block.command, /breezell/i);
+				}
+				if (block.state) {
+					const prev = stateTypes.get(block.state);
+					assert.ok(!prev || prev === block.type, `consistent state type for ${block.state}`);
+					stateTypes.set(block.state, block.type);
+				}
+			}
+		}
+	}
+	assert.ok(ownCommands.has('agentBridge.entanglement.refresh'));
+	assert.ok(ownCommands.has('agentBridge.entanglement.select'));
+	assert.ok(ownCommands.has('agentBridge.entanglement.toggle'));
+	assert.ok(ownCommands.has('agentBridge.usage.refresh'));
+	assert.ok(ownCommands.has('agentBridge.usage.togglePanel'));
+
+	// Cross-window Entanglement mode picker entry + toolbar buttons + slash commands + Feature Options (all zero extra permissions).
+	assert.equal(ui.modes.length, 1);
+	const mode = ui.modes[0];
+	assert.deepEqual([mode.id, mode.base, mode.icon, mode.instructions], ['entanglement', 'agent', 'git-compare', 'modes/entanglement.md']);
+	assert.deepEqual(Object.keys(mode.l10n).sort(), ['zh-CN', 'zh-TW']);
+	assert.deepEqual(Object.keys(mode.descriptionL10n).sort(), ['zh-CN', 'zh-TW']);
+	for (const text of [mode.title, ...Object.values(mode.l10n)]) {
+		assert.doesNotMatch(text, /breezell/i);
+		assert.ok(text.length <= 40, `mode title within 40 chars: ${text}`);
+	}
+	for (const desc of [mode.description, ...Object.values(mode.descriptionL10n)]) {
+		assert.doesNotMatch(desc, /breezell/i);
+		assert.ok(desc.length <= 200);
+	}
+	const modeFile = readFileSync(new URL(`../${mode.instructions}`, import.meta.url), 'utf8');
+	assert.ok(modeFile.includes('<!-- agent-bridge:entanglement-mode -->'), 'mode instructions carry sentinel marker');
+
+	assert.equal(ui.buttons.length, 1);
+	const [usageBtn] = ui.buttons;
+	assert.deepEqual([usageBtn.id, usageBtn.slot, usageBtn.icon, usageBtn.command], ['toggleUsagePanel', 'chat.input.toolbar', 'pulse', 'agentBridge.usage.togglePanel']);
+	for (const b of ui.buttons) {
+		assert.deepEqual(Object.keys(b.l10n).sort(), ['zh-CN', 'zh-TW']);
+		for (const text of [b.title, ...Object.values(b.l10n)]) {
+			assert.doesNotMatch(text, /breezell/i);
+			assert.ok(text.length <= 40, `button title within 40 chars: ${text}`);
+		}
+	}
+
+	assert.equal(ui.slashCommands.length, 3);
+	const [slash, usageSlash, proxySlash] = ui.slashCommands;
+	assert.deepEqual([slash.name, slash.icon, slash.command], ['entanglement', 'git-compare', 'agentBridge.entanglement.toggle']);
+	assert.deepEqual([usageSlash.name, usageSlash.icon, usageSlash.command], ['usage', 'pulse', 'agentBridge.usage.togglePanel']);
+	assert.deepEqual([proxySlash.name, proxySlash.icon, proxySlash.command], ['proxy', 'globe', 'agentBridge.antigravity.configureProxy']);
+	for (const s of ui.slashCommands) {
+		assert.deepEqual(Object.keys(s.l10n).sort(), ['zh-CN', 'zh-TW']);
+		for (const desc of [s.description, ...Object.values(s.l10n)]) {
+			assert.doesNotMatch(desc, /breezell/i);
+		}
+	}
+
+	const proxyAction = agy.actions.find(a => a.command === 'agentBridge.antigravity.configureProxy');
+	assert.ok(proxyAction && agy.actions.length <= 3);
+	assert.deepEqual(Object.keys(proxyAction.l10n).sort(), ['zh-CN', 'zh-TW']);
+	assert.deepEqual(Object.keys(proxyAction.descriptionL10n).sort(), ['zh-CN', 'zh-TW']);
+	assert.ok(ownCommands.has('agentBridge.antigravity.configureProxy'));
+
+	assert.ok(ui.options && Array.isArray(ui.options.items) && ui.options.items.length === 6);
+	for (const item of ui.options.items) {
+		assert.ok(pkg.contributes.configuration.properties[item.setting], `registered setting: ${item.setting}`);
+		assert.doesNotMatch(item.setting, /breezell/i);
+		assert.deepEqual(Object.keys(item.l10n).sort(), ['zh-CN', 'zh-TW']);
+		assert.deepEqual(Object.keys(item.descriptionL10n).sort(), ['zh-CN', 'zh-TW']);
+		for (const t of [item.title, ...Object.values(item.l10n), item.description, ...Object.values(item.descriptionL10n)]) {
+			assert.doesNotMatch(t, /breezell/i);
+		}
 	}
 });
