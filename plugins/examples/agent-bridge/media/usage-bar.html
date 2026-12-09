@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Agent Usage Quota</title>
+<style>
+	:root {
+		--fg: var(--vscode-foreground, #e5e7eb);
+		--bg: var(--vscode-editor-background, #18181b);
+		--surface: color-mix(in srgb, var(--fg) 4.5%, transparent);
+		--surface-hover: color-mix(in srgb, var(--fg) 8%, transparent);
+		--border: color-mix(in srgb, var(--fg) 13%, transparent);
+		--border-subtle: color-mix(in srgb, var(--fg) 8%, transparent);
+		--accent: var(--vscode-textLink-foreground, #0ea5e9);
+		--ok: var(--vscode-testing-iconPassed, #16a34a);
+		--warn: #d97706;
+		--err: #dc2626;
+		--mono: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+		--sans: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+	}
+
+	* { box-sizing: border-box; }
+	html, body {
+		margin: 0;
+		padding: 0;
+		color: var(--fg);
+		font-family: var(--sans);
+		font-size: 11.5px;
+		line-height: 1.4;
+		background: transparent;
+		overflow: hidden;
+		-webkit-font-smoothing: antialiased;
+	}
+
+	.hidden { display: none !important; }
+
+	@keyframes spin {
+		from { transform: rotate(0deg); }
+		to { transform: rotate(360deg); }
+	}
+
+	.shell {
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		background: color-mix(in srgb, var(--bg) 93%, var(--fg) 4%);
+		overflow: hidden;
+	}
+	.shell.sev-warning {
+		border-color: color-mix(in srgb, var(--warn) 42%, var(--border));
+	}
+	.shell.sev-error {
+		border-color: color-mix(in srgb, var(--err) 48%, var(--border));
+	}
+
+	.bar-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 34px;
+		padding: 4px 8px;
+	}
+
+	.bar-toggle {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 2px 4px;
+		border: none;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--fg);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+		overflow: hidden;
+	}
+	.bar-toggle:hover {
+		background: var(--surface-hover);
+	}
+
+	.tiles-strip {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		overflow-x: auto;
+		scrollbar-width: none;
+		white-space: nowrap;
+	}
+	.tiles-strip::-webkit-scrollbar { display: none; }
+
+	.tile-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		flex-shrink: 0;
+	}
+	.tile-divider {
+		width: 1px;
+		height: 13px;
+		background: var(--border);
+		flex-shrink: 0;
+	}
+	.tile-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		flex-shrink: 0;
+	}
+	.tile-name {
+		font-weight: 700;
+		font-size: 11px;
+		letter-spacing: 0.01em;
+		opacity: 0.92;
+	}
+
+	.metric-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 1px 6px;
+		border-radius: 999px;
+		background: var(--surface);
+		border: 1px solid var(--border-subtle);
+		font-size: 10.5px;
+		font-family: var(--mono);
+	}
+	.metric-tag {
+		font-weight: 700;
+		opacity: 0.68;
+	}
+	.metric-val {
+		font-weight: 700;
+	}
+	.mini-track {
+		width: 24px;
+		height: 4px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--fg) 14%, transparent);
+		overflow: hidden;
+		display: inline-block;
+	}
+	.mini-fill {
+		display: block;
+		height: 100%;
+		border-radius: 999px;
+	}
+	.metric-reset {
+		font-family: var(--sans);
+		font-size: 10px;
+		opacity: 0.56;
+	}
+
+	.actions {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		flex-shrink: 0;
+	}
+	.act-btn {
+		width: 22px;
+		height: 22px;
+		border: none;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--fg);
+		opacity: 0.65;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		padding: 0;
+	}
+	.act-btn:hover {
+		opacity: 1;
+		background: var(--surface-hover);
+	}
+	.act-btn svg.is-spinning {
+		animation: spin 0.9s linear infinite;
+	}
+	.chevron {
+		transition: transform 140ms ease;
+	}
+	.shell.is-expanded .chevron {
+		transform: rotate(180deg);
+	}
+
+	.drawer {
+		border-top: 1px solid var(--border-subtle);
+		padding: 8px 10px 10px;
+		max-height: 210px;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+	.tile-card {
+		padding: 7px 9px;
+		border-radius: 7px;
+		background: var(--surface);
+		border: 1px solid var(--border-subtle);
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.tile-card-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.tile-card-title {
+		font-weight: 700;
+		font-size: 11.5px;
+	}
+	.group-label {
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		opacity: 0.56;
+		margin-top: 2px;
+	}
+	.quota-row {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+	}
+	.quota-row-top {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 8px;
+		font-size: 11px;
+	}
+	.quota-label {
+		font-weight: 600;
+		opacity: 0.88;
+	}
+	.quota-nums {
+		font-family: var(--mono);
+		font-size: 10.5px;
+		opacity: 0.86;
+		white-space: nowrap;
+	}
+	.full-track {
+		width: 100%;
+		height: 5px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--fg) 13%, transparent);
+		overflow: hidden;
+	}
+	.full-fill {
+		height: 100%;
+		border-radius: 999px;
+		transition: width 180ms ease;
+	}
+	.quota-sub {
+		font-size: 10px;
+		opacity: 0.58;
+	}
+	.footer {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		font-size: 10px;
+		opacity: 0.56;
+		padding: 0 2px;
+	}
+
+	@media (max-width: 460px) {
+		.metric-reset, .mini-track { display: none; }
+	}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+(() => {
+	const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage() {} };
+	const root = document.getElementById('root');
+
+	const STRINGS = {
+		en: {
+			expandHint: 'Click to toggle detailed 5h / 7d quota breakdown',
+			refreshHint: 'Refresh usage limits now',
+			minimizeHint: 'Hide quota strip (re-open anytime from toolbar pulse button or /usage)',
+			refreshing: 'Refreshing…',
+			updated: 'Updated {time}',
+			footerHint: 'Toolbar pulse icon or /usage re-opens anytime',
+		},
+		'zh-cn': {
+			expandHint: '点击展开或收起 5h / 7d 详细额度明细',
+			refreshHint: '立即刷新 5h / 7d 用量额度',
+			minimizeHint: '收起额度条（可随时点输入框下方脉冲图标或输入 /usage 重新打开）',
+			refreshing: '正在刷新…',
+			updated: '更新于 {time}',
+			footerHint: '点击下方工具栏脉冲图标或输入 /usage 可随时呼出',
+		},
+		'zh-tw': {
+			expandHint: '點擊展開或收合 5h / 7d 詳細額度明細',
+			refreshHint: '立即重新整理 5h / 7d 用量額度',
+			minimizeHint: '收合額度條（可隨時點輸入框下方脈衝圖示或輸入 /usage 重新開啟）',
+			refreshing: '正在重新整理…',
+			updated: '更新於 {time}',
+			footerHint: '點擊下方工具列脈衝圖示或輸入 /usage 可隨時呼出',
+		},
+	};
+
+	let lastPayload = null;
+	let expanded = false;
+	let lastSentHeight = -1;
+	let resizeObserver = null;
+
+	function sevColor(sev) {
+		if (sev === 'error') return 'var(--err)';
+		if (sev === 'warning') return 'var(--warn)';
+		return 'var(--accent)';
+	}
+
+	function postHeight(px) {
+		const target = px <= 0 ? 0 : Math.max(34, Math.min(260, Math.round(px)));
+		if (target !== lastSentHeight) {
+			lastSentHeight = target;
+			vscode.postMessage({ __breezellSurfaceHeight: target });
+		}
+	}
+
+	function disconnectObserver() {
+		if (resizeObserver) {
+			try { resizeObserver.disconnect(); } catch {}
+			resizeObserver = null;
+		}
+	}
+
+	function el(tag, attrs, children) {
+		const node = document.createElement(tag);
+		if (attrs) {
+			for (const [k, v] of Object.entries(attrs)) {
+				if (v === undefined || v === null || v === false) continue;
+				if (k === 'class') node.className = v;
+				else if (k === 'text') node.textContent = String(v);
+				else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+				else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
+				else node.setAttribute(k, String(v));
+			}
+		}
+		if (children) {
+			for (const c of Array.isArray(children) ? children : [children]) {
+				if (c !== undefined && c !== null && c !== false) {
+					node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+				}
+			}
+		}
+		return node;
+	}
+
+	function svgIcon(pathD, extraClass) {
+		const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		svg.setAttribute('width', '13');
+		svg.setAttribute('height', '13');
+		svg.setAttribute('viewBox', '0 0 16 16');
+		if (extraClass) svg.setAttribute('class', extraClass);
+		const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+		p.setAttribute('d', pathD);
+		p.setAttribute('fill', 'none');
+		p.setAttribute('stroke', 'currentColor');
+		p.setAttribute('stroke-width', '1.5');
+		p.setAttribute('stroke-linecap', 'round');
+		p.setAttribute('stroke-linejoin', 'round');
+		svg.appendChild(p);
+		return svg;
+	}
+
+	function render() {
+		disconnectObserver();
+		root.textContent = '';
+		const payload = lastPayload;
+		if (!payload || !payload.active || !Array.isArray(payload.tiles) || payload.tiles.length === 0) {
+			postHeight(0);
+			return;
+		}
+		const t = STRINGS[payload.language] || STRINGS.en;
+		const shell = el('div', {
+			class: `shell sev-${payload.severity || 'normal'}${expanded ? ' is-expanded' : ''}`,
+		});
+
+		const strip = el('div', { class: 'tiles-strip' });
+		payload.tiles.forEach((tile, idx) => {
+			if (idx > 0) {
+				strip.appendChild(el('span', { class: 'tile-divider' }));
+			}
+			const tileMaxSev = tile.severity || 'normal';
+			const chip = el('span', { class: 'tile-chip' }, [
+				el('span', { class: 'tile-dot', style: { background: sevColor(tileMaxSev) } }),
+				el('span', { class: 'tile-name', text: tile.shortName }),
+			]);
+			if (Array.isArray(tile.primary) && tile.primary.length > 0) {
+				for (const m of tile.primary) {
+					const color = sevColor(m.severity);
+					const track = el('span', { class: 'mini-track' }, [
+						el('span', {
+							class: 'mini-fill',
+							style: { width: `${Math.max(2, Math.min(100, m.percent))}%`, background: color },
+						}),
+					]);
+					chip.appendChild(el('span', { class: 'metric-pill' }, [
+						el('span', { class: 'metric-tag', text: m.tag }),
+						el('span', { class: 'metric-val', text: `${m.percentText}%`, style: m.severity !== 'normal' ? { color } : null }),
+						track,
+						m.countdown ? el('span', { class: 'metric-reset', text: m.countdown }) : null,
+					]));
+				}
+			} else if (tile.busy) {
+				chip.appendChild(el('span', { class: 'metric-reset', text: t.refreshing }));
+			}
+			strip.appendChild(chip);
+		});
+
+		const toggleBtn = el('button', {
+			type: 'button',
+			class: 'bar-toggle',
+			title: t.expandHint,
+			onClick: () => {
+				expanded = !expanded;
+				vscode.postMessage({ type: 'setExpanded', expanded });
+				render();
+			},
+		}, [
+			strip,
+			svgIcon('M4 6 L8 10 L12 6', 'chevron'),
+		]);
+
+		const refreshBtn = el('button', {
+			type: 'button',
+			class: 'act-btn',
+			title: t.refreshHint,
+			onClick: (e) => {
+				e.stopPropagation();
+				vscode.postMessage({ type: 'refresh' });
+			},
+		}, [
+			svgIcon('M13.5 8a5.5 5.5 0 1 1-1.4-3.7 M13.5 2.5v2.8h-2.8', payload.anyBusy ? 'is-spinning' : ''),
+		]);
+
+		const minBtn = el('button', {
+			type: 'button',
+			class: 'act-btn',
+			title: t.minimizeHint,
+			onClick: (e) => {
+				e.stopPropagation();
+				expanded = false;
+				vscode.postMessage({ type: 'minimize' });
+			},
+		}, [
+			svgIcon('M4 8 H12', ''),
+		]);
+
+		shell.appendChild(el('div', { class: 'bar-row' }, [
+			toggleBtn,
+			el('div', { class: 'actions' }, [refreshBtn, minBtn]),
+		]));
+
+		if (expanded) {
+			const drawer = el('div', { class: 'drawer' });
+			for (const tile of payload.tiles) {
+				const card = el('div', { class: 'tile-card' }, [
+					el('div', { class: 'tile-card-head' }, [
+						el('span', { class: 'tile-card-title', text: tile.fullName }),
+						tile.busy ? el('span', { class: 'quota-sub', text: t.refreshing }) : null,
+					]),
+				]);
+				for (const grp of tile.groups || []) {
+					if (grp.groupLabel) {
+						card.appendChild(el('div', { class: 'group-label', text: grp.groupLabel }));
+					}
+					for (const line of grp.lines || []) {
+						const color = sevColor(line.severity);
+						card.appendChild(el('div', { class: 'quota-row' }, [
+							el('div', { class: 'quota-row-top' }, [
+								el('span', { class: 'quota-label', text: line.label }),
+								el('span', { class: 'quota-nums', text: `${line.usedText} · ${line.leftText}` }),
+							]),
+							el('div', { class: 'full-track' }, [
+								el('div', { class: 'full-fill', style: { width: `${Math.max(0, Math.min(100, line.percent))}%`, background: color } }),
+							]),
+							line.resetLine ? el('div', { class: 'quota-sub', text: line.resetLine }) : null,
+						]));
+					}
+				}
+				drawer.appendChild(card);
+			}
+			drawer.appendChild(el('div', { class: 'footer' }, [
+				el('span', { text: payload.updatedClock ? t.updated.replace('{time}', payload.updatedClock) : '' }),
+				el('span', { text: t.footerHint }),
+			]));
+			shell.appendChild(drawer);
+		}
+
+		root.appendChild(shell);
+		const measure = () => postHeight(Math.ceil(shell.getBoundingClientRect().height) + 2);
+		measure();
+		if (typeof ResizeObserver === 'function') {
+			resizeObserver = new ResizeObserver(measure);
+			resizeObserver.observe(shell);
+		}
+	}
+
+	window.addEventListener('message', (event) => {
+		const data = event.data;
+		if (!data || typeof data !== 'object') return;
+		if (data.type === 'breezell.surface.context') {
+			const conv = data.context && typeof data.context.conversationId === 'string' ? data.context.conversationId : '';
+			vscode.postMessage({ type: 'surface.context', conversationId: conv });
+			return;
+		}
+		if (data.type === 'usage.state' && data.payload) {
+			lastPayload = data.payload;
+			if (typeof data.payload.forceExpanded === 'boolean') {
+				expanded = data.payload.forceExpanded;
+			} else if (!data.payload.active) {
+				expanded = false;
+			}
+			render();
+		}
+	});
+
+	vscode.postMessage({ __breezellSurfaceReady: true });
+	vscode.postMessage({ type: 'ready' });
+})();
+</script>
+</body>
+</html>

@@ -62,8 +62,6 @@ export class ClaudeCodeBridge extends AgentBridge<Check> {
 	private readonly sync: SessionSync;
 	/** What the last sync came to, shown on the page. */
 	private lastSync: SyncState | undefined;
-	/** Each install's config folder (its sessions), as this computer reaches it: asked of WSL once. */
-	private readonly configDirs = new WeakMap<Target, Promise<string | undefined>>();
 
 	constructor(deps: BridgeDeps) {
 		super(deps, TILE, ENABLED_KEY, 'claude-code');
@@ -156,12 +154,7 @@ export class ClaudeCodeBridge extends AgentBridge<Check> {
 
 	/** A session's file, in the folder of sessions of `cwd` (as Claude Code names it). */
 	protected async recordOf(target: Target, cwd: string): Promise<((session: string) => string | undefined) | undefined> {
-		let root = this.configDirs.get(target);
-		if (!root) {
-			root = target.configDir().catch(() => undefined);
-			this.configDirs.set(target, root);
-		}
-		const dir = await root;
+		const dir = await this.configDirOf(target);
 		if (!dir) {
 			return undefined;
 		}
@@ -182,7 +175,7 @@ export class ClaudeCodeBridge extends AgentBridge<Check> {
 		const result = await runTurn(target, turn, asReply(reply), token, pathFor, files, controls);
 		// A request of Breezell's own is no conversation of the user's: an older Claude Code, which kept a session of it, loses it again.
 		if (turn.once && result.session && keepsOnceSession(target)) {
-			const root = await target.configDir().catch(() => undefined);
+			const root = await this.configDirOf(target);
 			if (root) {
 				await deleteSession(root, turn.cwd && target.where === 'wsl' ? wslPathOf(turn.cwd) : turn.cwd, result.session, joinFor(root)).catch(() => false);
 			}
@@ -233,7 +226,7 @@ export class ClaudeCodeBridge extends AgentBridge<Check> {
 		if (e.tileId !== TILE || !target || !this.enabled() || vscode.workspace.getConfiguration(SECTION).get<boolean>(DELETE_SESSIONS_KEY, false) !== true) {
 			return;
 		}
-		const root = await target.configDir();
+		const root = await this.configDirOf(target);
 		if (!root) {
 			return;
 		}

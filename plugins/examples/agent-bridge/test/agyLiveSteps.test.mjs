@@ -237,3 +237,88 @@ for (const copy of [false, true]) test(`read ${copy ? 'from a copy' : 'where it 
 	reader.dispose();
 	agy.done();
 });
+
+const varintField = (field, value) => [...varint(field * 8), ...varint(value)];
+const encodeChildGroup = g => [...(g.name ? textField(1, g.name) : []), ...(g.children ?? []).flatMap(c => bytesField(2, encodeChildGroup(c))), ...(g.tokens !== undefined ? varintField(3, g.tokens) : [])];
+const encodeTopGroup = g => [...(g.name ? textField(1, g.name) : []), ...(g.type !== undefined ? varintField(2, g.type) : []), ...(g.tokens !== undefined ? varintField(4, g.tokens) : []), ...(g.children ?? []).flatMap(c => bytesField(5, encodeChildGroup(c)))];
+const encodeGenMeta = ({ estimated, maxContext, total, groups } = {}) => {
+	const breakdown = [...(groups ?? []).flatMap(g => bytesField(1, encodeTopGroup(g))), ...(total !== undefined ? varintField(2, total) : [])];
+	const windowMeta = [...(estimated !== undefined ? varintField(1, estimated) : []), ...(breakdown.length ? bytesField(3, breakdown) : []), ...(maxContext !== undefined ? varintField(4, maxContext) : [])];
+	return Uint8Array.from(bytesField(1, bytesField(9, bytesField(10, windowMeta))));
+};
+
+test('gen_metadata decoding and ContextParts mapping: window, external MCP separation, proportional scaling', () => {
+	const raw = encodeGenMeta({
+		estimated: 12000,
+		maxContext: 1_000_000,
+		total: 10000,
+		groups: [
+			{ name: 'System', type: 1, tokens: 2000 },
+			{
+				name: 'Tools', type: 2, tokens: 3000, children: [
+					{ name: 'read_file', tokens: 600 },
+					{ name: 'mcp_breezell_edit_file', tokens: 500 },
+					{ name: 'mcp_breezell_mcp_github_search', tokens: 700 },
+					{ name: 'external', tokens: 400, children: [{ name: 'mcp_figma_get_file', tokens: 400 }] },
+				],
+			},
+			{ name: 'Rules', type: 3, tokens: 800 },
+			{ name: 'MCP', type: 4, tokens: 400 },
+			{ name: 'Skills', type: 5, tokens: 600 },
+			{ name: 'Workflows', type: 9, tokens: 200 },
+			{ name: 'Subagents', type: 6, tokens: 500 },
+		],
+	});
+	const meta = live.agyContextMetadataOf(raw);
+	assert.equal(meta.estimatedTokens, 12000);
+	assert.equal(meta.maxContextTokens, 1_000_000);
+	assert.equal(meta.totalTokens, 10000);
+	assert.equal(meta.groups.length, 7);
+
+	const ownTools = new Set(['edit_file', 'run_terminal_cmd']);
+	// actualTokens >= total: no downscaling; external MCP (700 + 400 = 1100) moves from tools (3000 -> 1900) to mcp (400 -> 1500)
+	assert.deepEqual(live.agyContextPartsOf(meta, 15000, 'breezell', ownTools), {
+		systemPrompt: 2000,
+		tools: 1900,
+		rules: 800,
+		skills: 800,
+		mcp: 1500,
+		subagents: 500,
+	});
+	// actualTokens < total: scaled proportionally by actualTokens / total (5000 / 10000 = 0.5)
+	assert.deepEqual(live.agyContextPartsOf(meta, 5000, 'breezell', ownTools), {
+		systemPrompt: 1000,
+		tools: 950,
+		rules: 400,
+		skills: 400,
+		mcp: 750,
+		subagents: 250,
+	});
+	assert.equal(live.agyContextMetadataOf(Uint8Array.from([0xff, 0xff])), undefined);
+	assert.equal(live.agyContextPartsOf(undefined, 1000, 'breezell'), undefined);
+});
+
+for (const copy of [false, true]) {
+	test(`readContext (${copy ? 'copied WAL database' : 'opened database'}): reads latest gen_metadata and degrades gracefully when table is absent`, async () => {
+		const agy = agyDatabase();
+		const reader = live.agyLiveSteps(agy.file, { copy });
+		// Older database without gen_metadata: returns undefined and does not disturb steps reading.
+		agy.put(1, modelStep('Still works.'));
+		assert.equal(await reader.readContext(), undefined);
+		assert.equal((await reader.read(0)).get(1).thinking, 'Still works.');
+		reader.dispose();
+
+		// Database with gen_metadata: picks latest idx and refreshes when new rows arrive.
+		agy.db.exec('create table gen_metadata (idx integer primary key, data blob)');
+		const putMeta = agy.db.prepare('insert or replace into gen_metadata (idx, data) values (?, ?)');
+		putMeta.run(0, encodeGenMeta({ maxContext: 200_000, total: 5000, groups: [{ name: 'System', type: 1, tokens: 1000 }] }));
+		const reader2 = live.agyLiveSteps(agy.file, { copy });
+		assert.equal((await reader2.readContext())?.maxContextTokens, 200_000);
+		putMeta.run(1, encodeGenMeta({ maxContext: 1_000_000, total: 8000, groups: [{ name: 'System', type: 1, tokens: 1500 }] }));
+		const updated = await reader2.readContext();
+		assert.equal(updated?.maxContextTokens, 1_000_000);
+		assert.equal(updated?.totalTokens, 8000);
+		reader2.dispose();
+		agy.done();
+	});
+}

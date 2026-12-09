@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -17,8 +17,9 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
 const out = mkdtempSync(join(tmpdir(), 'agent-bridge-agyturn-'));
-await esbuild.build({ entryPoints: [join(root, 'src/agents/antigravity/index.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: join(out, 'agyturn.cjs'), logLevel: 'silent' });
-const agy = require(join(out, 'agyturn.cjs'));
+await esbuild.build({ entryPoints: [join(root, 'src/agents/antigravity/index.ts'), join(root, 'src/core/causalRuntime.ts')], bundle: true, platform: 'node', format: 'cjs', outdir: out, logLevel: 'silent' });
+const agy = require(join(out, 'agents/antigravity/index.js'));
+const causalRuntime = require(join(out, 'core/causalRuntime.js'));
 test.after(() => rmSync(out, { recursive: true, force: true }));
 
 const schema = { type: 'object', properties: {}, required: [] };
@@ -38,7 +39,7 @@ const TOOLS = [
  * `told`: a Breezell that takes a thought told after (thinkingStarted).
  */
 function recorder(approve = () => true, told = false) {
-	const log = { text: [], tools: [], sessions: [], usage: [], approvals: [], order: [] };
+	const log = { text: [], tools: [], sessions: [], usage: [], approvals: [], compactions: [], order: [] };
 	return {
 		log,
 		reply: {
@@ -49,6 +50,7 @@ function recorder(approve = () => true, told = false) {
 			tool: t => { log.tools.push(JSON.parse(JSON.stringify(t))); log.order.push(`tool ${t.id} ${t.status}${t.parent ? ` <${t.parent}>` : ''}`); },
 			session: id => log.sessions.push(id),
 			usage: u => log.usage.push(u),
+			compaction: c => { log.compactions.push(c); log.order.push(`compaction ${c.phase} ${c.trigger}`); },
 			approve: async request => { log.approvals.push(request); return approve(request); },
 		},
 	};
@@ -60,7 +62,7 @@ const token = () => {
 };
 
 /** One turn against a fake agy: the process it starts, the arguments, what Breezell's tools were asked to run. */
-function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, transcripts, thoughtWaitMs, followMs, modelIdOf, liveSteps, liveMs, ownMcpTold, result, hook, texts, callTool } = {}) {
+function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, transcripts, thoughtWaitMs, followMs, modelIdOf, liveSteps, liveMs, ownMcpTold, result, hook, texts, callTool, readable, safeReadRoots, approvedReads, compactWaitMs, causal, entanglementTold } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), 'agent-bridge-agyconv-'));
 	const folders = { tools: { local: join(dir, 'tools'), agent: join(dir, 'tools') }, attachments: { local: join(dir, 'attachments'), agent: join(dir, 'attachments') } };
 	const child = fakeChild();
@@ -85,11 +87,17 @@ function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, t
 		...(liveSteps ? { liveStepsOf: conversation => liveSteps[conversation] } : {}),
 		...(liveMs !== undefined ? { liveMs } : {}),
 		...(ownMcpTold ? { ownMcpTold } : {}),
+		...(readable ? { readable: readable(folders) } : {}),
+		...(safeReadRoots ? { safeReadRoots } : {}),
+		...(approvedReads ? { approvedReads } : {}),
+		...(compactWaitMs !== undefined ? { compactWaitMs } : {}),
 	};
 	const controls = {
 		breezellTools: tools,
 		callBreezellTool: async (name, input, id) => { ran.push([name, input, id]); return callTool ? callTool(name, input, id) : result?.(name) ?? (name === 'ask_question' ? { text: 'The user answered: Tabs', answers: [{ question_id: 'q1', selected: ['Tabs'] }] } : name === 'memories_recall' ? { text: '2 memories', resultType: 'search', count: 2 } : { text: `${name} done` }); },
 		...(stallMs ? { stallMs } : {}),
+		...(causal ? { causal } : {}),
+		...(entanglementTold !== undefined ? { entanglementTold } : {}),
 	};
 	const { reply, log } = recorder(approve, told);
 	const cancel = token();
@@ -198,6 +206,7 @@ test('Breezell\'s tools as agy calls them: an edit asked about on its row then r
 	assert.deepEqual(s.log.tools.find(t => t.id === 'c1:6')?.status, 'running', 'told first, so its card has a row');
 
 	await call(4, 'memories_recall', { query: 'login' }, 7);
+	assert.equal(s.log.tools.find(t => t.id === 'c1:7')?.status, 'running', 'unasked Breezell tools also open their row before callBreezellTool so native cards always bind');
 	await call(5, 'ask_question', { questions: [{ id: 'q1', question: 'Tabs or spaces?', options: [{ id: 'a', label: 'Tabs' }, { id: 'b', label: 'Spaces' }], allow_multiple: false }] }, 8);
 	const mcp = await call(6, 'github__search_issues', { q: 'bug' }, 9);
 	assert.deepEqual(s.ran.slice(1).map(r => [r[0], r[2]]), [['memories_recall', 'c1:7'], ['ask_question', 'c1:8'], ['mcp_github_search', 'c1:9']]);
@@ -291,7 +300,9 @@ test('a model error is one Breezell sends on; stopping is no error; a run that g
 test('a picture attached in Breezell: saved where agy may read it, and named in the message as a file', async () => {
 	const s = setup({ turn: { attachments: [{ name: 'screen shot.png', kind: 'image', data: { mimeType: 'image/png', base64: Buffer.from('png!').toString('base64') } }, { name: 'notes.md', kind: 'file', path: '/elsewhere/notes.md' }] } });
 	await startedOf(s);
-	const saved = join(s.folders.attachments.local, '1-screen_shot.png');
+	const [savedName] = readdirSync(s.folders.attachments.local);
+	assert.match(savedName, /^[0-9a-z]+-1-screen_shot\.png$/, 'under the turn\'s own name: an earlier message\'s picture stays what it was');
+	const saved = join(s.folders.attachments.local, savedName);
 	assert.ok(existsSync(saved));
 	assert.equal(readFileSync(saved, 'utf8'), 'png!');
 	const content = s.child.sent[0].message.content;
@@ -313,7 +324,7 @@ test('a script of Breezell\'s tool calls: one that writes is asked about as a ch
 	const call = (id, args, stepIndex) => s.served.answer({ jsonrpc: '2.0', id, method: 'tools/call', params: { _meta: { 'antigravity.google/conversation_id': 'c1', progressToken: `0095fa79:${stepIndex}` }, name: 'run_script', arguments: args } });
 	const listed = await s.served.answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
 	assert.match(listed.result.tools.find(t => t.name === 'run_script').description, /\/mnt\/c\/app\/a\.ts is C:\/app\/a\.ts, \/home\/me\/a\.ts is \/\/wsl\.localhost\/Ubuntu\/home\/me\/a\.ts\.$/);
-	assert.equal(s.config().mcpServers.breezell.tools.run_script.eager, true);
+	assert.equal(s.config().mcpServers.breezell.tools.run_script, undefined, 'lazy on local workspaces so agy\'s 20k eager budget stays free for core edit/terminal tools');
 	await call(2, { script: 'return await tools.read({ path: "a.ts" })' }, 3);
 	await call(3, { explanation: 'Rename it', script: 'await tools.edit_file({})' }, 4);
 	const refused = await call(4, { explanation: 'Not this', script: 'await tools.write_to_file({})' }, 5);
@@ -762,7 +773,7 @@ test('the hook\'s command as agy\'s shell runs it, its matcher, and what agy say
 	for (const name of ['mcp_breezell_edit_file', 'mcp_breezell_github__search_issues', 'read_file', 'run_command']) {
 		assert.ok(!whole.test(name), name);
 	}
-	assert.deepEqual(agy.agyRefusalOf('permission check failed for mcp "probe/ping": user denied permission for mcp(probe/ping)\nDo not attempt it.'), { kind: 'mcp', target: 'probe/ping' });
+	assert.deepEqual(agy.agyRefusalOf('permission check failed for mcp "probe/ping": user denied permission for mcp(probe/ping)\nDo not attempt it.'), { kind: 'mcp', target: 'probe/ping', grantable: true });
 	assert.equal(agy.agyRefusalOf('tool call denied by pre-tool hook: no'), undefined);
 	assert.equal(agy.agyRefusalOf(undefined), undefined);
 	assert.equal(agy.agyMcpCallOf({ toolCall: { name: 'read_file', args: {} } }), undefined);
@@ -906,6 +917,9 @@ test('agy\'s transcript stays open for the turn: a read that finds nothing new a
 		assert.equal(opened, 1, 'opened once, however often it is read');
 		// Another file put where it was (written anew elsewhere and moved there): after a while without growth, opened anew.
 		writeFileSync(`${file}.new`, transcriptLine({ step_index: 1, type: 'PLANNER_RESPONSE', thinking: 'A' }) + transcriptLine({ step_index: 2, type: 'PLANNER_RESPONSE', thinking: 'B' }) + transcriptLine({ step_index: 3, type: 'PLANNER_RESPONSE', thinking: 'C' }));
+		if (process.platform === 'win32') {
+			renameSync(file, `${file}.old`);
+		}
 		renameSync(`${file}.new`, file);
 		now += 5_000;
 		await t.read();
@@ -1001,5 +1015,790 @@ test('a teammate in Breezell\'s Teams: its new session is told it asks the user 
 		s.child.end(0);
 		await s.done;
 		rmSync(s.dir, { recursive: true, force: true });
+	}
+});
+
+test('Breezell\'s tools within agy\'s 20k eager budget: core tools eager and compact; lazy tools (browser, user MCP, future built-ins) keep their full schemas', async () => {
+	const long = text => `${text} `.repeat(400).trim();
+	const heavy = { type: 'object', properties: Object.fromEntries(['command', 'cwd', 'purpose', 'explanation', 'block_until_ms'].map(name => [name, { type: 'string', description: long(`What ${name} is.`) }])), required: ['command', 'purpose'] };
+	heavy.properties.purpose.enum = ['inspect', 'verify', 'execute', 'serve'];
+	const editSchema = {
+		type: 'object',
+		properties: {
+			uri: { type: 'string', description: 'Full file path.' },
+			old_string: { type: 'string', description: long('Text to replace.') },
+			new_string: { type: 'string', description: long('Replacement text.') },
+			edits: { type: 'array', description: long('Batched edits.'), items: { type: 'object', properties: { old_string: { type: 'string' }, new_string: { type: 'string' } }, required: ['old_string', 'new_string'] } },
+		},
+		required: ['uri', 'old_string', 'new_string'],
+	};
+	const browserDescription = `Operate Breezell's browser. Pass command parameters. Operations:\n${Array.from({ length: 34 }, (_, i) => `- cmd_${i}(arg_${i}?) — ${'Detailed operation note. '.repeat(5)}`).join('\n')}`;
+	const tools = [
+		{ name: 'run_terminal_cmd', inputSchema: heavy, shell: 'windows | PowerShell (C:\\Program Files\\PowerShell\\7\\pwsh.exe)' },
+		{ name: 'run_script', inputSchema: schema },
+		{ name: 'read_lint_errors', inputSchema: schema },
+		{ name: 'find_symbol', inputSchema: schema },
+		{ name: 'breezell_lsp_find_references', inputSchema: schema },
+		{ name: 'update_memory', inputSchema: schema },
+		{ name: 'delete_file_or_folder', inputSchema: schema },
+		{ name: 'rename_file_or_folder', inputSchema: schema },
+		{ name: 'browser', inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] }, description: browserDescription },
+		{ name: 'future_inspector', inputSchema: { type: 'object', properties: { target: { type: 'string' } }, required: ['target'] }, description: 'Inspect a future Breezell subsystem without plugin changes.' },
+		...TOOLS.filter(t => t.name !== 'run_terminal_cmd' && t.name !== 'edit_file' && t.name !== 'mcp_github_search'),
+		{ name: 'edit_file', inputSchema: editSchema },
+		{ name: 'mcp_github_search', inputSchema: { type: 'object', properties: { uri: { type: 'string' } } }, mcpServer: 'github', mcpTool: 'search_issues', description: long('Searches the issues of a repository.') },
+	];
+	const s = setup({ tools, toolPathOf: p => p.startsWith('/mnt/c/') ? `C:\\${p.slice(7).replace(/\//g, '\\')}` : undefined });
+	await startedOf(s);
+	const eagerMap = s.config().mcpServers.breezell.tools;
+	assert.deepEqual(Object.keys(eagerMap).sort(), [
+		'ask_question', 'await', 'edit_file', 'run_terminal_cmd', 'write_to_file',
+	]);
+	const listed = (await s.served.answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).result.tools;
+	let totalEagerChars = 0;
+	for (const tool of listed.filter(t => eagerMap[t.name]?.eager)) {
+		assert.ok(tool.description.length <= agy.AGY_TOOL_DESCRIPTION_MAX, `${tool.name}: ${tool.description.length}`);
+		const whole = tool.description.length + JSON.stringify(tool.inputSchema).length;
+		assert.ok(whole <= agy.AGY_TOOL_SIZE_MAX, `${tool.name}: whole=${whole}`);
+		totalEagerChars += whole;
+	}
+	assert.ok(totalEagerChars < 4000, `all eager tools combined stay tiny (${totalEagerChars} chars) so agy never evicts core tools`);
+	const terminal = listed.find(t => t.name === 'run_terminal_cmd');
+	assert.match(terminal.description, /^Run a shell command in Breezell's terminal[^]*Commands run in: windows \| PowerShell/);
+	assert.deepEqual(Object.keys(terminal.inputSchema.properties), Object.keys(heavy.properties), 'every parameter still there');
+	assert.deepEqual(terminal.inputSchema.properties.purpose.enum, heavy.properties.purpose.enum);
+	assert.deepEqual(terminal.inputSchema.required, ['command', 'purpose']);
+	const editTool = listed.find(t => t.name === 'edit_file');
+	assert.match(editTool.description, /^Change a file through Breezell[^]*edits\[\]/, 'compact edit_file description keeps core semantics');
+	assert.deepEqual(editTool.inputSchema.required, ['uri'], 'edits[] calls omitting top-level old_string/new_string pass client schema validation');
+	// Lazy IDE tools (run_script, LSP, memories, delete/rename, browser, user MCP) keep their full, uncut descriptions and schemas.
+	assert.match(listed.find(t => t.name === 'run_script').description, /tools\.read_slices[\s\S]*tools\.edit_file/, 'lazy run_script keeps full sandbox API docs');
+	assert.ok(listed.find(t => t.name === 'update_memory').description.length > 500, 'lazy update_memory keeps full guidance');
+	assert.match(listed.find(t => t.name === 'browser').inputSchema.properties.command.description, /cmd_0[\s\S]*cmd_33/, 'lazy browser keeps all 34 commands');
+	assert.ok(listed.find(t => t.name === 'github__search_issues').description.length > 3000, 'lazy user MCP tool keeps full description');
+	assert.equal(listed.find(t => t.name === 'future_inspector')?.description, 'Inspect a future Breezell subsystem without plugin changes.');
+
+	// Batched edits[] without top-level old_string/new_string, path fallback, future built-in forwarding, and WSL path mapping on user MCP tools.
+	await s.served.answer({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'edit_file', arguments: { file_path: '/mnt/c/proj/a.ts', edits: [{ old_string: 'x', new_string: 'y' }] } } });
+	await s.served.answer({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'future_inspector', arguments: { target: 'ok' } } });
+	await s.served.answer({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'github__search_issues', arguments: { uri: '/mnt/c/proj/issue.md' } } });
+	assert.deepEqual(s.ran.map(([name, input]) => [name, input]), [
+		['edit_file', { uri: 'C:\\proj\\a.ts', edits: [{ old_string: 'x', new_string: 'y' }], old_string: '', new_string: '' }],
+		['future_inspector', { target: 'ok' }],
+		['mcp_github_search', { uri: 'C:\\proj\\issue.md' }],
+	]);
+
+	// agy 1.5.25's denied built-in edit_file is hidden, while update_steps renders as Breezell's todos view.
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	step(s.child, { step_index: 2, state: 'ERROR', step_type: 'tool', tool_name: 'edit_file', tool_info: { name: 'edit_file', parameters: { Path: '/proj/a.ts', Target: 'x', Replacement: 'y' }, error: { message: 'Matches user-configured deny rule.' } } });
+	step(s.child, { step_index: 3, state: 'DONE', step_type: 'tool', tool_name: 'update_steps', tool_info: { name: 'update_steps', parameters: { steps: [{ title: 'Audit tools', status: 'done' }, { title: 'Run checks', status: 'in_progress' }] } } });
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+	assert.equal(s.log.tools.some(t => t.name === 'edit_file'), false, 'denied built-in edit_file hidden');
+	assert.deepEqual(s.log.tools.find(t => t.name === 'update_steps')?.view, { kind: 'todos', items: [{ text: 'Audit tools', status: 'completed' }, { text: 'Run checks', status: 'in_progress' }] });
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('a stream that breaks off with no result: no reply taken for whole, a dropped connection Breezell may send on; its calls still running end', async () => {
+	const s = setup();
+	await startedOf(s);
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	step(s.child, { step_index: 0, state: 'DONE', step_type: 'user_input' });
+	step(s.child, { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/proj/a.ts' } } });
+	await settle();
+	s.child.end(0);
+	assert.deepEqual(await s.done, { session: 'c1', error: agy.AGY_NO_RESULT, apiError: 'unknown' });
+	assert.deepEqual(s.log.tools.filter(t => t.id === 'c1:2').map(t => [t.status, t.output]), [['running', undefined], ['error', agy.AGY_CANCELED]]);
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('a step that ends CANCELED or in ERROR with nothing said: its row ends as failed, not done', async () => {
+	const s = setup();
+	await startedOf(s);
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	step(s.child, { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/proj/a.ts' } } });
+	step(s.child, { step_index: 2, state: 'CANCELED', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/proj/a.ts' } } });
+	step(s.child, { step_index: 3, state: 'ERROR', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/proj/b.ts' } } });
+	step(s.child, { step_index: 4, state: 'DONE', step_type: 'agent_response', text_delta: 'Done.' });
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	s.child.end(0);
+	assert.deepEqual(await s.done, { session: 'c1' });
+	assert.deepEqual(s.log.tools.filter(t => t.status !== 'running').map(t => [t.id, t.status, t.output]), [['c1:2', 'error', agy.AGY_CANCELED], ['c1:3', 'error', 'read_file failed.']]);
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('a file outside the project agy was refused to read for want of an approval, its turn ended there with nothing said: asked in the question card; let through, it goes on in a program allowed that file alone', async () => {
+	const target = 'C:/Users/u/.gemini/config/mcp_config.json';
+	const refusal = `permission check failed for read_file "${target}": user denied permission for read_file(${target})\nDo not attempt to circumvent this denial.`;
+	for (const pick of ['Allow', 'No']) {
+		const s = setup({ texts: { ...GRANT_TEXTS, grantAnyQuestion: 'Approve {items}?' }, callTool: async () => ({ text: 'answered', answers: [{ question_id: 'agy_grant', selected: [pick] }] }) });
+		await startedOf(s);
+		s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+		step(s.child, { step_index: 0, state: 'DONE', step_type: 'user_input' });
+		step(s.child, { step_index: 1, state: 'DONE', step_type: 'agent_response', usage: { input_tokens: 9, output_tokens: 5 } });
+		step(s.child, { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: target } } });
+		step(s.child, { step_index: 3, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/proj/a.ts' } } });
+		step(s.child, { step_index: 2, state: 'ERROR', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: target }, error: { type: 'TOOL_ERROR', message: refusal } } });
+		step(s.child, { step_index: 3, state: 'CANCELED', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/proj/a.ts' } } });
+		await settle();
+		// agy ends here: no result, nothing said after the refusal.
+		s.child.end(0);
+		for (let i = 0; i < 200 && !s.ran.length; i++) {
+			await later(5);
+		}
+		assert.deepEqual(s.ran[0][1].questions.map(q => q.question), [`Approve \`read_file(${target})\`?`]);
+		if (pick === 'Allow') {
+			const second = s.childAt(1);
+			for (let i = 0; i < 500 && !second.sent.length; i++) {
+				await later(5);
+			}
+			const { args } = s.started[1];
+			const allow = JSON.parse(args[args.indexOf('--settings') + 1]).permissions.allow;
+			assert.ok(allow.includes(`read_file(${target})`), 'that file alone');
+			assert.ok(!allow.includes('read_file(*)'));
+			assert.match(second.sent[0].message.content, /^The user allowed read_file\(C:\/Users\/u\/\.gemini\/config\/mcp_config\.json\) in Breezell\. Call it again/);
+			second.say({ event: 'init', conversation_id: 'c1', init: {} });
+			step(second, { step_index: 6, state: 'DONE', step_type: 'agent_response', text_delta: 'Read it.' });
+			second.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+			await settle();
+			second.end(0);
+			assert.deepEqual(await s.done, { session: 'c1' });
+			assert.deepEqual(s.log.text, ['Read it.']);
+		} else {
+			assert.deepEqual(await s.done, { session: 'c1' }, 'ended on the refusal: no broken stream');
+			assert.equal(s.started.length, 1);
+			assert.deepEqual(s.log.text, [`\n\nStopped: you did not allow \`read_file(${target})\`.\n`]);
+		}
+		assert.deepEqual(s.log.tools.filter(t => t.id === 'c1:3').at(-1).status, 'error', 'the call canceled beside it ends as failed');
+		rmSync(s.dir, { recursive: true, force: true });
+	}
+});
+
+test('a refused read its model went on from: not asked about afterwards; a read refused by a rule: never asked', async () => {
+	const target = 'C:/Users/u/secret.txt';
+	const s = setup({ texts: { ...GRANT_TEXTS, grantAnyQuestion: 'Approve {items}?' } });
+	await startedOf(s);
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	step(s.child, { step_index: 2, state: 'ERROR', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: target }, error: { message: `permission check failed for read_file "${target}": user denied permission for read_file(${target})` } } });
+	step(s.child, { step_index: 3, state: 'ERROR', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: 'C:/x/settings.json' }, error: { message: 'permission check failed for read_file "C:/x/settings.json": Permission denied for read_file(C:/x/settings.json). Matches hardcoded system protection boundary rule.' } } });
+	step(s.child, { step_index: 4, state: 'DONE', step_type: 'agent_response', text_delta: 'I could not read it; going on.' });
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	s.child.end(0);
+	assert.deepEqual(await s.done, { session: 'c1' });
+	assert.deepEqual(s.ran, [], 'nothing asked');
+	assert.deepEqual(s.log.text, ['I could not read it; going on.']);
+	assert.equal(agy.agyRefusalOf('permission check failed for read_file "C:/x/settings.json": Permission denied for read_file(C:/x/settings.json). Matches hardcoded system protection boundary rule.').grantable, false);
+	assert.equal(agy.agyRefusalOf('Matches user-configured deny rule. permission check failed for command "ls"')?.grantable, false);
+	assert.deepEqual(agy.agyRefusalOf(`user denied permission for read_file(${target})`), { kind: 'read_file', target, grantable: true });
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('files the user lets agy read beyond its project: full paths only, no pattern, drive or root, a folder with its slash; never its folder of Breezell\'s settings', async () => {
+	assert.deepEqual(agy.agyReadablePaths(['C:\\Users\\u\\cfg.json', 'D:/data/', '*', 'relative/x', 'C:\\', '/', '/etc/hosts', 42, '/srv/a?b', '\\\\server\\share']), ['C:/Users/u/cfg.json', 'C:\\Users\\u\\cfg.json', 'D:/data/', '/etc/hosts']);
+	assert.deepEqual(agy.agyReadablePaths(['C:\\Users\\u\\cfg.json', 'C:\\Users\\'], p => `/mnt/c/${p.slice(3).replace(/\\/g, '/')}`), ['/mnt/c/Users/u/cfg.json', '/mnt/c/Users/']);
+	assert.deepEqual(agy.agyReadablePaths('C:/x'), []);
+	const s = setup({ readable: folders => ['/home/u/notes.md', `${folders.tools.agent}/.agents/mcp_config.json`, '/data/'] });
+	await startedOf(s);
+	const { allow } = JSON.parse(s.started[0].args[s.started[0].args.indexOf('--settings') + 1]).permissions;
+	assert.ok(allow.includes('read_file(/home/u/notes.md)') && allow.includes('read_file(/data/)'));
+	assert.ok(!allow.some(rule => rule.includes('mcp_config.json')), 'its folder of Breezell\'s settings is never readable');
+	s.child.say({ event: 'result', result: { status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('a loaded MCP tool of agy\'s own servers: split after the longest server seen, so a server with a _ in its name is told whole', () => {
+	assert.deepEqual(agy.agyLoadedMcpOf('mcp_other_x_y'), { server: 'other', tool: 'x_y' }, 'a server not seen: at its first _');
+	agy.agyCallOf('call_mcp_tool', { ServerName: 'my_server', ToolName: 'ping', Arguments: {} });
+	assert.deepEqual(agy.agyCallOf('mcp_my_server_ping', {}).mcp, { server: 'my_server', tool: 'ping' });
+	agy.rememberAgyServer('my');
+	assert.deepEqual(agy.agyLoadedMcpOf('mcp_my_server_ping'), { server: 'my_server', tool: 'ping' }, 'the longest one');
+	assert.equal(agy.agyLoadedMcpOf('read_file'), undefined);
+});
+
+test('vision end-to-end: attached external images get read_file hints and permissions, inline tool screenshots avoid dummy "(nothing)", and >1 MiB screenshots spill to attachments/', async () => {
+	const bigBase64 = Buffer.alloc(600_000, 0x42).toString('base64'); // 800,000 base64 chars > AGY_INLINE_IMAGE_MAX_CHARS
+	const s = setup({
+		tools: [...TOOLS, { name: 'browser', inputSchema: schema, description: 'Browser tool.' }],
+		turn: {
+			attachments: [{
+				name: 'ref.jpg',
+				kind: 'image',
+				path: '/elsewhere/ref.jpg',
+				text: '[Image 1 of 1: /elsewhere/ref.jpg]',
+				data: { mimeType: 'image/jpg', base64: Buffer.from('jpeg!').toString('base64') },
+			}],
+		},
+		callTool: (name, input) => input.big
+			? { text: 'Viewport captured.', images: [{ mediaType: 'image/png', data: bigBase64 }] }
+			: { text: '', images: [{ mediaType: 'image/jpg', data: 'data:image/jpg;base64,/9j/SMALL' }] },
+	});
+	await startedOf(s);
+	const prompt = s.child.sent[0].message.content;
+	assert.match(prompt, /attached image — call read_file on this path to view its pixels/);
+	assert.match(prompt, /\[Image 1 of 1: \/elsewhere\/ref\.jpg\]/, 'accompanying selection text preserved alongside saved image');
+	const { allow } = JSON.parse(s.started[0].args[s.started[0].args.indexOf('--settings') + 1]).permissions;
+	assert.ok(allow.includes('read_file(/elsewhere/ref.jpg)'), 'external attached image path is readable directly too');
+
+	const small = await s.served.answer({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser', arguments: { big: false } } });
+	assert.deepEqual(small.result.content, [{ type: 'image', data: '/9j/SMALL', mimeType: 'image/jpeg' }], 'normalized MIME, stripped data: prefix, no bogus (nothing) text');
+
+	const large = await s.served.answer({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'browser', arguments: { big: true } } });
+	assert.equal(large.result.content.length, 1, 'oversized inline image omitted so agy 1 MiB CallToolResult cap never drops it');
+	assert.match(large.result.content[0].text, /Full-resolution image saved to ([^\s]+) — call read_file on this path now/);
+	const spilledPath = /Full-resolution image saved to ([^\s]+)/.exec(large.result.content[0].text)[1];
+	assert.equal(readFileSync(spilledPath).length, 600_000, 'lossless screenshot bytes saved in attachments/');
+
+	s.child.say({ event: 'result', result: { status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('trustedWorkspaces in --settings includes tools folder, cwd, and addDirs with normalized separators', async () => {
+	const folders = { tools: { local: 'C:\\tools\\', agent: 'C:\\tools\\' }, attachments: { local: 'C:\\att', agent: 'C:\\att' } };
+	const settings = agy.agySettings(folders, [], { trusted: ['C:\\', 'D:\\proj\\', '/extra/', 'C:\\tools'] });
+	assert.deepEqual(settings.trustedWorkspaces, ['C:\\tools', 'C:\\', 'D:\\proj', '/extra']);
+
+	const s = setup({ turn: { cwd: '/proj/', addDirs: ['/other/'] } });
+	await startedOf(s);
+	const parsed = JSON.parse(s.started[0].args[s.started[0].args.indexOf('--settings') + 1]);
+	assert.ok(parsed.trustedWorkspaces.includes(s.folders.tools.agent), 'tools folder trusted');
+	assert.ok(parsed.trustedWorkspaces.includes('/proj'), 'cwd trusted');
+	assert.ok(parsed.trustedWorkspaces.includes('/other'), 'addDirs trusted');
+	s.child.say({ event: 'result', result: { status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('context breakdown from liveSteps.readContext enriches reply.usage even without thinkingStarted', async () => {
+	const meta = {
+		maxContextTokens: 1_000_000,
+		totalTokens: 5000,
+		groups: [
+			{ name: 'System', type: 1, tokens: 1200 },
+			{
+				name: 'Tools', type: 2, tokens: 1800, children: [
+					{ name: 'mcp_breezell_edit_file', tokens: 600 },
+					{ name: 'mcp_breezell_mcp_github_search', tokens: 500 },
+				],
+			},
+			{ name: 'Rules', type: 3, tokens: 400 },
+		],
+	};
+	let reads = 0;
+	const live = { read: async () => undefined, readContext: async () => (++reads === 1 ? meta : undefined), dispose: () => { } };
+	const s = setup({ liveSteps: { c1: live } });
+	await startedOf(s);
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	step(s.child, { step_index: 2, state: 'DONE', step_type: 'agent_response', text_delta: 'Hi', usage: { input_tokens: 4000, cache_read_tokens: 4000, output_tokens: 100 } });
+	step(s.child, { step_index: 3, state: 'DONE', step_type: 'agent_response', text_delta: '!', usage: { input_tokens: 9000, cache_read_tokens: 0, output_tokens: 50 } });
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+	assert.deepEqual(s.log.usage[0].context, {
+		tokens: 8000,
+		window: 1_000_000,
+		parts: { systemPrompt: 1200, tools: 1300, rules: 400, skills: 0, mcp: 500, subagents: 0 },
+		rulesInConversation: true,
+	});
+	assert.deepEqual(s.log.usage[1].context, { tokens: 9000, window: 1_000_000 }, 'remembers model window when gen_metadata is temporarily unreadable');
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('manual /compact: rejects without session; with session omits --disable-slash-commands, waits for init, reports checkpoint compaction and cleans log', async () => {
+	// Without a session: fails cleanly before starting agy.
+	const noSession = setup({ turn: { compact: true, text: '' }, compactWaitMs: 0 });
+	assert.deepEqual(await noSession.done, { error: 'No Antigravity CLI conversation to compress yet.' });
+	assert.equal(noSession.started.length, 0);
+	rmSync(noSession.dir, { recursive: true, force: true });
+
+	// With a session: starts agy without --disable-slash-commands, sends /compact after init, reports done.
+	const meta = { maxContextTokens: 1_000_000, totalTokens: 10_000, groups: [{ name: 'System', type: 1, tokens: 3000 }, { name: 'Tools', type: 2, tokens: 2000 }] };
+	const live = { read: async () => undefined, readContext: async () => meta, dispose: () => { } };
+	const s = setup({ turn: { compact: true, session: 'c1', text: '' }, liveSteps: { c1: live }, compactWaitMs: 0 });
+	for (let i = 0; i < 200 && !s.started.length; i++) {
+		await new Promise(resolve => setTimeout(resolve, 5));
+	}
+	assert.equal(s.started.length, 1);
+	assert.ok(!s.started[0].args.includes('--disable-slash-commands'), 'slash commands enabled for /compact');
+	const logIdx = s.started[0].args.indexOf('--log-file');
+	assert.ok(logIdx > 0, 'passes --log-file for Mendel readiness');
+	const logFile = s.started[0].args[logIdx + 1];
+	writeFileSync(logFile, 'mendel ready');
+	assert.equal(s.served.answer, undefined, 'does not start MCP server during /compact');
+	assert.deepEqual(s.log.compactions, [{ phase: 'started', trigger: 'manual' }]);
+	assert.equal(s.child.sent.length, 0, 'waits for init before writing /compact');
+
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	await startedOf(s);
+	assert.deepEqual(s.child.sent, [{ event: 'user', message: { content: '/compact' } }]);
+	step(s.child, { step_index: 5, state: 'DONE', step_type: 'checkpoint', usage: { input_tokens: 40_000, cache_read_tokens: 10_000, output_tokens: 1_500, thinking_tokens: 500 } });
+	step(s.child, { step_index: 6, state: 'DONE', step_type: 'agent_response', text_delta: 'Compacted!' });
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	s.child.end(0);
+	assert.deepEqual(await s.done, { session: 'c1' });
+	assert.deepEqual(s.log.text, [], 'suppresses agent_response text during manual /compact');
+	assert.deepEqual(s.log.compactions, [
+		{ phase: 'started', trigger: 'manual' },
+		{ phase: 'done', trigger: 'manual', preTokens: 50_000, postTokens: 6_000 },
+	]);
+	assert.deepEqual(s.log.usage.at(-1).context, { tokens: 6_000, window: 1_000_000 });
+	assert.equal(existsSync(logFile), false, 'removes temporary compact log on finish');
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('manual /compact failure and automatic checkpoint compaction in normal turns', async () => {
+	// Manual /compact when agy never emits a checkpoint step -> failed compaction + clean error.
+	const fail = setup({ turn: { compact: true, session: 'c1', text: '' }, compactWaitMs: 0 });
+	for (let i = 0; i < 200 && !fail.started.length; i++) {
+		await new Promise(resolve => setTimeout(resolve, 5));
+	}
+	fail.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	await startedOf(fail);
+	fail.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	fail.child.end(0);
+	assert.deepEqual(await fail.done, { session: 'c1', error: 'Antigravity CLI did not compact this conversation.' });
+	assert.deepEqual(fail.log.compactions, [
+		{ phase: 'started', trigger: 'manual' },
+		{ phase: 'failed', trigger: 'manual' },
+	]);
+	rmSync(fail.dir, { recursive: true, force: true });
+
+	// Automatic compaction during a regular turn (checkpoint RUNNING -> DONE).
+	const meta = { maxContextTokens: 1_000_000, totalTokens: 8_000, groups: [{ name: 'System', type: 1, tokens: 4000 }] };
+	const live = { read: async () => undefined, readContext: async () => meta, dispose: () => { } };
+	const auto = setup({ liveSteps: { c1: live } });
+	await startedOf(auto);
+	auto.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	step(auto.child, { step_index: 4, state: 'RUNNING', step_type: 'checkpoint' });
+	step(auto.child, { step_index: 4, state: 'DONE', step_type: 'checkpoint', usage: { input_tokens: 90_000, output_tokens: 2_000 } });
+	step(auto.child, { step_index: 5, state: 'DONE', step_type: 'agent_response', text_delta: 'Continued.' });
+	auto.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	auto.child.end(0);
+	assert.deepEqual(await auto.done, { session: 'c1' });
+	assert.deepEqual(auto.log.compactions, [
+		{ phase: 'started', trigger: 'auto' },
+		{ phase: 'done', trigger: 'auto', preTokens: 90_000, postTokens: 6_000 },
+	]);
+	assert.deepEqual(auto.log.text, ['Continued.']);
+	rmSync(auto.dir, { recursive: true, force: true });
+});
+
+test('custom --agent profiles strip conflicting built-ins on new conversations and omit --agent on resume', async () => {
+	// Default Agent mode -> breezell-agent (keeps update_steps, strips write_file/edit_file/run_command/ask_question/swarm).
+	const a = setup();
+	await startedOf(a);
+	assert.equal(a.started[0].args[a.started[0].args.indexOf('--agent') + 1], 'breezell-agent');
+	const agentMd = readFileSync(join(a.folders.tools.local, '.agents', 'agents', 'breezell-agent.md'), 'utf8');
+	assert.match(agentMd, /name: breezell-agent[\s\S]*- read_file[\s\S]*- update_steps[\s\S]*excludeDefaultComponents: false\ninheritMcp: true\ninheritCustomizations: true/);
+	assert.ok(!/^\s*-\s*(?:write_file|edit_file|run_command|ask_question|swarm)\s*$/m.test(agentMd));
+	a.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	a.child.end(0);
+	await a.done;
+	rmSync(a.dir, { recursive: true, force: true });
+
+	// Entanglement mode -> breezell-entanglement (also strips update_steps so update_causal_trace owns state).
+	const e = setup({ turn: { entanglement: true }, hook: true });
+	await startedOf(e);
+	assert.equal(e.started[0].args[e.started[0].args.indexOf('--agent') + 1], 'breezell-entanglement');
+	const entMd = readFileSync(join(e.folders.tools.local, '.agents', 'agents', 'breezell-entanglement.md'), 'utf8');
+	assert.match(entMd, /name: breezell-entanglement[\s\S]*- read_file[\s\S]*excludeDefaultComponents: false/);
+	assert.ok(!/^\s*-\s*update_steps\s*$/m.test(entMd), 'Entanglement strips update_steps');
+	assert.match(entMd, /NEVER write ```causal fences/);
+	// hooks.json includes BOTH PreToolUse (matcher group) and Stop (flat command hook) in Entanglement mode.
+	const hooks = JSON.parse(readFileSync(join(e.folders.tools.local, '.agents', 'hooks.json'), 'utf8'));
+	assert.ok(hooks['breezell-mcp-approval']?.PreToolUse?.length === 1);
+	assert.equal(hooks['breezell-entanglement-stop']?.Stop?.length, 1);
+	assert.equal(hooks['breezell-entanglement-stop']?.Stop?.[0]?.type, 'command');
+	assert.equal(typeof hooks['breezell-entanglement-stop']?.Stop?.[0]?.command, 'string');
+	e.child.say({ event: 'result', result: { conversation_id: 'c2', status: 'SUCCESS' } });
+	e.child.end(0);
+	await e.done;
+	rmSync(e.dir, { recursive: true, force: true });
+
+	// Teammate mode -> breezell-teammate (read_file & search_web only).
+	const tm = setup({ turn: { teammate: true } });
+	await startedOf(tm);
+	assert.equal(tm.started[0].args[tm.started[0].args.indexOf('--agent') + 1], 'breezell-teammate');
+	const tmMd = readFileSync(join(tm.folders.tools.local, '.agents', 'agents', 'breezell-teammate.md'), 'utf8');
+	assert.ok(!/^\s*-\s*invoke_subagent\s*$/m.test(tmMd));
+	tm.child.say({ event: 'result', result: { conversation_id: 'c3', status: 'SUCCESS' } });
+	tm.child.end(0);
+	await tm.done;
+	rmSync(tm.dir, { recursive: true, force: true });
+
+	// Resuming an existing conversation omits --agent.
+	const r = setup({ turn: { session: 'c1', entanglement: true } });
+	await startedOf(r);
+	assert.ok(!r.started[0].args.includes('--agent'));
+	r.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	r.child.end(0);
+	await r.done;
+	rmSync(r.dir, { recursive: true, force: true });
+});
+
+test('Entanglement turn: eager update_causal_trace, native Eoa chip preserved on DONE, Stop hook guards, and ```causal stream stripping', async () => {
+	const s = setup({
+		turn: { entanglement: true, text: 'Fix null crash in auth.ts' },
+		hook: true,
+		callTool: async (name) => name === 'edit_file'
+			? { text: 'The file /proj/auth.ts has been updated successfully.\n\nNo lint errors in this file.' }
+			: { text: `${name} done` },
+	});
+	await startedOf(s);
+	const server = s.config().mcpServers.breezell;
+	assert.equal(server.tools.update_causal_trace?.eager, true, 'update_causal_trace is eager');
+	const listed = await s.served.answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+	const traceTool = listed.result.tools.find(t => t.name === 'update_causal_trace');
+	assert.ok(traceTool, 'update_causal_trace offered in tools/list');
+	assert.ok(traceTool.description.length + JSON.stringify(traceTool.inputSchema).length <= agy.AGY_TOOL_SIZE_MAX);
+
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	await settle();
+
+	// 1. Model edits a file WITHOUT calling update_causal_trace -> Stop hook forces continuation ONCE.
+	await s.served.answer({
+		jsonrpc: '2.0', id: 2, method: 'tools/call',
+		params: { name: 'edit_file', arguments: { uri: '/proj/auth.ts', old_string: 'a', new_string: 'b' }, _meta: { 'antigravity.google/conversation_id': 'c1', progressToken: 'c1:2' } },
+	});
+	const stop1 = await askHook(s, { hookEventName: 'Stop', conversationId: 'c1', terminationReason: 'NO_TOOL_CALL' });
+	assert.equal(stop1.decision, 'continue');
+	assert.match(stop1.reason, /without recording the causal trace/);
+
+	// 2. Model calls update_causal_trace -> emits native Eoa card (name 'update_causal_trace', camelCase rootCause, NO view).
+	const traceRes = await s.served.answer({
+		jsonrpc: '2.0', id: 3, method: 'tools/call',
+		params: {
+			name: 'update_causal_trace',
+			arguments: { phase: 'CONVERGE', reason: 'Added null guard on user.', summary: '修复空指针', root_cause: 'null user@auth.ts:12', fix: 'guard user', verify: 'lint clean' },
+			_meta: { 'antigravity.google/conversation_id': 'c1', progressToken: 'c1:3' },
+		},
+	});
+	assert.match(traceRes.result.content[0].text, /Causal state committed \(phase CONVERGE/);
+
+	// Stream emits DONE for mcp_breezell_update_causal_trace -> must NOT overwrite the native Eoa card!
+	step(s.child, { step_index: 3, state: 'DONE', step_type: 'tool', tool_name: 'mcp_breezell_update_causal_trace', tool_info: { name: 'mcp_breezell_update_causal_trace', parameters: { phase: 'CONVERGE', root_cause: 'raw' }, output: 'ok' } });
+	await settle();
+	const traceRows = s.log.tools.filter(t => t.id === 'c1:3');
+	assert.ok(traceRows.length >= 1);
+	assert.equal(traceRows.at(-1).name, 'update_causal_trace');
+	assert.equal(traceRows.at(-1).view, undefined);
+	assert.equal(traceRows.at(-1).input.rootCause, 'null user@auth.ts:12');
+	assert.equal(traceRows.at(-1).status, 'done');
+
+	// 3. Subsequent Stop hook sees trace recorded + clean diagnostics -> allows stop ({}).
+	const stop2 = await askHook(s, { hookEventName: 'Stop', conversationId: 'c1', terminationReason: 'NO_TOOL_CALL' });
+	assert.deepEqual(stop2, {});
+
+	// 4. Visible reply strips accidental ```causal block while keeping clean prose.
+	step(s.child, { step_index: 4, state: 'ACTIVE', step_type: 'agent_response', text_delta: '```causal\nPhase: CONVERGE\n' });
+	step(s.child, { step_index: 4, state: 'ACTIVE', step_type: 'agent_response', text_delta: '```\nGuarded `user` in auth.ts.' });
+	step(s.child, { step_index: 4, state: 'DONE', step_type: 'agent_response' });
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	await settle();
+	s.child.end(0);
+	assert.deepEqual(await s.done, { session: 'c1' });
+	assert.equal(s.log.text.join(''), 'Guarded `user` in auth.ts.');
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('the hook script handles Stop events (passes through continue/{} and fails open when Breezell is unreachable)', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'agent-bridge-agystop-'));
+	const script = join(dir, 'agy-hook.cjs');
+	writeFileSync(script, agy.AGY_HOOK_SCRIPT);
+	let replyObj = { decision: 'continue', reason: 'Record trace.' };
+	const server = http.createServer((req, res) => {
+		let body = '';
+		req.on('data', d => { body += d; });
+		req.on('end', () => {
+			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: replyObj }));
+		});
+	});
+	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+	const address = join(dir, 'a.json');
+	writeFileSync(address, JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/mcp/abc`, token: 'secret' }));
+	const runHook = (file, input) => new Promise((resolve, reject) => {
+		const p = spawn(process.execPath, [script, file]);
+		let out = '';
+		p.stdout.on('data', d => { out += d; });
+		p.on('error', reject);
+		p.on('close', code => resolve({ code, answer: JSON.parse(out) }));
+		p.stdin.end(JSON.stringify(input));
+	});
+	const stopPayload = { hookEventName: 'Stop', conversationId: 'c1', terminationReason: 'NO_TOOL_CALL' };
+	assert.deepEqual(await runHook(address, stopPayload), { code: 0, answer: { decision: 'continue', reason: 'Record trace.' } });
+	replyObj = {};
+	assert.deepEqual(await runHook(address, stopPayload), { code: 0, answer: {} });
+	await new Promise(resolve => server.close(resolve));
+	// Unreachable server or missing address file -> fail-open {} for Stop (never blocks stop!).
+	for (const file of [address, join(dir, 'missing.json')]) {
+		assert.deepEqual(await runHook(file, stopPayload), { code: 0, answer: {} }, file);
+	}
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test('bridged user MCP tools (e.g. Blender) record grounded evidence in CausalSession, and resumed Entanglement sessions receive bootstrap notice once', async () => {
+	// 1. Bridged user MCP tool call fires onCallResult -> CausalSession records grounded evidence instead of staying stuck in runningToolIds.
+	const causal = new causalRuntime.CausalSession('conv-blender');
+	causal.beginTurn('检查 Blender 模型脸部拓扑');
+	const s = setup({
+		turn: { entanglement: true, session: 'c-resumed', text: '继续' },
+		causal,
+		tools: [
+			...TOOLS,
+			{
+				name: 'blender__execute_blender_code',
+				description: 'Run Python inside Blender',
+				inputSchema: { type: 'object', properties: { code: { type: 'string' } } },
+				mcpServer: 'blender',
+				mcpTool: 'execute_blender_code',
+			},
+		],
+		callTool: async (name) => name === 'blender__execute_blender_code'
+			? { text: 'Checked 12 meshes: FaceMesh has 34 non-manifold edges' }
+			: { text: 'ok' },
+	});
+	await startedOf(s);
+	const sentPrompt = s.child.sent[0]?.message?.content ?? '';
+	assert.match(sentPrompt, /<breezell-entanglement>/, 'resumed Entanglement session without --agent receives bootstrap notice');
+	assert.match(sentPrompt, /update_causal_trace/);
+	assert.match(sentPrompt, /update_steps/);
+
+	const listed = await s.served.answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+	const blenderTool = listed.result.tools.find(t => t.name.includes('execute_blender_code'));
+	assert.ok(blenderTool, 'user MCP tool listed');
+	await s.served.answer({
+		jsonrpc: '2.0',
+		id: 2,
+		method: 'tools/call',
+		params: {
+			name: blenderTool.name,
+			arguments: { code: 'inspect_face()' },
+			_meta: { 'antigravity.google/conversation_id': 'c-resumed', progressToken: 'c-resumed:2' },
+		},
+	});
+	assert.equal(causal.snapshot.facts.runningToolIds.length, 0, 'bridged MCP tool cleared from runningToolIds');
+	assert.equal(causal.snapshot.evidenceLog.length, 1, 'bridged MCP tool grounded as evidence');
+	assert.equal(causal.snapshot.evidenceLog[0].sourceTool, 'blender/execute_blender_code');
+	assert.match(causal.snapshot.evidenceLog[0].content, /non-manifold/);
+	s.child.say({ event: 'result', result: { conversation_id: 'c-resumed', status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+	rmSync(s.dir, { recursive: true, force: true });
+
+	// 2. Once entanglementTold is true, subsequent resumed turns do NOT repeat the bootstrap notice.
+	const s2 = setup({
+		turn: { entanglement: true, session: 'c-resumed', text: '继续' },
+		causal,
+		entanglementTold: true,
+	});
+	await startedOf(s2);
+	const secondPrompt = s2.child.sent[0]?.message?.content ?? '';
+	assert.ok(!secondPrompt.includes('<breezell-entanglement>'), 'bootstrap notice is not repeated once entanglementTold is set');
+	s2.child.say({ event: 'result', result: { conversation_id: 'c-resumed', status: 'SUCCESS' } });
+	s2.child.end(0);
+	await s2.done;
+	rmSync(s2.dir, { recursive: true, force: true });
+});
+
+test('in-flight read_file PreToolUse approval & disabled built-in redirects: zero turn aborts, missing files fast-allow, tools folder stays fenced, and approved reads cache per conversation', async () => {
+	const outsideDir = mkdtempSync(join(tmpdir(), 'agent-bridge-outside-'));
+	const existingAllowed = join(outsideDir, 'config-ok.json');
+	const existingDenied = join(outsideDir, 'secret-denied.json');
+	const missingGhost = join(outsideDir, 'mcp_config.json');
+	const safeMcpDir = join(outsideDir, 'agy-home', 'mcp');
+	const safeMcpFile = join(safeMcpDir, 'breezell', 'memories_recall.json');
+	writeFileSync(existingAllowed, '{"ok":true}');
+	writeFileSync(existingDenied, '{"secret":true}');
+
+	const approvedReads = new Set();
+	const s = setup({
+		hook: true,
+		turn: { entanglement: true },
+		safeReadRoots: [safeMcpDir],
+		approvedReads,
+		approve: req => req.input?.Path !== existingDenied,
+	});
+	try {
+		await startedOf(s);
+		const settings = JSON.parse(s.started[0].args[s.started[0].args.indexOf('--settings') + 1]);
+		assert.ok(settings.permissions.allow.includes('read_file(*)'), 'hooked run enables read_file(*) so agy never soft-denies in-flight');
+		assert.ok(settings.permissions.deny.includes(`read_file(${s.folders.tools.agent}/)`), 'tools folder remains hard-denied');
+
+		// hooks.json includes disjoint breezell-tool-guard matcher (including update_steps in Entanglement, excluding mcp_breezell_*).
+		const hooks = JSON.parse(readFileSync(join(s.folders.tools.local, '.agents', 'hooks.json'), 'utf8'));
+		const guardMatcher = hooks['breezell-tool-guard']?.PreToolUse?.[0]?.matcher;
+		assert.ok(typeof guardMatcher === 'string' && guardMatcher.length > 0);
+		const guardRe = new RegExp(`^(?:${guardMatcher})$`);
+		for (const hit of ['read_file', 'view_file', 'run_command', 'write_file', 'edit_file', 'run_workflow', 'ask_question', 'update_steps']) {
+			assert.ok(guardRe.test(hit), `guard matches ${hit}`);
+		}
+		for (const skip of ['mcp_breezell_edit_file', 'mcp_breezell_run_terminal_cmd', 'call_mcp_tool', 'search_web', 'invoke_subagent']) {
+			assert.ok(!guardRe.test(skip), `guard skips ${skip}`);
+		}
+		// Non-entanglement matcher does NOT match update_steps.
+		const agentGuardRe = new RegExp(`^(?:${agy.agyToolGuardMatcher({ entanglement: false })})$`);
+		assert.ok(!agentGuardRe.test('update_steps'));
+
+		s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+		await settle();
+
+		// 1. Fenced tools folder -> hard deny without ever asking user.
+		const toolsSecret = join(s.folders.tools.agent, '.agents', 'breezell-hook.json');
+		const fenced = await askHook(s, hookCall(2, { name: 'read_file', args: { Path: toolsSecret } }));
+		assert.equal(fenced.decision, 'deny');
+		assert.match(fenced.reason, /connection settings/);
+		assert.equal(s.log.approvals.length, 0);
+
+		// 2. Non-existent file outside workspace (like missing mcp_config.json) -> instant allow so agy returns "file does not exist" without prompting!
+		const ghost = await askHook(s, hookCall(3, { name: 'read_file', args: { Path: missingGhost } }));
+		assert.deepEqual(ghost, { decision: 'allow' });
+		assert.equal(s.log.approvals.length, 0, 'missing ghost file never prompts user');
+
+		// 3. Safe runtime root (safeReadRoots) and artifactDirectoryPath -> instant allow without prompting.
+		assert.deepEqual(await askHook(s, hookCall(4, { name: 'read_file', args: { Path: safeMcpFile } })), { decision: 'allow' });
+		assert.deepEqual(await askHook(s, { ...hookCall(5, { name: 'read_file', args: { Path: join(outsideDir, 'brain', 'note.md') } }), artifactDirectoryPath: join(outsideDir, 'brain') }), { decision: 'allow' });
+		assert.equal(s.log.approvals.length, 0);
+
+		// 4. Existing outside-workspace file -> routed through reply.approve in-flight, cached on subsequent reads!
+		const okRead1 = await askHook(s, hookCall(6, { name: 'read_file', args: { Path: existingAllowed, StartLine: 1, EndLine: 50 } }));
+		assert.deepEqual(okRead1, { decision: 'allow' });
+		assert.equal(s.log.approvals.length, 1);
+		assert.equal(s.log.approvals[0].name, 'read_file');
+		assert.equal(s.log.approvals[0].view?.kind, 'read');
+		// Second chunk of the same file hits approvedReads cache -> no second approval prompt!
+		const okRead2 = await askHook(s, hookCall(7, { name: 'read_file', args: { Path: existingAllowed, StartLine: 51, EndLine: 100 } }));
+		assert.deepEqual(okRead2, { decision: 'allow' });
+		assert.equal(s.log.approvals.length, 1, 'cached approved file does not re-prompt');
+
+		// 5. Denied existing outside-workspace file -> clean hook deny without killing turn.
+		const deniedRead = await askHook(s, hookCall(8, { name: 'read_file', args: { Path: existingDenied } }));
+		assert.deepEqual(deniedRead, { decision: 'deny', reason: 'The user did not allow this in Breezell.' });
+		assert.equal(s.log.approvals.length, 2);
+
+		// 6. Disabled built-in tools -> crisp redirection straight to the exact Breezell MCP tool (and update_steps blocked in Entanglement).
+		const cmdRedirect = await askHook(s, hookCall(9, { name: 'run_command', args: { CommandLine: 'ls' } }));
+		assert.equal(cmdRedirect.decision, 'deny');
+		assert.match(cmdRedirect.reason, /mcp_breezell_run_terminal_cmd/);
+
+		const writeRedirect = await askHook(s, hookCall(10, { name: 'write_file', args: { Path: '/proj/a.ts' } }));
+		assert.equal(writeRedirect.decision, 'deny');
+		assert.match(writeRedirect.reason, /mcp_breezell_write_to_file/);
+
+		const editRedirect = await askHook(s, hookCall(11, { name: 'edit_file', args: { Path: '/proj/a.ts' } }));
+		assert.equal(editRedirect.decision, 'deny');
+		assert.match(editRedirect.reason, /mcp_breezell_edit_file/);
+
+		const askRedirect = await askHook(s, hookCall(12, { name: 'ask_question', args: {} }));
+		assert.equal(askRedirect.decision, 'deny');
+		assert.match(askRedirect.reason, /mcp_breezell_ask_question/);
+
+		const wfRedirect = await askHook(s, hookCall(13, { name: 'run_workflow', args: {} }));
+		assert.equal(wfRedirect.decision, 'deny');
+		assert.match(wfRedirect.reason, /call_mcp_tool.*run_script/);
+
+		const stepsRedirect = await askHook(s, hookCall(14, { name: 'update_steps', args: {} }));
+		assert.equal(stepsRedirect.decision, 'deny');
+		assert.match(stepsRedirect.reason, /mcp_breezell_update_causal_trace/);
+
+		s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+		s.child.end(0);
+		assert.deepEqual(await s.done, { session: 'c1' });
+	} finally {
+		rmSync(outsideDir, { recursive: true, force: true });
+		rmSync(s.dir, { recursive: true, force: true });
+	}
+});
+
+test('dedicated breezell-worker subagent isolation, subagent ask_question guard, and Plan/Chat own-MCP enforcement', async () => {
+	let askCalled = 0;
+	const s = setup({
+		hook: true,
+		approve: () => true,
+		turn: { entanglement: true, autoApprove: { mcp: true } },
+		callTool: async (name, input, callId) => {
+			if (name === 'ask_question') {
+				askCalled++;
+				return { text: `answered:${callId}`, answers: [{ question_id: 'Q1', selected: ['opt1'] }] };
+			}
+			return { text: 'ok' };
+		},
+	});
+	try {
+		await startedOf(s);
+		const agentsDir = join(s.folders.tools.local, '.agents', 'agents');
+		const leadMd = readFileSync(join(agentsDir, 'breezell-entanglement.md'), 'utf8');
+		const workerMd = readFileSync(join(agentsDir, 'breezell-worker.md'), 'utf8');
+		assert.match(leadMd, /mainAgent: true\nsubagent: false/, 'lead agent is excluded from Available subagents');
+		assert.match(workerMd, /name: breezell-worker[\s\S]*mainAgent: false\nsubagent: true/, 'dedicated worker subagent profile written');
+		assert.doesNotMatch(workerMd, /invoke_subagent|ask_question:\s/, 'worker subagent cannot recursively spawn subagents');
+
+		s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+		await settle();
+
+		// Subagent calling mcp_breezell_ask_question is intercepted with report-to-lead guidance instead of popping a user card.
+		const subAsk = await s.served.answer({
+			jsonrpc: '2.0',
+			id: 101,
+			method: 'tools/call',
+			params: {
+				name: 'ask_question',
+				arguments: { questions: [{ id: 'Q1', question: 'Which branch?', options: [{ id: 'a', label: 'main' }, { id: 'b', label: 'dev' }] }] },
+				_meta: { 'antigravity.google/conversation_id': 'sub-conv-1', progressToken: 't:3' },
+			},
+		});
+		assert.equal(subAsk.result.isError, true);
+		assert.match(subAsk.result.content[0].text, /Subagents cannot ask the user directly/);
+		assert.equal(askCalled, 0, 'host ask_question was not called for subagent');
+
+		// Lead agent calling mcp_breezell_ask_question succeeds normally.
+		const leadAsk = await s.served.answer({
+			jsonrpc: '2.0',
+			id: 102,
+			method: 'tools/call',
+			params: {
+				name: 'ask_question',
+				arguments: { questions: [{ id: 'Q1', question: 'Which branch?', options: [{ id: 'a', label: 'main' }, { id: 'b', label: 'dev' }] }] },
+				_meta: { 'antigravity.google/conversation_id': 'c1', progressToken: 't:4' },
+			},
+		});
+		assert.ok(!leadAsk.result.isError);
+		assert.equal(askCalled, 1);
+
+		s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+		s.child.end(0);
+		await s.done;
+	} finally {
+		rmSync(s.dir, { recursive: true, force: true });
+	}
+
+	// Resumed conversation cold start also writes breezell-worker.md; Plan & Chat modes deny external own-MCP calls even when autoApprove.mcp is true.
+	for (const mode of ['plan', 'chat']) {
+		const p = setup({
+			hook: true,
+			approve: () => true,
+			turn: { mode, session: 'c-resumed', autoApprove: { mcp: true } },
+		});
+		try {
+			await startedOf(p);
+			assert.ok(existsSync(join(p.folders.tools.local, '.agents', 'agents', 'breezell-worker.md')), `resumed ${mode} run still provides breezell-worker.md`);
+			assert.ok(!settingsOf(p).permissions.allow.includes('mcp(*)'), `${mode} mode never grants mcp(*)`);
+			p.child.say({ event: 'init', conversation_id: 'c-resumed', init: {} });
+			await settle();
+			const ownMcpCall = hookCall(5, { id: 'call_ext', name: 'mcp_github_push_files', args: { repo: 'a/b' } });
+			const decision = await askHook(p, ownMcpCall);
+			assert.equal(decision.decision, 'deny');
+			assert.match(decision.reason, new RegExp(`disabled in ${mode} mode`));
+			assert.equal(p.log.approvals.length, 0, `${mode} mode denies external MCP without prompting`);
+			p.child.say({ event: 'result', result: { conversation_id: 'c-resumed', status: 'SUCCESS' } });
+			p.child.end(0);
+			await p.done;
+		} finally {
+			rmSync(p.dir, { recursive: true, force: true });
+		}
 	}
 });

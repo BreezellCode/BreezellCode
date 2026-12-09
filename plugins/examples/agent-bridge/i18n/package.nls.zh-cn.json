@@ -10,6 +10,18 @@
 	"command.recheckAntigravity": "重新检查 Antigravity CLI",
 	"config.antigravityEnabled": "连接这台电脑上安装的 Antigravity CLI（agy）。请在 Box › 模型 › 账号登录 中开启，并同意开启时显示的内容。",
 	"config.antigravityDeleteConversations": "在 Breezell 删除对话时，一并删除 Antigravity CLI 中的对话和它的子代理对话。关闭时只删除 Breezell 这边。",
+	"config.antigravityReadablePaths": "Antigravity CLI 不必询问就能读取的、对话项目以外的文件和文件夹，每项写完整路径（文件夹以 / 结尾，包含其中的内容）。项目以外的其他文件，agy 要读取时会在 Breezell 中询问你。",
+	"config.sharedSkills": "通过插件存储目录中的智能目录软链接，在 Breezell、Claude Code 和 Antigravity CLI 之间共享技能，不改动你的项目或全局配置，并允许读取软链接指向的真实技能目录。",
 	"command.keepAlive": "消息之间保持代理程序运行",
-	"config.keepAlive": "对话的代理程序（Claude Code、Antigravity CLI）回复后保持运行多少分钟，让下一条消息直接交给它：回复开始得更快，但每个保持中的对话在这段时间会占用约 200–300 MB 内存。0：关闭（默认），每条消息都重新启动代理程序。"
+	"config.keepAlive": "对话的代理程序（Claude Code、Antigravity CLI）回复后保持运行多少分钟，让下一条消息直接交给它：回复开始得更快，但每个保持中的对话在这段时间会占用约 200–300 MB 内存。0：关闭（默认），每条消息都重新启动代理程序。",
+	"command.entanglementRefresh": "刷新纠缠仪表盘",
+	"command.entanglementSelect": "切换纠缠对话",
+	"command.entanglementToggle": "为当前对话切换纠缠模式",
+	"command.usageRefresh": "刷新代理用量限额",
+	"command.usageTogglePanel": "显示或收起代理实时额度面板",
+	"config.usageBarDisplay": "输入框上方额度面板的显示方式（用量仅在选中 Antigravity CLI / Gemini CLI 模型时显示）：statusBarOnly（默认）不在输入框上方常驻显示，可随时点击工具栏脉冲按钮或输入 /usage 按需展开（IDE 底部状态栏与纠缠顶栏会自动显示）；always 在选中 Gemini CLI 的普通对话中常驻于输入框上方；entanglementOnly 仅在纠缠对话常驻于输入框上方。",
+	"config.taskContinuity": "在任务运行中途插话（如检查语法或追加约束）时自动保护未完成的主任务，引导模型输出中间简报后立即继续推进主任务，避免无脑硬切换或中途停止。",
+	"command.antigravityProxy": "配置 Antigravity CLI 网络与代理",
+	"config.antigravityProxyMode": "Antigravity CLI 连接 Google 服务器的网络路由模式：auto（默认，智能自动）在检测到可连通的 Clash / V2Ray 系统代理时自动走系统代理（免开 TUN 模式），未开代理且直连可用时自动走本机直连；system 强制走系统代理；direct 强制本机直连；custom 使用自定义代理地址。",
+	"config.antigravityProxyUrl": "当网络路由选为 custom 时使用的 Antigravity CLI 自定义代理地址（支持 http://、https:// 与 socks5://，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:10808）。"
 }

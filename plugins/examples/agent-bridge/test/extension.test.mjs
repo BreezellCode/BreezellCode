@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fakeChild } from './fake-child.mjs';
@@ -395,7 +395,7 @@ test('a turn: Claude Code in the conversation\'s folder, with its model and sess
 	bridge.dispose();
 });
 
-test('Entanglement picked: the conversation says once, above Claude Code\'s reply, that it works in Agent mode; other modes and later turns say nothing', async () => {
+test('Entanglement picked: the conversation says once, above Claude Code\'s reply, that inline causal tracing is active; other modes and later turns say nothing', async () => {
 	const nowRef = { t: 1_000 };
 	const { vs, bridge } = await start({ enabled: true, agents: true }, nowRef);
 	await settle();
@@ -412,7 +412,7 @@ test('Entanglement picked: the conversation says once, above Claude Code\'s repl
 		await running;
 		return log.filter(entry => entry[0] === 'text').map(entry => entry[1]);
 	};
-	const note = '> Claude Code 在這裡以「代理」模式運作。「糾纏」是 Breezell 自己模型的模式，所以不會顯示糾纏模式面板。\n\n';
+	const note = '> Claude Code 在這裡以糾纏因果追蹤模式運作（對話串因果卡片、頂部即時糾纏儀表板，以及 Box › 糾纏儀表板 空間同步顯示）。\n\n';
 	assert.deepEqual(await turnOf('entanglement', 'c1'), [note], 'said before its reply');
 	assert.deepEqual(await turnOf('entanglement', 'c1'), [], 'once a conversation');
 	assert.deepEqual(await turnOf('agent', 'c2'), [], 'Agent: nothing');
@@ -667,7 +667,7 @@ test('kept between messages: off by default; its button sets the time, a convers
 /** A Claude Code program that is a real file (its stamp can be read), in a folder of its own on PATH. */
 function realProgram() {
 	const dir = mkdtempSync(join(tmpdir(), 'agent-bridge-program-'));
-	const file = join(dir, 'claude');
+	const file = join(dir, process.platform === 'win32' ? 'claude.exe' : 'claude');
 	writeFileSync(file, '#!/bin/sh\n');
 	process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
 	return { dir, file };
@@ -683,6 +683,7 @@ async function startWindow({ program, nowRef, pid, sharedFile, clock, agents = t
 	const context = { subscriptions: [] };
 	const bridge = ext.activate(context, {
 		...deps(claude, () => nowRef.t),
+		platform: process.platform,
 		env: { PATH: program.dir, CLAUDE_CONFIG_DIR: CONFIG },
 		isFile: f => f === program.file,
 		shared: tile => { const cache = new ext.CheckCache(`${sharedFile}.${tile}.json`, pid, clock); caches.push(cache); return cache; },
@@ -752,5 +753,256 @@ test('another window\'s check of moments ago is taken as it is: a window opening
 	assert.ok(b.claude.calls.includes('--version'));
 	for (const w of [a, b, c]) {
 		w.bridge.dispose();
+	}
+});
+
+test('Entanglement mode persists across extension reload / missed onDidStartTurn via memento, and exits cleanly when switching back to agent', async () => {
+	const store = new Map();
+	const memento = {
+		get: key => store.get(key),
+		update: async (key, val) => {
+			if (val === undefined) store.delete(key);
+			else store.set(key, val);
+		},
+	};
+	const nowRef = { t: 1_000 };
+	const startWithMemento = async () => {
+		const vs = fakeVscode({ enabled: true, agents: true });
+		globalThis.__vscode = vs.api;
+		const ext = await load();
+		const claude = fakeClaude();
+		const context = { subscriptions: [], globalState: memento };
+		const bridge = ext.activate(context, deps(claude, () => nowRef.t));
+		await settle();
+		return { vs, bridge };
+	};
+
+	// Turn 1: fresh Entanglement start -> persists entangled + entanglementTold flags on session s-ent.
+	const first = await startWithMemento();
+	started.length = 0;
+	first.vs.turnStarted.fire({ turnId: 't-1', conversationId: 'hashed', mode: 'entanglement' });
+	const r1 = first.vs.agentLog.agents.get('claudeCode').runTurn(
+		{ conversationId: 'c-persist', model: 'opus', text: '排查面板缺失根因', attachments: [], folders: ['file:///w/p'], mode: 'agent' },
+		replySink().reply,
+		noToken,
+	);
+	await settle();
+	const [t1] = turnsStarted();
+	assert.ok(t1.args.some(a => a.includes('update_causal_trace')), 'Turn 1 starts in Entanglement');
+	t1.child.say({ type: 'result', subtype: 'success', session_id: 's-ent', result: 'ok' });
+	t1.child.end(0);
+	await r1;
+	assert.equal(store.get('claudeCode.entangled.s-ent'), true);
+	assert.equal(store.get('claudeCode.entanglementTold.s-ent'), 'on');
+	first.bridge.dispose();
+
+	// Turn 2 after simulated reload (brand-new bridge instance, NO fresh onDidStartTurn!) -> stays in Entanglement!
+	const second = await startWithMemento();
+	started.length = 0;
+	nowRef.t += 120_000;
+	const { log: log2, reply: reply2 } = replySink();
+	const r2 = second.vs.agentLog.agents.get('claudeCode').runTurn(
+		{ conversationId: 'c-persist', model: 'opus', text: '继续', session: 's-ent', attachments: [], folders: ['file:///w/p'], mode: 'agent' },
+		reply2,
+		noToken,
+	);
+	await settle();
+	const [t2] = turnsStarted();
+	const user2 = t2.child.sent.find(m => m.type === 'user');
+	assert.ok(t2.args.some(a => a.includes('update_causal_trace')), 'Turn 2 keeps Entanglement MCP tools across reload');
+	assert.ok(!String(user2?.message?.content ?? '').includes('<breezell-entanglement>'), 'Turn 2 does not re-inject bootstrap notice once told');
+	assert.equal(store.get('claudeCode.entangled.s-ent'), true, 'persisted Entanglement flag remains active across reload');
+	assert.deepEqual(log2.filter(e => e[0] === 'text'), [], 'no duplicate entanglementNote banner on resumed turn');
+	t2.child.say({ type: 'result', subtype: 'success', session_id: 's-ent', result: 'ok' });
+	t2.child.end(0);
+	await r2;
+
+	// Turn 2b: fresh entanglement start after reload on same session still does NOT repeat entanglementNote banner.
+	started.length = 0;
+	second.vs.turnStarted.fire({ turnId: 't-2b', conversationId: 'hashed', mode: 'entanglement' });
+	const { log: log2b, reply: reply2b } = replySink();
+	const r2b = second.vs.agentLog.agents.get('claudeCode').runTurn(
+		{ conversationId: 'c-persist', model: 'opus', text: '继续验证', session: 's-ent', attachments: [], folders: ['file:///w/p'], mode: 'agent' },
+		reply2b,
+		noToken,
+	);
+	await settle();
+	const [t2b] = turnsStarted();
+	assert.deepEqual(log2b.filter(e => e[0] === 'text'), [], 'entanglementNote banner is not repeated after reload once persisted');
+	t2b.child.say({ type: 'result', subtype: 'success', session_id: 's-ent', result: 'ok' });
+	t2b.child.end(0);
+	await r2b;
+
+	// Turn 3: explicit switch back to Agent clears persisted Entanglement flags and emits mode-switch notice.
+	started.length = 0;
+	second.vs.turnStarted.fire({ turnId: 't-3', conversationId: 'hashed', mode: 'agent' });
+	const r3 = second.vs.agentLog.agents.get('claudeCode').runTurn(
+		{ conversationId: 'c-persist', model: 'opus', text: '切回普通模式', session: 's-ent', attachments: [], folders: ['file:///w/p'], mode: 'agent' },
+		replySink().reply,
+		noToken,
+	);
+	await settle();
+	const [t3] = turnsStarted();
+	const user3 = t3.child.sent.find(m => m.type === 'user');
+	assert.match(String(user3?.message?.content ?? ''), /changed the chat mode from Entanglement to Agent/);
+	t3.child.say({ type: 'result', subtype: 'success', session_id: 's-ent', result: 'ok' });
+	t3.child.end(0);
+	await r3;
+	assert.equal(store.get('claudeCode.entangled.s-ent'), undefined);
+	assert.equal(store.get('claudeCode.entanglementTold.s-ent'), undefined);
+	second.bridge.dispose();
+});
+
+test('Background-project Entanglement: own ui.modes pluginMode & cross-window pin override false agent onDidStartTurn, and concurrent threads keep isolated modes', async () => {
+	const store = new Map();
+	const memento = {
+		get: key => store.get(key),
+		update: async (key, val) => {
+			if (val === undefined) store.delete(key);
+			else store.set(key, val);
+		},
+	};
+	let clock = 2_000;
+	const vs = fakeVscode({ enabled: true, agents: true });
+	globalThis.__vscode = vs.api;
+	const ext = await load();
+	const claude = fakeClaude();
+	const storageDir = mkdtempSync(join(tmpdir(), 'agent-bridge-ext-ent-'));
+	const dashboard = new ext.CausalDashboardHub({ debounceMs: 0, storageDir, now: () => ++clock });
+	const context = { subscriptions: [], globalState: memento };
+	const bridge = ext.activate(context, { ...deps(claude, () => ++clock), storageDir, dashboard });
+	await settle();
+	const ownModeInstructions = readFileSync(new URL('../modes/entanglement.md', import.meta.url), 'utf8');
+	const ownPluginMode = { id: 'entanglement', plugin: 'Agent Bridge', title: 'Entanglement (Agent Bridge)', instructions: ownModeInstructions };
+
+	try {
+		// 1. Background headless window reports mode="agent" via _watchChat, yet per-thread pluginMode is Agent Bridge's own Entanglement mode!
+		started.length = 0;
+		vs.turnStarted.fire({ turnId: 'bg-1', conversationId: 'h-bg', mode: 'agent' });
+		const { log: logBg1, reply: replyBg1 } = replySink();
+		const rBg1 = vs.agentLog.agents.get('claudeCode').runTurn(
+			{ conversationId: 'conv-bg-mode', model: 'opus', text: '排查后台项目模型问题', attachments: [], folders: ['file:///w/p'], mode: 'agent', pluginMode: ownPluginMode },
+			replyBg1,
+			noToken,
+		);
+		await settle();
+		const [tBg1] = turnsStarted();
+		const userBg1 = tBg1.child.sent.find(m => m.type === 'user');
+		assert.ok(tBg1.args.some(a => a.includes('update_causal_trace')), 'own pluginMode activates full CausalRuntime v2 even when _watchChat says agent');
+		assert.ok(!String(userBg1?.message?.content ?? '').includes('<breezell-mode>'), 'own Entanglement mode does not emit duplicate <breezell-mode> wrapper');
+		assert.equal(logBg1.filter(e => e[0] === 'text').length, 1, 'emits entanglementNote once on activation');
+		tBg1.child.say({ type: 'result', subtype: 'success', session_id: 's-bg-mode', result: 'ok' });
+		tBg1.child.end(0);
+		await rBg1;
+		assert.equal(store.get('claudeCode.entangled.s-bg-mode'), undefined, 'pluginMode-driven sessions do not rely on built-in memento sticky flag');
+
+		// Switching away from own Entanglement mode (pluginMode omitted, NO onDidStartTurn event) exits Entanglement immediately.
+		started.length = 0;
+		const rBg2 = vs.agentLog.agents.get('claudeCode').runTurn(
+			{ conversationId: 'conv-bg-mode', model: 'opus', text: '恢复普通模式', session: 's-bg-mode', attachments: [], folders: ['file:///w/p'], mode: 'agent' },
+			replySink().reply,
+			noToken,
+		);
+		await settle();
+		const [tBg2] = turnsStarted();
+		const userBg2 = tBg2.child.sent.find(m => m.type === 'user');
+		assert.ok(!tBg2.args.some(a => a.includes('update_causal_trace')), 'exits Entanglement immediately once pluginMode is cleared');
+		assert.match(String(userBg2?.message?.content ?? ''), /changed the chat mode from Entanglement to Agent/);
+		tBg2.child.say({ type: 'result', subtype: 'success', session_id: 's-bg-mode', result: 'ok' });
+		tBg2.child.end(0);
+		await rBg2;
+
+		// 1b. Third-party plugin mode with id "entanglement" (missing our marker) is NOT hijacked into CausalRuntime v2.
+		started.length = 0;
+		const rThird = vs.agentLog.agents.get('claudeCode').runTurn(
+			{ conversationId: 'conv-third', model: 'opus', text: 'hello', attachments: [], folders: ['file:///w/p'], mode: 'agent', pluginMode: { id: 'entanglement', plugin: 'Other Plugin', title: 'Other', instructions: 'Custom rules only.' } },
+			replySink().reply,
+			noToken,
+		);
+		await settle();
+		const [tThird] = turnsStarted();
+		assert.ok(!tThird.args.some(a => a.includes('update_causal_trace')), 'unrelated plugin mode is never hijacked');
+		tThird.child.say({ type: 'result', subtype: 'success', session_id: 's-third', result: 'ok' });
+		tThird.child.end(0);
+		await rThird;
+
+		// 2. Cross-window toolbar pin overrides background window's false mode="agent" while Plan mode still suspends it.
+		assert.equal(dashboard.toggleEntanglement({ conversationId: 'conv-pinned' }, { silent: true }), true);
+		started.length = 0;
+		vs.turnStarted.fire({ turnId: 'pin-1', conversationId: 'h-pin', mode: 'agent' });
+		const rPin = vs.agentLog.agents.get('claudeCode').runTurn(
+			{ conversationId: 'conv-pinned', model: 'opus', text: '排查背景项目纠缠失效', attachments: [], folders: ['file:///w/p'], mode: 'agent' },
+			replySink().reply,
+			noToken,
+		);
+		await settle();
+		const [tPin] = turnsStarted();
+		assert.ok(tPin.args.some(a => a.includes('update_causal_trace')), 'cross-window pin forces Entanglement despite false agent event');
+		tPin.child.say({ type: 'result', subtype: 'success', session_id: 's-pin', result: 'ok' });
+		tPin.child.end(0);
+		await rPin;
+
+		started.length = 0;
+		const rPinPlan = vs.agentLog.agents.get('claudeCode').runTurn(
+			{ conversationId: 'conv-pinned', model: 'opus', text: '先出方案', session: 's-pin', attachments: [], folders: ['file:///w/p'], mode: 'plan' },
+			replySink().reply,
+			noToken,
+		);
+		await settle();
+		const [tPinPlan] = turnsStarted();
+		assert.ok(!tPinPlan.args.some(a => a.includes('update_causal_trace')), 'explicit Plan mode suspends pinned Entanglement');
+		tPinPlan.child.say({ type: 'result', subtype: 'success', session_id: 's-pin', result: 'ok' });
+		tPinPlan.child.end(0);
+		await rPinPlan;
+		assert.equal(dashboard.getEntanglementPin('conv-pinned')?.enabled, true, 'Plan turn preserves the pin for subsequent Agent turns');
+
+		// 3. Concurrent multi-thread onDidStartTurn isolation: Thread B firing mode="agent" right after Thread A's mode="entanglement" never clobbers Thread A!
+		// First bind conv-A <-> h-A and conv-B <-> h-B.
+		for (const [rawId, hashId, mode, sess] of [['conv-A', 'h-A', 'entanglement', 's-A'], ['conv-B', 'h-B', 'agent', 's-B']]) {
+			started.length = 0;
+			vs.turnStarted.fire({ turnId: `bind-${rawId}`, conversationId: hashId, mode });
+			const r = vs.agentLog.agents.get('claudeCode').runTurn(
+				{ conversationId: rawId, model: 'opus', text: 'init', attachments: [], folders: ['file:///w/p'], mode: 'agent' },
+				replySink().reply,
+				noToken,
+			);
+			await settle();
+			const [t] = turnsStarted();
+			t.child.say({ type: 'result', subtype: 'success', session_id: sess, result: 'ok' });
+			t.child.end(0);
+			await r;
+		}
+		// Now fire BOTH turn-start events back-to-back before either turn runs!
+		started.length = 0;
+		vs.turnStarted.fire({ turnId: 'race-A', conversationId: 'h-A', mode: 'entanglement' });
+		vs.turnStarted.fire({ turnId: 'race-B', conversationId: 'h-B', mode: 'agent' });
+		const rA = vs.agentLog.agents.get('claudeCode').runTurn(
+			{ conversationId: 'conv-A', model: 'opus', text: '继续排查 A', session: 's-A', attachments: [], folders: ['file:///w/p'], mode: 'agent' },
+			replySink().reply,
+			noToken,
+		);
+		await settle();
+		const [tA] = turnsStarted();
+		assert.ok(tA.args.some(a => a.includes('update_causal_trace')), 'conv-A keeps Entanglement despite conv-B firing agent right after it');
+		tA.child.say({ type: 'result', subtype: 'success', session_id: 's-A', result: 'ok' });
+		tA.child.end(0);
+		await rA;
+
+		started.length = 0;
+		const rB = vs.agentLog.agents.get('claudeCode').runTurn(
+			{ conversationId: 'conv-B', model: 'opus', text: '普通任务 B', session: 's-B', attachments: [], folders: ['file:///w/p'], mode: 'agent' },
+			replySink().reply,
+			noToken,
+		);
+		await settle();
+		const [tB] = turnsStarted();
+		assert.ok(!tB.args.some(a => a.includes('update_causal_trace')), 'conv-B stays Agent and does not steal conv-A Entanglement');
+		tB.child.say({ type: 'result', subtype: 'success', session_id: 's-B', result: 'ok' });
+		tB.child.end(0);
+		await rB;
+	} finally {
+		bridge.dispose();
+		dashboard.dispose();
+		rmSync(storageDir, { recursive: true, force: true });
 	}
 });

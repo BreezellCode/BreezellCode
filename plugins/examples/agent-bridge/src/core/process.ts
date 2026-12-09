@@ -8,7 +8,7 @@
  * AgentProcess is one turn's hold on it: asking it to stop (the user's Stop, or a model that went silent) and ending
  * it when it does not within STOP_GRACE_MS, and the watch for that silence.
  */
-import type { ChildProcess } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { onJsonLines } from './lines';
 import { STOP_GRACE_MS, type Cancel } from './turn';
 
@@ -93,10 +93,29 @@ export class AgentChild {
 		this.child.stdin?.end();
 	}
 
+	/**
+	 * Ended now. On Windows with what it started too (taskkill /t): an npm launcher (.cmd) is cmd.exe, and cmd.exe ended
+	 * alone leaves the agent, its child, running, with its output open (so it is never told closed either).
+	 */
 	kill(signal?: NodeJS.Signals): void {
-		if (!this.exited) {
-			this.child.kill(signal);
+		if (this.exited) {
+			return;
 		}
+		const pid = this.child.pid;
+		if (process.platform === 'win32' && pid !== undefined) {
+			try {
+				execFile(`${process.env.SystemRoot || 'C:\\Windows'}\\System32\\taskkill.exe`, ['/pid', String(pid), '/t', '/f'], { windowsHide: true }, () => {
+					// Whatever taskkill could do, the process itself is ended as before.
+					if (!this.exited) {
+						this.child.kill(signal);
+					}
+				});
+				return;
+			} catch {
+				// taskkill could not be run: the process alone.
+			}
+		}
+		this.child.kill(signal);
 	}
 
 	/** Its input closed (it ends by itself), ended if it has not within STOP_GRACE_MS; resolves once it is gone. */
@@ -202,6 +221,7 @@ export class AgentProcess {
 		this.stopAsked = true;
 		this.options.askToStop(why);
 		this.killTimer ??= setTimeout(() => this.agent.kill(this.options.killSignal), STOP_GRACE_MS);
+		this.killTimer.unref?.();
 	}
 
 	/** What it said last on stderr (its last lines). */

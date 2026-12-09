@@ -10,6 +10,18 @@
 	"command.recheckAntigravity": "Check Antigravity CLI Again",
 	"config.antigravityEnabled": "Connect the Antigravity CLI (agy) installed on this computer. Turn it on from Box › Models › Sign in, after agreeing to what it asks.",
 	"config.antigravityDeleteConversations": "Deleting a conversation in Breezell also deletes it in Antigravity CLI, with its subagents' conversations. Off: only Breezell's copy is deleted.",
+	"config.antigravityReadablePaths": "Files and folders outside a conversation's project that Antigravity CLI may read without asking, each its full path (a folder's ends with / and takes what is inside it). Any other file outside the project is asked about in Breezell when agy wants to read it.",
+	"config.sharedSkills": "Share skills across Breezell, Claude Code and Antigravity CLI through directory links in the plugin's own storage folder, without modifying your project or global settings, and allow symlinked skill target folders to be read.",
 	"command.keepAlive": "Keep Agents Running Between Messages",
-	"config.keepAlive": "How many minutes a conversation's agent (Claude Code, Antigravity CLI) keeps running after a reply, for the next message to go straight to it: replies start sooner, but each kept conversation holds about 200–300 MB of memory until then. 0: off (the default), the agent is started for each message."
+	"config.keepAlive": "How many minutes a conversation's agent (Claude Code, Antigravity CLI) keeps running after a reply, for the next message to go straight to it: replies start sooner, but each kept conversation holds about 200–300 MB of memory until then. 0: off (the default), the agent is started for each message.",
+	"command.entanglementRefresh": "Refresh Entanglement Dashboard",
+	"command.entanglementSelect": "Select Entanglement Conversation",
+	"command.entanglementToggle": "Toggle Entanglement Mode for Conversation",
+	"command.usageRefresh": "Refresh Agent Usage Limits",
+	"command.usageTogglePanel": "Toggle Agent Usage Quota Panel",
+	"config.usageBarDisplay": "Where to show the chat input quota drawer (usage quotas appear only when an Antigravity CLI / Gemini CLI model is selected): 'statusBarOnly' (default) keeps the input box uncluttered and opens the drawer on demand via /usage or the toolbar pulse button (while showing quotas in the IDE bottom status bar and Entanglement top bar); 'always' pins the strip above the input box in non-Entanglement Gemini CLI chats; 'entanglementOnly' pins it in Entanglement chats.",
+	"config.taskContinuity": "Preserve unfinished primary tasks when you interject mid-execution (such as checking syntax or adding a constraint), guiding the model to report on the interjection and immediately continue the primary task.",
+	"command.antigravityProxy": "Configure Antigravity CLI Network & Proxy",
+	"config.antigravityProxyMode": "How Antigravity CLI connects to Google servers: 'auto' (default) automatically routes through an active Clash / V2Ray System Proxy without TUN mode when reachable, or connects directly when available; 'system' always uses the detected OS / editor system proxy; 'direct' forces direct connection; 'custom' uses agentBridge.antigravity.proxyUrl.",
+	"config.antigravityProxyUrl": "Custom proxy URL for Antigravity CLI when proxyMode is 'custom' (supports http://, https://, and socks5://, e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:10808)."
 }

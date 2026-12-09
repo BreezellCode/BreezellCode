@@ -120,8 +120,8 @@ test('switched on: what agy says, on its page; its models in the picker; a turn 
 	assert.deepEqual(usage.map(u => [u.label, u.percent]), [['5 小時限額（Gemini 模型）', 4], ['每週限額（Gemini 模型）', 3], ['5 小時限額（Claude 與 GPT 模型）', 0], ['每週限額（Claude 與 GPT 模型）', 0]], 'how much is used; five hours before the week');
 	assert.ok(usage.every(u => /^重設時間：/.test(u.detail)), 'when each resets, in this computer\'s time');
 	assert.deepEqual(vs.agentLog.models.at(-1), ['antigravity', [
-		{ id: 'gemini-4-hydrogen', title: 'Gemini 4 Hydrogen', family: 'gemini', efforts: ['low', 'high'] },
-		{ id: 'claude-sonnet-4-6', title: 'Claude Sonnet 4.6 (Thinking)', family: 'claude' },
+		{ id: 'gemini-4-hydrogen', title: 'Gemini 4 Hydrogen', family: 'gemini', efforts: ['low', 'high'], compacts: true },
+		{ id: 'claude-sonnet-4-6', title: 'Claude Sonnet 4.6 (Thinking)', family: 'claude', compacts: true },
 	]]);
 
 	// a turn: agy in the conversation's folder, at the level picked, Breezell's tools served for it on 127.0.0.1
@@ -336,6 +336,89 @@ test('Breezell\'s plugin mode: told to a new session with its message, not again
 	vs.api.breezell.agents.onDidDeleteConversations.fire({ tileId: 'antigravity', conversations: [{ session: 'c9' }] });
 	await settle();
 	assert.equal(kept.has('antigravity.pluginModeTold.c9'), false);
+	context.subscriptions.forEach(s => s.dispose());
+	rmSync(storage, { recursive: true, force: true });
+});
+
+test('Antigravity Entanglement lifecycle: mid-session mode switch notices (Kkn), custom-agent fallback on older agy, and persisted CausalRuntime cleanup', async () => {
+	const kept = new Map();
+	const memento = { get: key => kept.get(key), update: async (key, value) => { if (value === undefined) kept.delete(key); else kept.set(key, value); } };
+	const { vs, started, storage, context } = await start(true, { memento });
+	for (let i = 0; i < 200 && !(vs.agentLog.agents.get('antigravity') && vs.agentLog.models.some(([tile]) => tile === 'antigravity')); i++) {
+		await new Promise(resolve => setTimeout(resolve, 5));
+	}
+	const agent = vs.agentLog.agents.get('antigravity');
+	const reply = { text: () => { }, reasoning: () => { }, thinking: () => { }, tool: () => { }, session: () => { }, usage: () => { }, approve: async () => true, breezellTools: async () => [], callBreezellTool: async () => ({ text: '' }) };
+	const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() { } }) };
+
+	// Turn 1: Agent mode -> uses breezell-agent.
+	vs.api.breezell.chat.onDidStartTurn.fire({ mode: 'agent' });
+	let before = started.length;
+	const t1 = agent.runTurn({ conversationId: 'conv-e', model: 'gemini-4-hydrogen', text: 'Check code', attachments: [], folders: ['file:///proj'], mode: 'agent' }, reply, token);
+	for (let i = 0; i < 200 && !started.slice(before).some(s => s.file === '/home/u/.local/bin/agy' && s.child.sent.length); i++) await new Promise(r => setTimeout(r, 5));
+	const p1 = started.slice(before).find(s => s.file === '/home/u/.local/bin/agy');
+	assert.equal(p1.args[p1.args.indexOf('--agent') + 1], 'breezell-agent');
+	p1.child.say({ event: 'init', conversation_id: 'c-ent', init: {} });
+	p1.child.say({ event: 'result', result: { conversation_id: 'c-ent', status: 'SUCCESS' } });
+	p1.child.end(0);
+	assert.deepEqual(await t1, { session: 'c-ent' });
+
+	// Turn 2: Switch mid-conversation to Entanglement -> injects Kkn notice + mounts update_causal_trace + persists runtime.
+	vs.api.breezell.chat.onDidStartTurn.fire({ mode: 'entanglement' });
+	before = started.length;
+	const t2 = agent.runTurn({ conversationId: 'conv-e', session: 'c-ent', model: 'gemini-4-hydrogen', text: 'Find root cause', attachments: [], folders: ['file:///proj'], mode: 'agent' }, reply, token);
+	for (let i = 0; i < 200 && !started.slice(before).some(s => s.file === '/home/u/.local/bin/agy' && s.child.sent.length); i++) await new Promise(r => setTimeout(r, 5));
+	const p2 = started.slice(before).find(s => s.file === '/home/u/.local/bin/agy');
+	const prompt2 = p2.child.sent.find(m => m.event === 'user').message.content;
+	assert.match(prompt2, /from Agent to Entanglement[\s\S]*update_causal_trace/);
+	const toolsDir2 = p2.args[p2.args.indexOf('--add-dir') + 1];
+	const mcp2 = JSON.parse(readFileSync(join(toolsDir2, '.agents', 'mcp_config.json'), 'utf8'));
+	assert.equal(mcp2.mcpServers.breezell.tools.update_causal_trace?.eager, true);
+	p2.child.say({ event: 'init', conversation_id: 'c-ent', init: {} });
+	// Simulate read_file step so CausalRuntime records evidence and persists to memento.
+	p2.child.say({ event: 'step_update', step_update: { conversation_id: 'c-ent', step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/proj/a.ts' }, output: 'ok' } } });
+	p2.child.say({ event: 'result', result: { conversation_id: 'c-ent', status: 'SUCCESS' } });
+	p2.child.end(0);
+	assert.deepEqual(await t2, { session: 'c-ent' });
+	assert.ok(kept.has('antigravity.causalRuntime.c-ent'), 'CausalRuntime persisted per session');
+
+	// Turn 3: Switch back to Agent -> injects Kkn exit notice + removes update_causal_trace.
+	vs.api.breezell.chat.onDidStartTurn.fire({ mode: 'agent' });
+	before = started.length;
+	const t3 = agent.runTurn({ conversationId: 'conv-e', session: 'c-ent', model: 'gemini-4-hydrogen', text: 'Normal question', attachments: [], folders: ['file:///proj'], mode: 'agent' }, reply, token);
+	for (let i = 0; i < 200 && !started.slice(before).some(s => s.file === '/home/u/.local/bin/agy' && s.child.sent.length); i++) await new Promise(r => setTimeout(r, 5));
+	const p3 = started.slice(before).find(s => s.file === '/home/u/.local/bin/agy');
+	const prompt3 = p3.child.sent.find(m => m.event === 'user').message.content;
+	assert.match(prompt3, /from Entanglement to Agent[\s\S]*Do not call update_causal_trace/);
+	const toolsDir3 = p3.args[p3.args.indexOf('--add-dir') + 1];
+	const mcp3 = JSON.parse(readFileSync(join(toolsDir3, '.agents', 'mcp_config.json'), 'utf8'));
+	assert.equal(mcp3.mcpServers.breezell?.tools?.update_causal_trace, undefined);
+	p3.child.say({ event: 'init', conversation_id: 'c-ent', init: {} });
+	p3.child.say({ event: 'result', result: { conversation_id: 'c-ent', status: 'SUCCESS' } });
+	p3.child.end(0);
+	assert.deepEqual(await t3, { session: 'c-ent' });
+
+	// Deleting the conversation clears persisted CausalRuntime state.
+	vs.api.breezell.agents.onDidDeleteConversations.fire({ tileId: 'antigravity', conversations: [{ session: 'c-ent' }] });
+	await settle();
+	assert.equal(kept.has('antigravity.causalRuntime.c-ent'), false);
+
+	// Older agy rejecting custom --agent on a new conversation retries automatically without --agent.
+	before = started.length;
+	const tFallback = agent.runTurn({ conversationId: 'conv-old', model: 'gemini-4-hydrogen', text: 'Hello', attachments: [], folders: ['file:///proj'], mode: 'agent' }, reply, token);
+	for (let i = 0; i < 200 && !started.slice(before).some(s => s.file === '/home/u/.local/bin/agy' && s.child.sent.length); i++) await new Promise(r => setTimeout(r, 5));
+	const firstTry = started.slice(before).find(s => s.file === '/home/u/.local/bin/agy');
+	assert.ok(firstTry.args.includes('--agent'));
+	firstTry.child.say({ event: 'result', result: { status: 'ERROR', error: 'unknown agent "breezell-agent" (no custom agents are available)' } });
+	firstTry.child.end(1);
+	for (let i = 0; i < 200 && started.slice(before).filter(s => s.file === '/home/u/.local/bin/agy' && s.child.sent.length).length < 2; i++) await new Promise(r => setTimeout(r, 5));
+	const secondTry = started.slice(before).filter(s => s.file === '/home/u/.local/bin/agy')[1];
+	assert.ok(!secondTry.args.includes('--agent'), 'retried without --agent');
+	secondTry.child.say({ event: 'init', conversation_id: 'c-old', init: {} });
+	secondTry.child.say({ event: 'result', result: { conversation_id: 'c-old', status: 'SUCCESS' } });
+	secondTry.child.end(0);
+	assert.deepEqual(await tFallback, { session: 'c-old' });
+
 	context.subscriptions.forEach(s => s.dispose());
 	rmSync(storage, { recursive: true, force: true });
 });

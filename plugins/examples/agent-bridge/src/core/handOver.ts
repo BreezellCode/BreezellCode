@@ -14,21 +14,63 @@
  *   conversation only through its record (the next turn resumes the session, which has them).
  * - A program that says more than HANDED_OVER_MAX_SAID messages with no turn to hear them is closed.
  * - One that ends by itself is forgotten; all are closed when the tile is turned off or the plugin goes.
- * - A turn takes it only in its session; another session's turn closes it.
+ * - A turn takes it only in its session; another session's turn closes it. One started otherwise than the turn would
+ *   start its own (`key`) is closed by that turn, with its subagents, before it starts its own (close).
+ * - Let go as the conversation's kept program, it is stamped with its record as a turn's is (`kept.record`), so that
+ *   a later turn does not go on in it once something else changed that record.
  */
 import type { KeptProcess, KeptProcesses } from './keepAlive';
 import type { AgentChild, ChildListener } from './process';
 
 /** How long a waiting program whose work is over may stay unclaimed before it is let go. */
 export const HANDED_OVER_IDLE_MS = 60_000;
-/** What a waiting program says is kept for the next turn, at most this many messages. */
+/** What a waiting program says is kept for the next turn, at most this many messages or characters. */
 export const HANDED_OVER_MAX_SAID = 20_000;
+export const HANDED_OVER_MAX_CHARS = 32 * 1024 * 1024;
+
+function approxCharsOf(value: unknown, ceiling: number): number {
+	let total = 0;
+	const walk = (node: unknown, depth: number) => {
+		if (total > ceiling || depth > 24) {
+			return;
+		}
+		if (typeof node === 'string') {
+			total += node.length + 2;
+		} else if (Array.isArray(node)) {
+			total += 2;
+			for (const item of node) {
+				walk(item, depth + 1);
+				if (total > ceiling) {
+					return;
+				}
+			}
+		} else if (node && typeof node === 'object') {
+			total += 2;
+			for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+				total += k.length + 3;
+				walk(v, depth + 1);
+				if (total > ceiling) {
+					return;
+				}
+			}
+		} else {
+			total += 4;
+		}
+	};
+	walk(value, 0);
+	return total;
+}
 
 /** A program left by a turn that ended for a new message. */
 export interface HandedOver<S> {
 	readonly agent: AgentChild;
-	/** It is the conversation's kept program (keepAlive.ts), busy until the turn that takes it ends. */
-	readonly kept?: { readonly pool: KeptProcesses; readonly process: KeptProcess };
+	/**
+	 * It is the conversation's kept program (keepAlive.ts), busy until the turn that takes it ends. `record`: where the
+	 * agent keeps its session's record (TurnControls.keepAlive.recordOf), stamped when it is let go idle.
+	 */
+	readonly kept?: { readonly pool: KeptProcesses; readonly process: KeptProcess; readonly record?: string };
+	/** How it was started, its session aside (as KeptProcess.key): a turn that would start one otherwise does not go on in it. */
+	readonly key?: string;
 	readonly session: string | undefined;
 	/** What the agent's next turn needs to go on with its subagents (Claude Code: their tasks and calls). */
 	readonly state: S;
@@ -39,7 +81,8 @@ export interface HandedOver<S> {
 /** What the next turn takes: the program, what the turn left it with, and what it said since. */
 export interface TakenOver<S> {
 	readonly agent: AgentChild;
-	readonly kept?: { readonly pool: KeptProcesses; readonly process: KeptProcess };
+	readonly kept?: { readonly pool: KeptProcesses; readonly process: KeptProcess; readonly record?: string };
+	readonly key?: string;
 	readonly session: string | undefined;
 	readonly state: S;
 	readonly said: readonly Record<string, unknown>[];
@@ -55,6 +98,7 @@ type Slot = {
 export interface HandedOverOptions {
 	readonly idleMs?: number;
 	readonly maxSaid?: number;
+	readonly maxChars?: number;
 	/** The waiting programs changed (one left, taken, let go). */
 	readonly onChange?: () => void;
 	readonly log?: (line: string) => void;
@@ -81,12 +125,16 @@ export class HandedOverProcesses {
 			void this.retire(conversation, before, 'another was left for it');
 		}
 		const said: Record<string, unknown>[] = [];
+		let saidChars = 0;
+		const maxSaid = this.options.maxSaid ?? HANDED_OVER_MAX_SAID;
+		const maxChars = this.options.maxChars ?? HANDED_OVER_MAX_CHARS;
 		const slot: Slot = {
 			handed: handed as HandedOver<unknown>,
 			said,
 			listener: {
 				message: message => {
-					if (said.length >= (this.options.maxSaid ?? HANDED_OVER_MAX_SAID)) {
+					saidChars += approxCharsOf(message, maxChars - saidChars + 1);
+					if (said.length >= maxSaid || saidChars > maxChars) {
 						void this.retire(conversation, slot, 'it said too much with no turn to hear it');
 						return;
 					}
@@ -117,13 +165,29 @@ export class HandedOverProcesses {
 		this.clearTimer(slot);
 		slot.handed.agent.unlisten(slot.listener);
 		this.changed();
-		const { agent, kept, session: own, state } = slot.handed;
+		const { agent, kept, key, session: own, state } = slot.handed;
 		if (!agent.alive || (session && own && session !== own)) {
 			this.log(`${conversation}: not gone on with (${!agent.alive ? 'it ended' : 'another session'})`);
 			void this.letGo(conversation, slot);
 			return undefined;
 		}
-		return { agent, ...(kept ? { kept } : {}), session: own, state: state as S, said: [...slot.said] };
+		return { agent, ...(kept ? { kept } : {}), ...(key !== undefined ? { key } : {}), session: own, state: state as S, said: [...slot.said] };
+	}
+
+	/**
+	 * A program taken that its turn cannot go on in (started otherwise than the turn would start one): closed with its
+	 * subagents, and no longer the conversation's kept one. Resolves once it is gone, so that the turn starts its own after it.
+	 */
+	async close(conversation: string, taken: TakenOver<unknown>, why: string): Promise<void> {
+		this.log(`${conversation}: closed (${why})`);
+		const { agent, kept } = taken;
+		if (kept && kept.pool.holds(conversation, kept.process)) {
+			await kept.pool.retire(conversation, kept.process, why);
+			return;
+		}
+		if (!agent.exited) {
+			await agent.close();
+		}
 	}
 
 	/** Every waiting program closed (the tile turned off, the plugin going): resolves once all are gone. */
@@ -175,7 +239,7 @@ export class HandedOverProcesses {
 	private async letGo(conversation: string, slot: Slot, close = false): Promise<void> {
 		const { agent, kept } = slot.handed;
 		if (kept && kept.pool.holds(conversation, kept.process)) {
-			await (close ? kept.pool.retire(conversation, kept.process, 'its subagents were left waiting') : kept.pool.release(conversation, kept.process));
+			await (close ? kept.pool.retire(conversation, kept.process, 'its subagents were left waiting') : kept.pool.release(conversation, kept.process, kept.record));
 			return;
 		}
 		if (!agent.exited) {

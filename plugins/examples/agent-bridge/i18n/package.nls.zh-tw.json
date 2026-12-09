@@ -10,6 +10,18 @@
 	"command.recheckAntigravity": "重新檢查 Antigravity CLI",
 	"config.antigravityEnabled": "連接這台電腦上安裝的 Antigravity CLI（agy）。請在 Box › 模型 › 帳號登入 中開啟，並同意開啟時顯示的內容。",
 	"config.antigravityDeleteConversations": "在 Breezell 刪除對話時，一併刪除 Antigravity CLI 中的對話和它的子代理對話。關閉時只刪除 Breezell 這邊。",
+	"config.antigravityReadablePaths": "Antigravity CLI 不必詢問就能讀取的、對話專案以外的檔案和資料夾，每項寫完整路徑（資料夾以 / 結尾，包含其中的內容）。專案以外的其他檔案，agy 要讀取時會在 Breezell 中詢問你。",
+	"config.sharedSkills": "透過外掛儲存目錄中的智慧目錄軟連結，在 Breezell、Claude Code 和 Antigravity CLI 之間共用技能，不改動你的專案或全域設定，並允許讀取軟連結指向的真實技能目錄。",
 	"command.keepAlive": "訊息之間保持代理程式執行",
-	"config.keepAlive": "對話的代理程式（Claude Code、Antigravity CLI）回覆後保持執行多少分鐘，讓下一則訊息直接交給它：回覆開始得比較快，但每個保持中的對話在這段時間會佔用約 200–300 MB 記憶體。0：關閉（預設），每則訊息都重新啟動代理程式。"
+	"config.keepAlive": "對話的代理程式（Claude Code、Antigravity CLI）回覆後保持執行多少分鐘，讓下一則訊息直接交給它：回覆開始得比較快，但每個保持中的對話在這段時間會佔用約 200–300 MB 記憶體。0：關閉（預設），每則訊息都重新啟動代理程式。",
+	"command.entanglementRefresh": "重新整理糾纏儀表板",
+	"command.entanglementSelect": "切換糾纏對話",
+	"command.entanglementToggle": "為目前對話切換糾纏模式",
+	"command.usageRefresh": "重新整理代理用量限額",
+	"command.usageTogglePanel": "顯示或收合代理即時額度面板",
+	"config.usageBarDisplay": "輸入框上方額度面板的顯示方式（用量僅在選取 Antigravity CLI / Gemini CLI 模型時顯示）：statusBarOnly（預設）不在輸入框上方常駐顯示，可隨時點擊工具列脈衝按鈕或輸入 /usage 按需展開（IDE 底部狀態列與糾纏頂欄會自動顯示）；always 在選取 Gemini CLI 的一般對話中常駐於輸入框上方；entanglementOnly 僅在糾纏對話常駐於輸入框上方。",
+	"config.taskContinuity": "在任務執行中途插話（如檢查語法或追加約束）時自動保護未完成的主任務，引導模型輸出中間簡報後立即繼續推進主任務，避免無腦硬切換或中途停止。",
+	"command.antigravityProxy": "設定 Antigravity CLI 網路與代理",
+	"config.antigravityProxyMode": "Antigravity CLI 連線 Google 伺服器的網路路由模式：auto（預設，智慧自動）在偵測到可連通的 Clash / V2Ray 系統代理時自動走系統代理（免開 TUN 模式），未開代理且直連可用時自動走本機直連；system 強制走系統代理；direct 強制本機直連；custom 使用自訂代理位址。",
+	"config.antigravityProxyUrl": "當網路路由選為 custom 時使用的 Antigravity CLI 自訂代理位址（支援 http://、https:// 與 socks5://，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:10808）。"
 }

@@ -60,10 +60,17 @@ test('the id agy\'s --model takes: the level picked, else high (or the nearest o
 	assert.equal(agy.agyModelId(agy.groupAgyModels(agy.parseAgyModels('m-low\tM (Low)\nm-medium\tM (Medium)\n')), 'm', undefined), 'm-medium');
 });
 
-test('where agy is looked for: PATH, then the installer\'s ~/.local/bin; agy.exe on Windows; inside WSL by its own script', () => {
+test('where agy is looked for: PATH, then the installer\'s ~/.local/bin; %LOCALAPPDATA%\\agy\\bin on Windows; inside WSL by its own script', () => {
 	assert.ok(programCandidates(agy.AGY_PROGRAM, { PATH: '/usr/bin' }, 'linux', '/home/u').slice(0, 2).every(f => f.endsWith('/agy')));
 	assert.ok(programCandidates(agy.AGY_PROGRAM, { PATH: '/usr/bin' }, 'linux', '/home/u').includes('/home/u/.local/bin/agy'));
-	assert.ok(programCandidates(agy.AGY_PROGRAM, { PATH: 'C:\\Tools' }, 'win32', 'C:\\Users\\u').includes('C:\\Users\\u\\.local\\bin\\agy.exe'));
+	const winCandidates = programCandidates(agy.AGY_PROGRAM, { PATH: 'C:\\Tools', LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' }, 'win32', 'C:\\Users\\u');
+	assert.ok(winCandidates.includes('C:\\Users\\u\\.local\\bin\\agy.exe'));
+	assert.ok(winCandidates.includes('C:\\Users\\u\\AppData\\Local\\agy\\bin\\agy.exe'));
+	assert.ok(winCandidates.includes('C:\\Users\\u\\AppData\\Local\\Programs\\agy\\bin\\agy.exe'));
+	assert.ok(winCandidates.includes('C:\\Users\\u\\AppData\\Local\\Programs\\antigravity-cli\\agy.exe'));
+	// Falls back to <home>\AppData\Local when LOCALAPPDATA is unset.
+	const winNoEnv = programCandidates(agy.AGY_PROGRAM, { PATH: 'C:\\Tools' }, 'win32', 'C:\\Users\\u');
+	assert.ok(winNoEnv.includes('C:\\Users\\u\\AppData\\Local\\agy\\bin\\agy.exe'));
 	assert.match(wslFindScript(agy.AGY_PROGRAM), /^for f in \$\(command -v agy 2>\/dev\/null\) \$HOME\/\.local\/bin\/agy /);
 	assert.doesNotMatch(wslFindScript(agy.AGY_PROGRAM), /"/, 'no double quotes: the script reaches the shell unchanged through wsl.exe');
 });

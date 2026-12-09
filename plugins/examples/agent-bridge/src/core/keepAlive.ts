@@ -20,6 +20,7 @@
  */
 import * as fs from 'node:fs';
 import type { AgentChild } from './process';
+import { STOP_GRACE_MS } from './turn';
 
 /** The setting: how many minutes a conversation's program may stay idle; 0: not kept (the default). */
 export const KEEP_ALIVE_SETTING = 'keepAlive.minutes';
@@ -71,6 +72,12 @@ export interface KeptProcessesOptions {
 /** What a turn finds for its conversation: the kept program to go on in, none (it starts one), or one busy with another turn. */
 export type Taken = { readonly kept: KeptProcess; readonly busy: false } | { readonly kept?: undefined; readonly busy: boolean };
 
+/**
+ * How long a turn waits for its conversation's program being closed to be gone: its grace to end (STOP_GRACE_MS), then
+ * a while to be ended. Longer than that, it is not waited for: the turn runs in a program of its own, not kept.
+ */
+const RETIRE_WAIT_MS = STOP_GRACE_MS + 5_000;
+
 const fileStamp = async (file: string): Promise<string | undefined> => {
 	try {
 		const stat = await fs.promises.stat(file);
@@ -84,6 +91,8 @@ export class KeptProcesses {
 	private readonly slots = new Map<string, Slot>();
 	/** Programs being closed, until they are gone. */
 	private readonly closing = new Set<AgentChild>();
+	/** By conversation: its program taken from its slot and being closed, until it is gone (no turn starts another meanwhile). */
+	private readonly retiring = new Map<string, Promise<void>>();
 	private disposed = false;
 
 	constructor(private readonly options: KeptProcessesOptions) { }
@@ -109,6 +118,10 @@ export class KeptProcesses {
 	 * not fit is closed, and this resolves once it is gone, so that the turn starts its own after it.
 	 */
 	async take(conversation: string, key: string, session: string | undefined, record?: string): Promise<Taken> {
+		// Its program being closed (its idle time up, work said between turns): gone before the turn starts another.
+		if (this.retiring.has(conversation) && !await this.retired(conversation)) {
+			return { busy: true };
+		}
 		const slot = this.slots.get(conversation);
 		if (!slot) {
 			return { busy: false };
@@ -130,8 +143,7 @@ export class KeptProcesses {
 			const now = await this.stampOf(record);
 			if (this.slots.get(conversation) !== slot) {
 				// Closed meanwhile (keeping turned off, the tile turned off).
-				await kept.agent.whenExited();
-				return { busy: false };
+				return { busy: !await this.retired(conversation) };
 			}
 			if (now !== slot.stamp) {
 				await this.retireSlot(conversation, slot, 'its record changed');
@@ -262,15 +274,55 @@ export class KeptProcesses {
 		}
 	}
 
+	/**
+	 * Out of its slot and closed; until it is gone its conversation is marked as closing one (`retiring`), so that a
+	 * turn of it waits for that instead of starting another program beside it.
+	 */
 	private async retireSlot(conversation: string, slot: Slot, why: string): Promise<void> {
 		this.clearTimer(slot);
-		if (this.slots.get(conversation) === slot) {
+		const own = this.slots.get(conversation) === slot;
+		if (own) {
 			this.slots.delete(conversation);
 			this.log(`${conversation}: closed (${why})`);
-			this.changed();
 		}
 		slot.kept.agent.stray = undefined;
-		await this.closeAgent(slot.kept.agent);
+		const closed = this.closeAgent(slot.kept.agent);
+		if (own) {
+			const gone = closed.catch(() => undefined);
+			this.retiring.set(conversation, gone);
+			void gone.then(() => {
+				if (this.retiring.get(conversation) === gone) {
+					this.retiring.delete(conversation);
+				}
+			});
+			this.changed();
+		}
+		await closed;
+	}
+
+	/** Whether the conversation's program being closed is gone (at once when none is), within RETIRE_WAIT_MS. */
+	private async retired(conversation: string): Promise<boolean> {
+		const deadline = Date.now() + RETIRE_WAIT_MS;
+		for (let gone = this.retiring.get(conversation); gone; gone = this.retiring.get(conversation)) {
+			const left = deadline - Date.now();
+			if (left <= 0) {
+				return false;
+			}
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const inTime = await Promise.race([
+				gone.then(() => true),
+				new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), left); }),
+			]);
+			clearTimeout(timer);
+			if (!inTime) {
+				return false;
+			}
+			if (this.retiring.get(conversation) === gone) {
+				// Gone, though its own clean-up has not run yet.
+				this.retiring.delete(conversation);
+			}
+		}
+		return true;
 	}
 
 	private async closeAgent(agent: AgentChild): Promise<void> {

@@ -21,23 +21,50 @@ export const AGY_HOOK_METHOD = 'breezell/agyHook';
 /** agy's hooks file in a customization folder (`.agents/`), and the file the hook reads the program's address from. */
 export const AGY_HOOKS_FILE = 'hooks.json';
 export const AGY_HOOK_ADDRESS_FILE = 'breezell-hook.json';
-/** The hook's name in hooks.json. */
+/** The hook's name in hooks.json for MCP call approvals. */
 export const AGY_HOOK_NAME = 'breezell-mcp-approval';
+/** The hook's name in hooks.json for real-time read_file approvals and disabled-tool redirects. */
+export const AGY_TOOL_GUARD_HOOK_NAME = 'breezell-tool-guard';
+/** The hook's name in hooks.json for Entanglement Stop-guard checks. */
+export const AGY_STOP_HOOK_NAME = 'breezell-entanglement-stop';
 /**
  * The calls the hook runs for: agy's MCP calls (`call_mcp_tool`, a server's tool not loaded at the start; `mcp_<server>_<tool>`,
  * one loaded), but not those of Breezell's own server (`mcp_breezell_…`), so that Breezell's frequent calls start no
  * program. agy's matcher is a Go regular expression, which has no look-ahead: "not breezell_", a letter at a time.
  */
 export const AGY_HOOK_MATCHER = 'call_mcp_tool|mcp_([^b]|b[^r]|br[^e]|bre[^e]|bree[^z]|breez[^e]|breeze[^l]|breezel[^l]|breezell[^_]).*';
+/** agy's built-in file read tools gated in-flight by Breezell instead of crashing the turn on headless soft-denial. */
+export const AGY_READ_TOOLS: readonly string[] = ['read_file', 'view_file'];
+/** agy's built-in tools replaced by Breezell's own tools: intercepted before permissions.deny to give crisp redirect errors. */
+export const AGY_REDIRECTED_TOOLS: readonly string[] = [
+	'write_file', 'write_to_file', 'edit_file', 'replace_file_content', 'multi_replace_file_content', 'sed_file', 'notebook_edit',
+	'run_command', 'send_command_input', 'run_workflow', 'ask_question',
+];
+/** agy's built-in checklist tool blocked during Entanglement mode so resumed sessions use `update_causal_trace`. */
+export const AGY_ENTANGLEMENT_BLOCKED_TOOL = 'update_steps';
+/** Matcher for `breezell-tool-guard`: disjoint from `AGY_HOOK_MATCHER` and never matches `mcp_breezell_*`. */
+export function agyToolGuardMatcher(options?: { readonly entanglement?: boolean }): string {
+	return [...AGY_READ_TOOLS, ...AGY_REDIRECTED_TOOLS, ...(options?.entanglement ? [AGY_ENTANGLEMENT_BLOCKED_TOOL] : [])].join('|');
+}
 /** How long agy waits for the hook, in seconds: an approval waits for the user. A hook timed out lets agy refuse the call. */
 export const AGY_HOOK_TIMEOUT_S = 86_400;
+/** How long agy waits for the Entanglement Stop guard, in seconds (in-memory check; returns in milliseconds). */
+export const AGY_STOP_HOOK_TIMEOUT_S = 15;
 
 /** What the hook answers agy (its PreToolUse contract). */
 export type AgyHookDecision = { readonly decision: 'allow' | 'auto_approve' | 'deny'; readonly reason?: string };
+/** What the hook answers agy on Stop (empty object allows stopping; `continue` injects `reason` as a system message). */
+export type AgyStopHookDecision = { readonly decision?: 'continue'; readonly reason?: string };
+export type AgyHookAnswer = AgyHookDecision | AgyStopHookDecision;
 
-/** agy's hooks.json for a program: its MCP calls, asked about by this command. */
-export function agyHooksOf(command: string): Record<string, unknown> {
-	return { [AGY_HOOK_NAME]: { PreToolUse: [{ matcher: AGY_HOOK_MATCHER, hooks: [{ type: 'command', command, timeout: AGY_HOOK_TIMEOUT_S }] }] } };
+/** agy's hooks.json for a program: its MCP calls, in-flight read_file/tool-redirect guard, plus Stop guard (Entanglement & Task Continuity) when enabled. */
+export function agyHooksOf(command: string, options?: { readonly stop?: boolean; readonly entanglement?: boolean }): Record<string, unknown> {
+	const entanglement = options?.entanglement ?? options?.stop;
+	return {
+		[AGY_HOOK_NAME]: { PreToolUse: [{ matcher: AGY_HOOK_MATCHER, hooks: [{ type: 'command', command, timeout: AGY_HOOK_TIMEOUT_S }] }] },
+		[AGY_TOOL_GUARD_HOOK_NAME]: { PreToolUse: [{ matcher: agyToolGuardMatcher({ entanglement }), hooks: [{ type: 'command', command, timeout: AGY_HOOK_TIMEOUT_S }] }] },
+		...(options?.stop ? { [AGY_STOP_HOOK_NAME]: { Stop: [{ type: 'command', command, timeout: AGY_STOP_HOOK_TIMEOUT_S }] } } : {}),
+	};
 }
 
 /**
@@ -57,7 +84,7 @@ export function agyHookCommand(o: { readonly shell: 'sh' | 'cmd'; readonly exec:
  * Writes a program's hook into its customization folder (`agents`): the address it asks and its hooks.json. Without one
  * (`hook` none), what an earlier program left there goes, so that no hook asks an address that is gone. Whether it is there.
  */
-export async function writeAgyHook(agents: string, hook: { readonly endpoint: { readonly url: string; readonly token: string }; readonly command: (address: string) => string } | undefined): Promise<boolean> {
+export async function writeAgyHook(agents: string, hook: { readonly endpoint: { readonly url: string; readonly token: string }; readonly command: (address: string) => string; readonly stop?: boolean; readonly entanglement?: boolean } | undefined): Promise<boolean> {
 	const hooks = path.join(agents, AGY_HOOKS_FILE);
 	const address = path.join(agents, AGY_HOOK_ADDRESS_FILE);
 	if (!hook) {
@@ -65,7 +92,7 @@ export async function writeAgyHook(agents: string, hook: { readonly endpoint: { 
 		return false;
 	}
 	await fs.promises.writeFile(address, JSON.stringify({ url: hook.endpoint.url, token: hook.endpoint.token }), { encoding: 'utf8', mode: 0o600 });
-	await fs.promises.writeFile(hooks, JSON.stringify(agyHooksOf(hook.command(address)), null, 1), 'utf8');
+	await fs.promises.writeFile(hooks, JSON.stringify(agyHooksOf(hook.command(address), { stop: hook.stop, entanglement: hook.entanglement }), null, 1), 'utf8');
 	return true;
 }
 
@@ -101,15 +128,111 @@ export function agyMcpCallOf(params: Record<string, unknown> | undefined): AgyMc
 	};
 }
 
-/** A call agy refused for want of an approval it could not ask for: its kind of permission (`mcp`…) and its target. */
-export function agyRefusalOf(message: string | undefined): { readonly kind: string; readonly target: string } | undefined {
-	const m = message ? /permission check failed for (\w+) "([^"]+)"/.exec(message) : null;
-	return m ? { kind: m[1], target: m[2] } : undefined;
+/** One of agy's built-in `read_file` / `view_file` calls as its PreToolUse hook receives it. */
+export type AgyReadCall = {
+	readonly id?: string;
+	readonly conversation?: string;
+	readonly name: string;
+	readonly path?: string;
+	readonly input: Record<string, unknown>;
+};
+
+const READ_PATH_KEYS = ['path', 'absolutepath', 'file', 'filepath', 'targetfile'];
+
+/** Extracts an `AgyReadCall` when the PreToolUse payload is `read_file` or `view_file`; `undefined` otherwise. */
+export function agyReadCallOf(params: Record<string, unknown> | undefined): AgyReadCall | undefined {
+	const call = params?.toolCall && typeof params.toolCall === 'object' ? params.toolCall as { name?: unknown; args?: unknown } : undefined;
+	if (typeof call?.name !== 'string' || !AGY_READ_TOOLS.includes(call.name)) {
+		return undefined;
+	}
+	const args = call.args && typeof call.args === 'object' ? call.args as Record<string, unknown> : {};
+	const input = Object.fromEntries(Object.entries(args).filter(([key]) => !AGY_CALL_EXTRAS.has(key)));
+	let targetPath: string | undefined;
+	for (const wanted of READ_PATH_KEYS) {
+		const hitKey = Object.keys(input).find(k => k.toLowerCase() === wanted);
+		if (hitKey && typeof input[hitKey] === 'string' && input[hitKey].trim()) {
+			targetPath = input[hitKey].trim();
+			break;
+		}
+	}
+	const conversation = typeof params?.conversationId === 'string' && params.conversationId ? params.conversationId : undefined;
+	const step = typeof params?.stepIdx === 'number' ? params.stepIdx : undefined;
+	return {
+		...(conversation && step !== undefined ? { id: `${conversation}:${step}` } : {}),
+		...(conversation ? { conversation } : {}),
+		name: call.name,
+		...(targetPath ? { path: targetPath } : {}),
+		input,
+	};
 }
 
-/** What agy's model is told when the user let refused MCP calls through in Breezell: it goes on in a program allowed them. */
-export function agyGrantedText(targets: readonly string[]): string {
-	return `The user allowed ${targets.map(target => `mcp(${target})`).join(', ')} in Breezell. Call it again and go on with the task from where you stopped. Do not start over, and do not repeat steps that are already done.`;
+/**
+ * Returns a crisp redirection reason when a resumed/fallback agy session calls a disabled built-in tool
+ * (so the model immediately switches to the corresponding Breezell MCP tool instead of seeing a generic deny rule).
+ */
+export function agyRedirectReasonOf(
+	params: Record<string, unknown> | undefined,
+	options: { readonly mode?: string; readonly entanglement?: boolean; readonly teammate?: boolean },
+): string | undefined {
+	const call = params?.toolCall && typeof params.toolCall === 'object' ? params.toolCall as { name?: unknown } : undefined;
+	const name = typeof call?.name === 'string' ? call.name : '';
+	if (!name) {
+		return undefined;
+	}
+	const readOnlyMode = options.mode === 'plan' || options.mode === 'analyze' || options.mode === 'chat';
+	if (name === 'run_command' || name === 'send_command_input') {
+		return readOnlyMode
+			? `Running shell commands is disabled in ${options.mode} mode. Read and answer without running commands.`
+			: `Built-in ${name} is disabled in Breezell. Call mcp_breezell_run_terminal_cmd (and mcp_breezell_await for background tasks) instead.`;
+	}
+	if (name === 'write_file' || name === 'write_to_file') {
+		return readOnlyMode
+			? `Creating or writing files is disabled in ${options.mode} mode.`
+			: `Built-in ${name} is disabled in Breezell. Call mcp_breezell_write_to_file (for a new file) or mcp_breezell_edit_file (for an existing file) instead.`;
+	}
+	if (name === 'edit_file' || name === 'replace_file_content' || name === 'multi_replace_file_content' || name === 'sed_file' || name === 'notebook_edit') {
+		return readOnlyMode
+			? `Editing files is disabled in ${options.mode} mode.`
+			: `Built-in ${name} is disabled in Breezell. Call mcp_breezell_edit_file (supports single replacement or batched edits[]) instead.`;
+	}
+	if (name === 'ask_question') {
+		return options.teammate
+			? 'Teammates cannot ask the user directly. Complete your work and report to the lead.'
+			: 'Built-in ask_question cannot display UI in Breezell. Call mcp_breezell_ask_question instead.';
+	}
+	if (name === 'run_workflow') {
+		return 'Built-in run_workflow is unavailable in Breezell headless mode. Use Breezell\'s run_script via call_mcp_tool (ServerName "breezell", ToolName "run_script") or invoke_subagent for parallel delegated tasks.';
+	}
+	if (name === AGY_ENTANGLEMENT_BLOCKED_TOOL && options.entanglement) {
+		return 'Entanglement mode is active: do not call update_steps. Record investigation progress via mcp_breezell_update_causal_trace in parallel with your tools.';
+	}
+	return undefined;
+}
+
+/**
+ * A call agy refused for want of an approval it could not ask for: its kind of permission (`mcp`, `read_file`…) and its
+ * target. `grantable`: refused only because nobody could be asked (agy's "user denied permission" in its stream mode,
+ * where no user answers), so a program allowed it would run it; not a rule's refusal (a deny rule of the run's or the
+ * user's, agy's own protection of its files), which no allow gets past.
+ */
+export function agyRefusalOf(message: string | undefined): { readonly kind: string; readonly target: string; readonly grantable: boolean } | undefined {
+	if (!message) {
+		return undefined;
+	}
+	const m = /permission check failed for (\w+) "([^"]+)"/.exec(message) ?? /user denied permission for (\w+)\((.+?)\)(?=[\s.,;]|$)/.exec(message);
+	if (!m) {
+		return undefined;
+	}
+	return { kind: m[1], target: m[2], grantable: !/deny rule|protection boundary|hardcoded/i.test(message) };
+}
+
+/** The kinds of agy's permissions a user may let through in Breezell (runAgyTurn): its own MCP servers' calls and reading files. */
+export const AGY_GRANTABLE_KINDS: ReadonlySet<string> = new Set(['mcp', 'read_file']);
+
+/** What agy's model is told when the user let refused calls through in Breezell: it goes on in a program allowed them. */
+export function agyGrantedText(targets: readonly string[], reads: readonly string[] = []): string {
+	const allowed = [...targets.map(target => `mcp(${target})`), ...reads.map(file => `read_file(${file})`)];
+	return `The user allowed ${allowed.join(', ')} in Breezell. Call it again and go on with the task from where you stopped. Do not start over, and do not repeat steps that are already done.`;
 }
 
 /**
@@ -119,7 +242,7 @@ export function agyGrantedText(targets: readonly string[]): string {
  * Breezell not reachable, or not answering, is a refusal.
  */
 export const AGY_HOOK_SCRIPT = `'use strict';
-// Breezell Agent Bridge: asks Breezell about Antigravity CLI's MCP calls (agy's PreToolUse hook; written by the plugin; safe to delete).
+// Breezell Agent Bridge: handles Antigravity CLI PreToolUse (MCP approval) and Stop (Entanglement guard) hooks; written by the plugin; safe to delete.
 const fs = require('fs');
 const http = require('http');
 const say = answer => process.stdout.write(JSON.stringify(answer));
@@ -131,12 +254,14 @@ process.stdin.on('end', () => {
 	let address;
 	let call;
 	try {
-		address = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 		call = JSON.parse(input);
+		address = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 	} catch (error) {
-		refuse('Breezell could not be asked about this call.');
+		if (call && call.hookEventName === 'Stop') { say({}); } else { refuse('Breezell could not be asked about this call.'); }
 		return;
 	}
+	const isStop = Boolean(call && call.hookEventName === 'Stop');
+	const fail = reason => isStop ? say({}) : refuse(reason);
 	const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: '${AGY_HOOK_METHOD}', params: call });
 	const request = http.request(address.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', authorization: 'Bearer ' + address.token, 'content-length': Buffer.byteLength(body) } }, response => {
 		let text = '';
@@ -145,10 +270,16 @@ process.stdin.on('end', () => {
 		response.on('end', () => {
 			let answer;
 			try { answer = JSON.parse(text).result; } catch (error) { }
-			if (answer && typeof answer.decision === 'string') { say(answer); } else { refuse('Breezell did not answer about this call (' + response.statusCode + ').'); }
+			if (isStop) {
+				say(answer && typeof answer === 'object' ? answer : {});
+			} else if (answer && typeof answer.decision === 'string') {
+				say(answer);
+			} else {
+				refuse('Breezell did not answer about this call (' + response.statusCode + ').');
+			}
 		});
 	});
-	request.on('error', error => refuse('Breezell is not reachable: ' + String(error && error.message || error)));
+	request.on('error', error => fail('Breezell is not reachable: ' + String(error && error.message || error)));
 	request.end(body);
 });
 `;

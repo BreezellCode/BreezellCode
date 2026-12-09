@@ -6,7 +6,8 @@
  *
  * A small file a tile in the plugin's own folder. What it keeps is what the tile's page shows (the account's email,
  * plan and usage, the program's place and version, the models): never a credential. A read never waits (a few
- * hundred bytes, read at once); a write is written beside and moved into place, so a window never reads half of one.
+ * hundred bytes, read at once); a write is written beside and moved into place, so a window never reads half of one,
+ * and windows write one at a time (a lock file beside it), so none loses what another wrote meanwhile.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -49,10 +50,32 @@ export class CheckCache {
 		return this.fresh(this.read().checks?.[window], maxAgeMs) as SharedCheck<C> | undefined;
 	}
 
+	/**
+	 * Last recorded check from a previous extension host or another window (`found.pid !== this.pid`), used to keep
+	 * previously signed-in models registered when a window starts while the user's proxy/network is temporarily offline.
+	 */
+	anyCheck<C>(window: string, maxAgeMs = 7 * 24 * 60 * 60_000): SharedCheck<C> | undefined {
+		const found = this.read().checks?.[window];
+		const age = found && typeof found.at === 'number' ? this.clock() - found.at : Number.POSITIVE_INFINITY;
+		return found && found.pid !== this.pid && age >= 0 && age < maxAgeMs ? found as SharedCheck<C> : undefined;
+	}
+
 	/** Another window's reading of an install's usage limits, at most `maxAgeMs` old, and how old. */
 	limits(install: string, maxAgeMs: number): { readonly ageMs: number; readonly lines: UsageLine[] } | undefined {
 		const found = this.fresh(this.read().limits?.[install], maxAgeMs);
 		return found && Array.isArray(found.lines) ? { ageMs: this.clock() - found.at, lines: found.lines } : undefined;
+	}
+
+	/**
+	 * Cached usage limits on disk from a previous extension host or another window (`found.pid !== this.pid`),
+	 * used to pre-hydrate the Agent panel & status bar at 0ms while `refreshLimits` revalidates in the background.
+	 */
+	anyLimits(install: string, maxAgeMs = 24 * 60 * 60_000): { readonly at: number; readonly ageMs: number; readonly lines: UsageLine[] } | undefined {
+		const found = this.read().limits?.[install];
+		const age = found && typeof found.at === 'number' ? this.clock() - found.at : Number.POSITIVE_INFINITY;
+		return found && found.pid !== this.pid && Array.isArray(found.lines) && found.lines.length > 0 && age >= 0 && age < maxAgeMs
+			? { at: found.at, ageMs: age, lines: found.lines }
+			: undefined;
 	}
 
 	/** The models another window was offered by this install (of this version), whenever it was. */
@@ -97,15 +120,54 @@ export class CheckCache {
 		}
 	}
 
-	/** One write at a time from this window; read again just before, so another window's entries stay. */
+	/**
+	 * One write at a time from this window, and across windows one at a time too: under a lock file beside it, the file
+	 * is read again and only what changed is put in, so another window's entries stay. A lock held too long is taken
+	 * for one a window left behind (closed in the middle of a write); waited for too long, the write goes on without it.
+	 */
 	private update(change: (file: TileFile) => void): void {
 		this.writing = this.writing.then(async () => {
-			const file = this.read();
-			change(file);
-			const temp = `${this.file}.${this.pid}.tmp`;
 			await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
-			await fs.promises.writeFile(temp, JSON.stringify(file), 'utf8');
-			await fs.promises.rename(temp, this.file);
+			const lock = `${this.file}.lock`;
+			const locked = await takeLock(lock);
+			try {
+				const file = this.read();
+				change(file);
+				const temp = `${this.file}.${this.pid}.tmp`;
+				await fs.promises.writeFile(temp, JSON.stringify(file), 'utf8');
+				await fs.promises.rename(temp, this.file);
+			} finally {
+				if (locked) {
+					await fs.promises.unlink(lock).catch(() => undefined);
+				}
+			}
 		}).catch(() => undefined);
+	}
+}
+
+/** A lock file older than this is one a window left behind. */
+const LOCK_STALE_MS = 5_000;
+/** How long a write waits for other windows' (each takes a few milliseconds; a few windows may be waited for). */
+const LOCK_WAIT_MS = 2_000;
+
+/** Whether the lock file was made here: false when another window held it all the time a write waits. */
+async function takeLock(lock: string): Promise<boolean> {
+	const deadline = Date.now() + LOCK_WAIT_MS;
+	for (let wait = 2; ; wait = Math.min(wait * 2, 50)) {
+		const made = await fs.promises.open(lock, 'wx').catch(() => undefined);
+		if (made) {
+			await made.close().catch(() => undefined);
+			return true;
+		}
+		// There already (or being removed, which Windows tells the same way): waited for, unless left behind.
+		const stat = await fs.promises.stat(lock).catch(() => undefined);
+		if (Date.now() >= deadline) {
+			return false;
+		}
+		if (stat && Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+			await fs.promises.unlink(lock).catch(() => undefined);
+		} else {
+			await new Promise(resolve => setTimeout(resolve, wait));
+		}
 	}
 }
