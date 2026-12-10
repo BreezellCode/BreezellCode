@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4
+
+- The package now states the Breezell versions it runs on (all of them), which Breezell 1.4.743 and later check before installing or updating it.
+- Built with the current plugin kit (its typings and packing tool). Nothing else changes.
+
 ## 1.0.3
 
 - Two tools for Breezell's agent (`agent.tools`, "Agent tool registration"): `pin_note` pins a note in this window (Chat, Agent and Entanglement modes), `list_notes` reads the pinned notes back (every mode). The notes are listed under the conversations, with **Unpin**.

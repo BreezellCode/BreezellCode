@@ -65,6 +65,24 @@
 	},
 	"versions": [
 		{
+			"version": "1.0.4",
+			"path": "packages/breezell.chat-mirror/1.0.4/breezell.chat-mirror-1.0.4.vsix",
+			"sha256": "37d409a26373798b9437e092b4bbc8800a2cd19c8b041eaf8be5d5e865016aa5",
+			"size": 51879,
+			"apiVersion": 1,
+			"permissions": [
+				"chat.read",
+				"chat.send",
+				"chat.approve",
+				"models.select",
+				"agent.tools"
+			],
+			"breezellVersions": [
+				"all"
+			],
+			"publishedAt": "2026-12-10T09:58:13.823Z"
+		},
+		{
 			"version": "1.0.3",
 			"path": "packages/breezell.chat-mirror/1.0.3/breezell.chat-mirror-1.0.3.vsix",
 			"sha256": "7a680297d2d541e67cac29dcad63f98ca7c6367bbce5043c96705ae45735d1a3",

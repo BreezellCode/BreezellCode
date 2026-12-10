@@ -59,6 +59,26 @@
 	},
 	"versions": [
 		{
+			"version": "1.0.2",
+			"path": "packages/breezell.island/1.0.2/breezell.island-1.0.2.vsix",
+			"sha256": "02afad9c7b2d0185050a665ce6d8367fed1a11138f2c5b5fe3c3dedc1678a18f",
+			"size": 124261,
+			"apiVersion": 1,
+			"permissions": [
+				"ui.modify",
+				"ui.contribute",
+				"activity.read"
+			],
+			"optionalPermissions": [
+				"ui.overlay",
+				"chat.read"
+			],
+			"breezellVersions": [
+				">=1.4.53"
+			],
+			"publishedAt": "2026-12-10T09:59:23.034Z"
+		},
+		{
 			"version": "1.0.1",
 			"path": "packages/breezell.island/1.0.1/breezell.island-1.0.1.vsix",
 			"sha256": "193f9867a0ea30f9f8feaa8606f21d2caaea978c7a395aa91bdf65106e394f0f",

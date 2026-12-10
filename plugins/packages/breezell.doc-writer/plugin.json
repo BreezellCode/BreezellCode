@@ -54,6 +54,20 @@
 	},
 	"versions": [
 		{
+			"version": "1.0.6",
+			"path": "packages/breezell.doc-writer/1.0.6/breezell.doc-writer-1.0.6.vsix",
+			"sha256": "b732b06eaccb5773c9e6229089ac0e51e07ea926900da2462631fa63235fa143",
+			"size": 31228,
+			"apiVersion": 1,
+			"permissions": [
+				"models.request"
+			],
+			"breezellVersions": [
+				"all"
+			],
+			"publishedAt": "2026-12-10T09:58:39.624Z"
+		},
+		{
 			"version": "1.0.5",
 			"path": "packages/breezell.doc-writer/1.0.5/breezell.doc-writer-1.0.5.vsix",
 			"sha256": "de43b46f0ff29639c642fd6194448d05ad6608c3ec7db4e8a5f488d26e83768b",

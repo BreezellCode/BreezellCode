@@ -59,6 +59,18 @@
 	},
 	"versions": [
 		{
+			"version": "1.1.1",
+			"path": "packages/breezell.gpt-tune/1.1.1/breezell.gpt-tune-1.1.1.vsix",
+			"sha256": "16389c535d5b1333f6708b1a350400e72be2bef7818aad997f002279b8507621",
+			"size": 47112,
+			"apiVersion": 1,
+			"permissions": [],
+			"breezellVersions": [
+				">=1.4.64"
+			],
+			"publishedAt": "2026-12-10T10:00:45.108Z"
+		},
+		{
 			"version": "1.1.0",
 			"path": "packages/breezell.gpt-tune/1.1.0/breezell.gpt-tune-1.1.0.vsix",
 			"sha256": "9f7fc3e1809f5734eda083856e39fc581e9977ffb6d06b70ae92f1b657220e08",

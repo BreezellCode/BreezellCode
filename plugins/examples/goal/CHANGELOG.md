@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2
+
+- The package now states the Breezell versions it runs on (all of them), which Breezell 1.4.743 and later check before installing or updating it.
+- Built with the current plugin kit (its typings and packing tool). Nothing else changes.
+
 ## 1.1.1
 
 When the AI hands work to a subagent and its turn ends while the subagent is still working, the goal now waits for the subagent's report and the turn that report starts before it checks, instead of judging work that is not done yet. The strip says how many subagents it is waiting for. This needs a Breezell newer than 1.4.56.

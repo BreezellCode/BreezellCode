@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.7
+
+- Built with the current plugin kit (its typings and packing tool). Nothing else changes.
+
 ## 1.2.6
 
 - Antigravity CLI: Breezell's context panel shows what an agy conversation's context holds, as agy itself counts it: its system prompt, its tools (Breezell's among them), rules, skills, MCP tools and subagents, as for Claude Code. With Breezell 1.4.743 or later, the rules agy carries in the conversation are no longer counted twice.

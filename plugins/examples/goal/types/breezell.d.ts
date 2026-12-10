@@ -209,6 +209,490 @@ declare module 'vscode' {
 		export namespace ui {
 			/** One of this plugin's surfaces opened, or was already open when the plugin started listening. */
 			export const onDidOpenSurface: Event<PluginSurface>;
+			/**
+			 * `ui.contribute`: how one of the plugin's tiles in `contributes.breezell.ui.signIns` stands now,
+			 * shown on Box › Models › Sign in while its switch is on. `undefined` forgets what was said.
+			 * Text is shown as one plain line each. What was said goes when the extension host stops.
+			 * Breezell newer than 1.4.64.
+			 */
+			export function setSignInStatus(tileId: string, status: SignInStatus | undefined): Thenable<void>;
+			/**
+			 * `ui.contribute`: what the blocks of one of the plugin's spaces (`contributes.breezell.ui.spaces`)
+			 * show now, by the names in their `state`: a text for a text block, rows for a rows block, bars
+			 * for a meters block, items for a list. Merged into what was sent before; `null` takes a name's
+			 * content away. What does not fit its block is left out and logged. What was sent goes when the
+			 * extension host stops. Breezell newer than 1.4.691.
+			 */
+			export function setState(spaceId: string, values: { readonly [name: string]: SpaceState | null }): Thenable<void>;
+		}
+
+		/**
+		 * `chat.agent`: answer the conversations whose model is one of the plugin's own. The tile in
+		 * `contributes.breezell.ui.signIns` declares `"agent": true`; the models listed with `setModels`
+		 * go in the chat model picker under it. A turn of such a conversation is not sent to a model by
+		 * Breezell: `runTurn` gets the user's message and writes the reply through `reply`. Breezell newer
+		 * than 1.4.64.
+		 */
+		export namespace agents {
+			/** The plugin answers its tile's conversations. The user is asked for chat.agent the first time. */
+			export function register(tileId: string, agent: Agent): Disposable;
+			/** The models it answers with now: they replace the ones listed before. */
+			export function setModels(tileId: string, models: readonly AgentModel[]): Thenable<void>;
+			/**
+			 * One of the agent's own conversations (one session) into Breezell: into the window that has
+			 * its folder open, as a conversation on the agent's model that goes on in that session. The same
+			 * session again adds only the messages after the last record the conversation shows: the newest
+			 * imported, or the `entry` a turn there returned. A conversation the user deleted stays deleted.
+			 */
+			export function importConversation(tileId: string, conversation: AgentConversation): Thenable<AgentImportStatus>;
+			/**
+			 * Conversations of the plugin's agents that the user deleted in Breezell, with their sessions: the
+			 * plugin may remove its own copies, as its own settings say (only Breezell's copy is gone otherwise).
+			 */
+			export const onDidDeleteConversations: Event<AgentDeletedConversations>;
+		}
+
+		export interface AgentDeletedConversations {
+			readonly tileId: string;
+			/** `folder`: the folder (a URI as text) the conversation belonged to, when known. */
+			readonly conversations: readonly { readonly session: string; readonly folder?: string }[];
+		}
+
+		/**
+		 * `created`: a new conversation; `updated`: it got the session's newer messages; `unchanged`: nothing new
+		 * (or no record to go on from); `deleted`: the user deleted it; `busy`: it runs a turn now, try later;
+		 * `elsewhere`: this window does not have its folder open.
+		 */
+		export type AgentImportStatus = 'created' | 'updated' | 'unchanged' | 'deleted' | 'busy' | 'elsewhere';
+
+		export interface AgentConversation {
+			readonly session: string;
+			/** The folder it was in, a URI as text, as Breezell names the window's folders. */
+			readonly folder: string;
+			readonly title?: string;
+			/** One of the listed model ids; the first listed otherwise. */
+			readonly model?: string;
+			/** Oldest first, at most the newest 2000. `entry` is the id of the agent's record each comes from. */
+			readonly messages: readonly AgentConversationMessage[];
+		}
+
+		export type AgentConversationMessage =
+			| { readonly entry: string; readonly role: 'user'; readonly text: string; readonly at?: number }
+			| { readonly entry: string; readonly role: 'assistant'; readonly text: string; readonly reasoning?: string; readonly at?: number }
+			| { readonly entry: string; readonly role: 'tool'; readonly id: string; readonly name: string; readonly title?: string; readonly input?: Record<string, unknown>; readonly status: 'done' | 'error'; readonly output?: string; readonly view?: AgentToolView; readonly at?: number;
+				/** A subagent call's subagent (`view.kind` 'subagent'), as the agent kept it: its task first, then its messages (Breezell gives it its own page). */
+				readonly subagent?: { readonly messages: readonly AgentConversationMessage[] } };
+
+		export interface AgentModel {
+			/** Letters, digits and `._:@+-[]`, at most 120 characters. */
+			readonly id: string;
+			/** At most 60 characters. */
+			readonly title: string;
+			readonly description?: string;
+			/** Whose model it is, when it is one Breezell knows ('claude', and in a Breezell newer than 1.4.68 'gemini' and 'openai'): the picker shows Breezell's own icon of its maker. */
+			readonly family?: 'claude' | 'gemini' | 'openai';
+			/** The effort levels it takes: the model menu offers them, and a turn says the one picked (`AgentTurn.effort`). */
+			readonly efforts?: readonly ('low' | 'medium' | 'high' | 'xhigh' | 'max')[];
+			/** Its agent compresses its context when asked (AgentTurn.compact): Manual compress asks it, not Breezell's own summary (Breezell newer than 1.4.65). */
+			readonly compacts?: boolean;
+		}
+
+		export interface AgentAttachment {
+			readonly name: string;
+			/** `document`: a PDF. */
+			readonly kind: 'file' | 'folder' | 'image' | 'document' | 'other';
+			/** Where it is on this computer, for a file or a folder (a code selection's file too). */
+			readonly path?: string;
+			/** A code selection's lines, first and last. */
+			readonly lines?: readonly [number, number];
+			/**
+			 * What Breezell's own model is given of it, when a path is not enough: a code selection's lines, problems, console or
+			 * terminal output, a quoted message, a skill and the like. Give it to the agent with the message.
+			 */
+			readonly text?: string;
+			/** A picture's or a PDF's bytes (base64, no `data:` prefix), pasted ones included: give them to the agent as an image or a document. */
+			readonly data?: { readonly mimeType: string; readonly base64: string };
+		}
+
+		/** A turn of a conversation whose model is one of the plugin's. */
+		export interface AgentTurn {
+			readonly conversationId: string;
+			/** The id of the model picked, one of those listed. */
+			readonly model: string;
+			/** What the user wrote. */
+			readonly text: string;
+			readonly attachments: readonly AgentAttachment[];
+			/** The conversation's folders (URIs as text), the one it works in first. */
+			readonly folders: readonly string[];
+			/** What the plugin said of its session (`reply.session` or `session` in its result) in this conversation's last turn. */
+			readonly session?: string;
+			/** The effort level the user picked for this model, one of its `efforts`; none when the user picked none. */
+			readonly effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+			/**
+			 * The conversation's messages the agent has not seen, oldest first: those another model answered
+			 * since its last turn, or all of them when there is no `session` to go on with (none yet, or the
+			 * conversation was rewound or edited since). Tool calls are notes such as `[Breezell used read_file: a.ts (done)]`.
+			 */
+			readonly history?: readonly AgentHistoryEntry[];
+			/**
+			 * What Breezell remembers that bears on this message (its memories, as Breezell's own model gets them),
+			 * for the agent's prompt. Absent when none were found, and when the turn goes on (`continuing`).
+			 */
+			readonly memories?: string;
+			/**
+			 * The turn goes on in `session` after the agent's model request failed (`after`: that error), as Breezell
+			 * sends its own requests again (its waits and count, its countdown): continue from where it stopped.
+			 * `text` is the message it was answering, which the session has already; there are no attachments.
+			 */
+			readonly continuing?: { readonly after: string };
+			/**
+			 * Breezell's notices for the agent with this message: how commands it ran in Breezell's terminal
+			 * (`run_terminal_cmd`) ended in the background. A turn Breezell starts for them alone has an empty `text`.
+			 */
+			readonly notices?: readonly string[];
+			/**
+			 * The user's rules in Breezell for this conversation's project (its own rules file, else the global ones, and the
+			 * plugins' rules for this model). Without `session`: give them to the new session once, where it keeps its
+			 * standing instructions. With `session`: they changed since the session got them (`''`: removed); tell it once.
+			 * Absent when there is nothing new to tell. Breezell newer than 1.4.65.
+			 */
+			readonly rules?: string;
+			/**
+			 * The chat mode the user picked (Breezell newer than 1.4.65). `agent` (or absent): the agent may change files and
+			 * run commands. `plan`: it reads and plans and changes nothing; give its plan to `callBreezellTool('update_plan',
+			 * { title, markdown, plan: [{ step }] })` and it shows as Breezell's plan card, whose Execute starts an `agent` turn
+			 * that asks for it to be carried out. `analyze`: it reads and answers. `chat`: it answers. Breezell's tools for
+			 * changes and commands are listed and run in `agent` only: turn the agent's own off in the other modes.
+			 */
+			readonly mode?: 'agent' | 'plan' | 'analyze' | 'chat';
+			/**
+			 * A mode a Breezell plugin added that the user picked for this conversation (Breezell newer than 1.4.697): its
+			 * `instructions` are what Breezell's own model is told while it is picked, and `mode` is the mode it stands on
+			 * (its tools and limits are that mode's, as above). It comes with every turn while the conversation is in it, and
+			 * is absent once it is not: tell the agent's session the instructions as the mode it works in, once, and again
+			 * only when they changed (or the mode ended) since it was told.
+			 */
+			readonly pluginMode?: AgentPluginMode;
+			/**
+			 * The user chose Manual compress (Breezell newer than 1.4.65): compress the agent's context in `session` now, as
+			 * it compresses its own. `text` is empty; say how it went with `reply.compaction`.
+			 */
+			readonly compact?: true;
+			/**
+			 * The user's auto-approve settings for the agent's own calls, which Breezell never sees before they run
+			 * (Breezell newer than 1.4.68). `mcp`: "MCP tools", for the MCP servers the agent has of its own. An agent that
+			 * cannot ask the user lets those run only when this says so; absent (an older Breezell): it does not.
+			 */
+			readonly autoApprove?: { readonly mcp: boolean };
+			/**
+			 * The conversation is a teammate in one of Breezell's Teams (Breezell newer than 1.4.694): it works on its part of
+			 * the lead's task, and its last reply is its report to the lead. Turn the agent's own subagents and its questions
+			 * to the user off in such a turn, as Breezell's own teammates have none: only the lead talks to the user. Breezell
+			 * offers no `ask_question` then, refuses the agent's own questions, and shows a subagent's calls as the teammate's.
+			 */
+			readonly teammate?: true;
+			/**
+			 * The user's Stop ends only this conversation's turn, not its subagents (Box ▸ Feature options ▸ Subagents, off by
+			 * default; Breezell newer than 1.4.699): start the agent's subagents in the background where it can, and when Stop
+			 * comes with some at work, Breezell asks `handOver(conversationId, 'stop')` first.
+			 */
+			readonly keepSubagentsOnStop?: true;
+			/**
+			 * One request of Breezell's own (a title, a memory, a commit message), no message of a conversation (Breezell newer
+			 * than 1.4.6991): nothing goes on from it, so keep no session of it and no program for it. `textOnly`: it is answered
+			 * from `text` alone; turn the agent's tools, project instructions, hooks and MCP servers off where it can.
+			 */
+			readonly once?: { readonly textOnly?: true };
+		}
+
+		/** A Breezell plugin's mode a turn is in (AgentTurn.pluginMode). */
+		export interface AgentPluginMode {
+			/** The mode's id in its plugin's package.json. */
+			readonly id: string;
+			/** The name of the plugin that added it. */
+			readonly plugin: string;
+			readonly title: string;
+			/** What the mode asks while it is picked. */
+			readonly instructions: string;
+		}
+
+		export interface AgentHistoryEntry {
+			readonly role: 'user' | 'assistant';
+			readonly text: string;
+		}
+
+		/** A tool call of the agent's own: tell it `running`, then `done` or `error`, under the same id. */
+		export interface AgentToolEvent {
+			readonly id: string;
+			readonly name: string;
+			/** One line saying what it does, such as the file or the command. */
+			readonly title?: string;
+			readonly input?: Record<string, unknown>;
+			/** `running` again tells how it goes (a subagent's step). */
+			readonly status: 'running' | 'done' | 'error';
+			readonly output?: string;
+			/** What it is, so Breezell draws it as its own tool of that kind; without one it shows under its own name. */
+			readonly view?: AgentToolView;
+			/** The id of the subagent call (`view.kind: 'subagent'`) this one is part of. */
+			readonly parent?: string;
+		}
+
+		/**
+		 * A tool call as Breezell draws its own: a file read, an edit (what it replaced, for its diff), a new
+		 * file, a command and what it printed, a text search, the files a pattern found, a folder listed, a page
+		 * fetched, a web search, the agent's to-do list, a subagent (its task, the step it is on, and its report
+		 * when done). A file is drawn as Breezell's own only with its `uri` (as Breezell opens it: a `file:` or
+		 * `vscode-remote:` URI); `path` is the agent's name of it. The agent's own file changes are its own: Breezell
+		 * shows them, and never reviews, keeps or undoes them as it does its own edits; changes made with Breezell's
+		 * edit tools (`callBreezellTool('edit_file')`) are reviewed, kept and undone as Breezell's own.
+		 */
+		export type AgentToolView =
+			| { readonly kind: 'read'; readonly path: string; readonly uri?: string; readonly startLine?: number; readonly endLine?: number; readonly totalLines?: number }
+			| { readonly kind: 'edit'; readonly path: string; readonly uri?: string; readonly edits?: readonly AgentToolEdit[] }
+			| { readonly kind: 'create'; readonly path: string; readonly uri?: string; readonly content?: string }
+			| { readonly kind: 'command'; readonly command: string; readonly description?: string; readonly background?: boolean; readonly output?: string }
+			/** A script of Breezell's own tool calls (`callBreezellTool('run_script', …)`): its source, and what it is for (Breezell newer than 1.4.6991). */
+			| { readonly kind: 'script'; readonly script: string; readonly description?: string }
+			| { readonly kind: 'search'; readonly query: string; readonly path?: string }
+			| { readonly kind: 'files'; readonly pattern: string; readonly files?: readonly string[] }
+			| { readonly kind: 'list'; readonly path: string; readonly uri?: string }
+			| { readonly kind: 'fetch'; readonly url: string }
+			| { readonly kind: 'webSearch'; readonly query: string }
+			| { readonly kind: 'todos'; readonly items: readonly { readonly text: string; readonly status: 'pending' | 'in_progress' | 'completed' }[] }
+			| { readonly kind: 'subagent'; readonly description: string; readonly prompt?: string; readonly agentType?: string; readonly step?: string; readonly report?: string; readonly background?: boolean; readonly stopped?: boolean; /** The model it runs on: one of the agent's models (AgentModel.id). */ readonly model?: string }
+			/** A lookup in Breezell's memories (`callBreezellTool('memories_recall', …)`): `resultType` and `count` as its result said them. */
+			| { readonly kind: 'memories'; readonly query?: string; readonly ids?: readonly string[]; readonly resultType?: 'search' | 'list' | 'open' | 'l0_index'; readonly count?: number }
+			/** A tool of one of the user's MCP servers in Breezell (AgentBreezellTool.mcpServer, mcpTool): drawn as Breezell's MCP row of that server (Breezell newer than 1.4.65). */
+			| { readonly kind: 'mcp'; readonly server: string; readonly tool: string };
+
+		/** One of Breezell's tools an agent may call through its plugin: its name and its parameters (a JSON schema). */
+		export interface AgentBreezellTool {
+			readonly name: string;
+			readonly inputSchema: { readonly type: 'object'; readonly properties: { readonly [key: string]: unknown }; readonly required: readonly string[] };
+			/** `run_terminal_cmd`: the system and shell Breezell's terminal runs its commands in ("windows | PowerShell"); tell the agent. */
+			readonly shell?: string;
+			/**
+			 * A tool of one of the user's MCP servers in Breezell (Breezell newer than 1.4.65): its server, its own name and
+			 * what the server says it does. Offer it to the agent under a name of your own; call it with this `name`, and
+			 * Breezell runs it with its own connection to the server. Its tool events take `view: { kind: 'mcp', server, tool }`.
+			 */
+			readonly mcpServer?: string;
+			readonly mcpTool?: string;
+			/** What it does: an MCP server's tool, and one of Breezell's made for the turn's mode (`browser`, `db`: what each `command` takes). */
+			readonly description?: string;
+			/**
+			 * Load it at the agent's start, not behind a tool search of its own (Breezell newer than 1.4.697): the rules
+			 * Breezell gives the agent ask for it (`memories_recall` while the user's memory boost is on).
+			 */
+			readonly loadAtStart?: true;
+		}
+
+		/** What a call of one of Breezell's tools returned: the text for the agent's model; for its row the kind and count. */
+		export interface AgentBreezellToolResult {
+			readonly text: string;
+			readonly isError?: boolean;
+			readonly resultType?: string;
+			readonly count?: number;
+			/** `ask_question`: what the user picked for each question (the options' labels, or their own words); empty: skipped (Breezell newer than 1.4.65). */
+			readonly answers?: readonly { readonly question_id: string; readonly selected: readonly string[] }[];
+			/** Pictures for the agent's model beside the text (`browser` screenshot), base64 (Breezell newer than 1.4.6991). */
+			readonly images?: readonly { readonly mediaType: string; readonly data: string }[];
+		}
+
+		/** One replacement in a file, as Breezell's edit card draws it. */
+		export interface AgentToolEdit {
+			readonly oldString: string;
+			readonly newString: string;
+			readonly replaceAll?: boolean;
+		}
+
+		/** Asking before one of the agent's tool calls runs (the call told as `running` first, under `toolId`). */
+		export interface AgentApprovalRequest {
+			readonly toolId: string;
+			readonly name: string;
+			readonly title?: string;
+			readonly input?: Record<string, unknown>;
+			/** Which of the user's auto-approve settings decides it: file changes, commands, or the rest. */
+			readonly kind: 'edit' | 'command' | 'other';
+			readonly reason?: string;
+			/** What the call is, as for AgentToolEvent.view: the card shows it as Breezell's own (a diff, a command). */
+			readonly view?: AgentToolView;
+		}
+
+		/** The agent compressing its context (AgentReply.compaction). */
+		export interface AgentCompaction {
+			readonly phase: 'started' | 'done' | 'failed';
+			/** `manual`: asked with AgentTurn.compact; `auto`: the agent's own, its context full. */
+			readonly trigger: 'manual' | 'auto';
+			readonly preTokens?: number;
+			readonly postTokens?: number;
+		}
+
+		/** What an agent's model requests used (AgentReply.usage). */
+		/**
+		 * What the context holds besides the conversation, in tokens, as the agent counts it (Breezell newer than 1.4.697):
+		 * its system prompt, its tools (Breezell's among them), its rules files, skills, MCP tools and their instructions,
+		 * and its subagents' definitions. Breezell's context panel shows them; the rest of `tokens` is the conversation.
+		 */
+		export interface AgentContextParts {
+			readonly systemPrompt?: number;
+			readonly tools?: number;
+			readonly rules?: number;
+			readonly skills?: number;
+			readonly mcp?: number;
+			readonly subagents?: number;
+		}
+
+		export interface AgentUsage {
+			/**
+			 * `rulesInConversation` (Breezell newer than 1.4.741): Breezell's own rules reach the agent in the conversation
+			 * rather than in its system prompt (Antigravity CLI), so the context panel takes them out of the conversation
+			 * instead of the system prompt.
+			 */
+			readonly context?: { readonly tokens: number; readonly window?: number; readonly parts?: AgentContextParts; readonly rulesInConversation?: boolean };
+			readonly models: readonly { readonly model: string; readonly inputTokens: number; readonly outputTokens: number; readonly cacheReadTokens: number; readonly cacheWriteTokens: number }[];
+		}
+
+		export interface AgentReply {
+			/** More of the reply; `parent`: the subagent call whose words they are. */
+			text(text: string, parent?: string): void;
+			/** More of its reasoning; `parent` as for text. */
+			reasoning(text: string, parent?: string): void;
+			/**
+			 * How far a thought whose text the model keeps hidden has gone (its estimated tokens, the total so far):
+			 * Breezell shows it thinks, for how long, and how much. Not for a thought whose text you give with reasoning,
+			 * except one begun with thinkingStarted, whose size may come before its text.
+			 */
+			thinking(tokens: number): void;
+			/**
+			 * Its model began a request whose thought the agent tells only after (Breezell newer than 1.4.68): Breezell
+			 * shows it thinking from now until its words or a call come. That thought stays, with its time, when its text
+			 * (reasoning) or its size (thinking) comes before the next call or the turn's end; otherwise there was none.
+			 */
+			thinkingStarted?(): void;
+			tool(tool: AgentToolEvent): void;
+			/** The agent's own session: the next turn of the conversation gets it as `AgentTurn.session`. */
+			session(id: string): void;
+			/**
+			 * The agent's model request failed and it sends it again by itself in `delayMs` (attempt `attempt` of
+			 * `maxAttempts`; `error`: its kind of failure): Breezell shows its reconnecting countdown until the agent
+			 * goes on (its next event).
+			 */
+			retrying?(retry: { readonly attempt: number; readonly maxAttempts: number; readonly delayMs: number; readonly error?: string }): void;
+			/**
+			 * What the agent's model requests used (Breezell newer than 1.4.65), once or more a turn: `context`, how much of
+			 * its model's context its conversation now takes (its last request's input, cached parts too) and that model's
+			 * window, for the chat's context ring; `models`, the tokens used since it last said this, per model, for Box ›
+			 * Usage and the reply's token count.
+			 */
+			usage?(usage: AgentUsage): void;
+			/**
+			 * The agent compresses its context (Breezell newer than 1.4.65): when the turn has `compact` (the user chose
+			 * Manual compress), or by itself when its context fills up. Say `started`, then `done` with its size before and
+			 * after, or `failed`: Breezell shows that it compresses and the context ring its new size.
+			 */
+			compaction?(compaction: AgentCompaction): void;
+			/**
+			 * Breezell's own tools the agent may call in this turn (now: `memories_recall`, the user's memories as Breezell's own model looks them up;
+			 * `run_terminal_cmd`, a command in Breezell's terminal; `await`, waiting on one in the background; `edit_file` and `write_to_file`,
+			 * changes through Breezell's editor that the user reviews as Breezell's own; `run_script`, a script of Breezell's read, search and edit calls, whose
+			 * changes are reviewed the same way (Breezell newer than 1.4.6991; ask with `kind: 'edit'` unless its source names no tool that writes); and, in every mode, its language tools, read-only, on its
+			 * language servers: `read_lint_errors`, `find_symbol`, `breezell_lsp_find_definition`, `breezell_lsp_find_references`,
+			 * `breezell_lsp_call_hierarchy`, `breezell_lsp_hover`); and those Breezell's own model has in the mode
+			 * (`delete_file_or_folder`, `rename_file_or_folder`, `update_memory`, `find_setting`, `list_user_terminals`,
+			 * `read_user_terminal`, `browser`, `db`: Breezell newer than 1.4.6991; Breezell asks the user itself where its settings
+			 * say so, so do not ask for them). Offer them to the agent, and run its calls with callBreezellTool.
+			 */
+			breezellTools?(): Thenable<readonly AgentBreezellTool[]>;
+			/**
+			 * Runs one of them for this conversation; a failure is its result (`isError`), not a thrown error. `toolUseId`:
+			 * the agent's own id of the call (its tool event's `id`), so its row shows what Breezell ran (a command's terminal, a change's review step).
+			 */
+			callBreezellTool?(name: string, input: Record<string, unknown>, toolUseId?: string): Thenable<AgentBreezellToolResult>;
+			/** Shows Breezell's approval card unless the user's auto-approve settings allow it; false when refused or the turn stopped. */
+			approve(request: AgentApprovalRequest): Thenable<boolean>;
+		}
+
+		/**
+		 * How a turn ended. `apiError`: the error came from the agent's model request, of this kind (rate_limit,
+		 * overloaded, server_error, unknown for a dropped connection, stalled, or a kind a new attempt cannot get
+		 * past, such as billing_error): Breezell then sends the turn on in its `session` (AgentTurn.continuing)
+		 * when its own rules would send such a request of its own again.
+		 */
+		export interface AgentTurnResult {
+			readonly session?: string;
+			readonly error?: string;
+			readonly entry?: string;
+			readonly apiError?: string;
+			/**
+			 * A turn ended for a new message (Agent.handOver): its subagent calls (their AgentToolEvent ids) that go on
+			 * working. The conversation's next turn tells their steps and their ends (Breezell newer than 1.4.697).
+			 */
+			readonly working?: readonly string[];
+		}
+
+		export interface Agent {
+			/**
+			 * Answers a turn; `token` is cancelled when the user stops it. Throwing, or `error`, shows the error
+			 * in the conversation after what was written; `session` is kept either way. `entry`: the id of the
+			 * last record of the agent's own this turn made, so that importing the session later
+			 * (importConversation) adds only what came after it.
+			 */
+			runTurn(turn: AgentTurn, reply: AgentReply, token: CancellationToken): Thenable<AgentTurnResult | void>;
+			/**
+			 * Stops one subagent of the turn running in `conversationId` (`toolId`: its call, the AgentToolEvent with
+			 * `view.kind` 'subagent'); the turn goes on. False, or none: it cannot, and the user is told to stop the turn.
+			 */
+			stopSubagent?(conversationId: string, toolId: string): boolean | Thenable<boolean>;
+			/**
+			 * The user sent a new message while the turn running in `conversationId` has subagents at work (Breezell newer
+			 * than 1.4.697). A new message is not a Stop: end the turn without stopping them, and resolve its runTurn with
+			 * `working` (their calls' ids); the next turn, the new message's, goes on with them. False, or none: it cannot,
+			 * and the turn is stopped (its token), as before. `reason` 'stop' (Breezell newer than 1.4.699, with
+			 * AgentTurn.keepSubagentsOnStop): the user's Stop: the same, and the agent's own model does not answer by itself
+			 * until the conversation's next turn.
+			 */
+			handOver?(conversationId: string, reason?: 'message' | 'stop'): boolean | Thenable<boolean>;
+		}
+
+		/** What a block of a space shows, sent with `ui.setState`: a text, rows, bars or list items, after the block's type. */
+		export type SpaceState = string | readonly SpaceRow[] | readonly SpaceMeter[] | readonly SpaceListItem[];
+		/** A row of a rows block: a label (40 characters) and a value (160). At most 12. */
+		export interface SpaceRow {
+			readonly label: string;
+			readonly value: string;
+		}
+		/** A bar of a meters block: a label (40 characters), 0 to 100, and a line under it (120). At most 6. */
+		export interface SpaceMeter {
+			readonly label: string;
+			readonly percent: number;
+			readonly detail?: string;
+		}
+		/**
+		 * An item of a list block: its id (64 characters: what the list's command is given, as `{ item: id }`),
+		 * a title (80), a line under it (160) and a codicon's name. At most 50.
+		 */
+		export interface SpaceListItem {
+			readonly id: string;
+			readonly title: string;
+			readonly detail?: string;
+			readonly icon?: string;
+		}
+
+		/** What a sign-in tile's page shows of the plugin's connection (`ui.setSignInStatus`). */
+		export interface SignInStatus {
+			readonly connected: boolean;
+			/** Still finding out: the page says so rather than connected or not. */
+			readonly busy?: boolean;
+			/** One line under the state, such as why it is not connected. At most 300 characters. */
+			readonly detail?: string;
+			/** The account, while connected: at most 8 rows of a label (40 characters) and a value (160). */
+			readonly account?: readonly { readonly label: string; readonly value: string }[];
+			/**
+			 * How much of a limit is used, while connected: at most 6 bars of a label (40 characters), a
+			 * percent from 0 to 100, and a line under it (120 characters), such as when it resets.
+			 */
+			readonly usage?: readonly { readonly label: string; readonly percent: number; readonly detail?: string }[];
 		}
 
 		/** What the command of a button in `contributes.breezell.ui.buttons` receives: where it was pressed. */

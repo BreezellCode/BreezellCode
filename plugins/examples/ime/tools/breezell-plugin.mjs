@@ -10,8 +10,13 @@
  *                        --closed  minified build and media scripts only, no source, no maps (breezell.source = "closed")
  *    submit [dir] --market <clone of BreezellCode/BreezellCode>
  *                      copy the .vsix into the market, update its plugin.json and index.json
+ *    phone-validate [dir]
+ *                      check phone-plugin.json, a plugin of the Breezell phone app (data only), with the app's rules
+ *    phone-submit [dir] --market <clone of BreezellCode/BreezellCode>
+ *                      copy phone-plugin.json into the market's phone part, update its plugin.json and phone/index.json
  *    index <market plugins folder> [--check]
- *                      rebuild index.json from packages/<id>/plugin.json; --check verifies every package
+ *                      rebuild index.json from packages/<id>/plugin.json (and phone/index.json from
+ *                      phone/packages/<id>/plugin.json); --check verifies every package, every phone plugin
  *                      and blocklist.json
  *    templates-json    print devkit/templates.json (what Breezell's "Create a plugin" uses)
  *    types             print the plugin API typings
@@ -29,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 
 const DEVKIT_VERSION = '1.0.0';
 const API_VERSION = 1;
-const PERMISSIONS = ['chat.events', 'models.request', 'models.select', 'chat.read', 'chat.send', 'chat.approve', 'providers.read', 'providers.list', 'agent.tools', 'agent.hooks', 'app.restart', 'app.forceRestart', 'editor.read', 'chat.input', 'chat.intercept', 'chat.render', 'ui.contribute', 'ui.modify', 'ui.overlay', 'activity.read'];
+const PERMISSIONS = ['chat.events', 'models.request', 'models.select', 'chat.read', 'chat.send', 'chat.approve', 'providers.read', 'providers.list', 'agent.tools', 'agent.hooks', 'app.restart', 'app.forceRestart', 'editor.read', 'chat.input', 'chat.intercept', 'chat.render', 'chat.agent', 'ui.contribute', 'ui.modify', 'ui.overlay', 'activity.read'];
 /**
  * What Breezell lets a plugin do to its screens (contributes.breezell.ui). Breezell checks all of this
  * again when it loads a plugin, and what fails there is left out: this is to tell you sooner.
@@ -87,6 +92,598 @@ const uiProtected = name => UI_PROTECTED.some(area => name === area || name.star
 const UI_THEME_BACKGROUNDS = ['editor', 'sideBar', 'panel', 'input', 'editorWidget', 'dropdown', 'menu', 'quickInput', 'notifications'];
 const UI_THEME_BACKGROUND = new RegExp(`^(transparent|var\\(--vscode-(${UI_THEME_BACKGROUNDS.join('|')})-background\\))$`);
 const UI_UNSAFE_CSS = /url|expression|image|import|attr|element|paint|@|;|\{|\}|\\|\/\*|<|>|javascript:/i;
+// ---- generated from Breezell's plugin UI definition (breezellPluginUiDefinition.ts) by scripts/breezell-plugin-devkit/sync-ui-definition.mjs: do not edit by hand ----
+const UI_DEFINITION = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // src/vs/workbench/contrib/breezell/common/breezellPluginUiDefinition.ts
+  var breezellPluginUiDefinition_exports = {};
+  __export(breezellPluginUiDefinition_exports, {
+    PLUGIN_ASSET_PREFIX: () => PLUGIN_ASSET_PREFIX,
+    PLUGIN_UI_BLOCKS: () => PLUGIN_UI_BLOCKS,
+    PLUGIN_UI_CODICON: () => PLUGIN_UI_CODICON,
+    PLUGIN_UI_DEFINITION_LIMITS: () => PLUGIN_UI_DEFINITION_LIMITS,
+    PLUGIN_UI_ID: () => PLUGIN_UI_ID,
+    PLUGIN_UI_SLOTS: () => PLUGIN_UI_SLOTS,
+    PluginUiField: () => PluginUiField,
+    checkDefinedPluginUi: () => checkDefinedPluginUi,
+    describePluginUiSlot: () => describePluginUiSlot,
+    isInternalCommand: () => isInternalCommand,
+    isPluginUiControlValue: () => isPluginUiControlValue,
+    ownCommands: () => ownCommands,
+    ownSettings: () => ownSettings,
+    plainLine: () => plainLine,
+    pluginAssetPath: () => pluginAssetPath,
+    pluginUiFields: () => pluginUiFields,
+    pluginUiKind: () => pluginUiKind,
+    pluginUiPermissionsNeeded: () => pluginUiPermissionsNeeded,
+    pluginUiReadContext: () => pluginUiReadContext,
+    pluginUiSettingControl: () => pluginUiSettingControl,
+    pluginUiStateTypes: () => pluginUiStateTypes,
+    pluginUiText: () => pluginUiText,
+    pluginUiTypes: () => pluginUiTypes,
+    readDefinedPluginUi: () => readDefinedPluginUi,
+    readPluginUiState: () => readPluginUiState
+  });
+
+  // src/vs/workbench/contrib/breezell/common/pluginMarketShared.ts
+  function isSafeMarketPath(path) {
+    return path.length > 0 && path.length <= 300 && /^[A-Za-z0-9._\-/]+$/.test(path) && !path.startsWith("/") && path.split("/").every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
+  }
+  var BREEZELL_PLUGIN_MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
+
+  // src/vs/workbench/contrib/breezell/common/breezellPluginPaths.ts
+  function l10nMap(value, maxChars) {
+    const out = {};
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      for (const [locale, text] of Object.entries(value)) {
+        if (typeof text === "string" && text.trim()) {
+          out[locale] = text.trim().slice(0, maxChars);
+        }
+      }
+    }
+    return out;
+  }
+
+  // src/vs/workbench/contrib/breezell/common/breezellPluginUiDefinition.ts
+  var PLUGIN_UI_ID = /^[a-z][a-zA-Z0-9_-]{0,63}$/;
+  var PLUGIN_UI_CODICON = /^[a-z0-9][a-z0-9-]{0,63}$/;
+  var PLUGIN_ASSET_PREFIX = "plugin:";
+  var IMAGE_FILE = /\.(png|jpe?g|gif|webp|avif)$/i;
+  var STATE_KEY = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
+  var HTTPS_ORIGIN = /^https:\/\/[a-z0-9.-]{1,200}(:[0-9]{1,5})?$/i;
+  var HTML_FILE = /\.html?$/i;
+  var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+  function pluginAssetPath(value) {
+    if (!value.startsWith(PLUGIN_ASSET_PREFIX)) {
+      return void 0;
+    }
+    const path = value.slice(PLUGIN_ASSET_PREFIX.length).replace(/^\.\//, "");
+    return isSafeMarketPath(path) && IMAGE_FILE.test(path) ? path : void 0;
+  }
+  var plainLine = (value, max) => {
+    if (typeof value !== "string") {
+      return void 0;
+    }
+    const line = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, " ").replace(/\s+/g, " ").trim();
+    return line ? line.slice(0, max) : void 0;
+  };
+  var ownCommands = (packageJson) => {
+    const list = isRecord(packageJson) && isRecord(packageJson.contributes) ? packageJson.contributes.commands : void 0;
+    const items = Array.isArray(list) ? list : isRecord(list) ? [list] : [];
+    return new Set(items.map((c) => isRecord(c) && typeof c.command === "string" ? c.command : "").filter(Boolean));
+  };
+  var ownSettings = (packageJson) => {
+    const settings = /* @__PURE__ */ new Map();
+    const contributes = isRecord(packageJson) && isRecord(packageJson.contributes) ? packageJson.contributes : {};
+    for (const block of Array.isArray(contributes.configuration) ? contributes.configuration : [contributes.configuration]) {
+      if (isRecord(block) && isRecord(block.properties)) {
+        for (const [key, schema] of Object.entries(block.properties)) {
+          if (isRecord(schema)) {
+            settings.set(key, schema);
+          }
+        }
+      }
+    }
+    return settings;
+  };
+  var isInternalCommand = (command) => /breezell/i.test(command);
+  var PLUGIN_UI_DEFINITION_LIMITS = {
+    titleChars: 40,
+    /** The line under a space's name in the switcher. */
+    subtitleChars: 40,
+    descriptionChars: 200,
+    /** A text block's paragraph. */
+    textChars: 600,
+    pagesPerSpace: 12,
+    blocksPerPage: 24,
+    choices: 6,
+    /** A text setting's longest value, and a choice's value. */
+    settingTextChars: 200,
+    networkOrigins: 8,
+    frameMinHeight: 32,
+    frameMaxHeight: 2e3,
+    frameDefaultHeight: 240,
+    /** What a plugin sends at run time (readPluginUiState). */
+    stateRows: 12,
+    stateLabelChars: 40,
+    stateValueChars: 160,
+    stateMeters: 6,
+    stateMeterDetailChars: 120,
+    stateTextLines: 12,
+    stateListItems: 50,
+    stateItemIdChars: 64,
+    stateItemTitleChars: 80,
+    stateItemDetailChars: 160
+  };
+  var L = PLUGIN_UI_DEFINITION_LIMITS;
+  function pluginUiReadContext(packageJson, fileExists) {
+    return { commands: ownCommands(packageJson), settings: ownSettings(packageJson), ...fileExists ? { fileExists } : {} };
+  }
+  var PluginUiField = class _PluginUiField {
+    constructor(takes, reader, isOptional = false, about = "", holds = []) {
+      this.takes = takes;
+      this.reader = reader;
+      this.isOptional = isOptional;
+      this.about = about;
+      this.holds = holds;
+    }
+    /** Reads `key` of a declaration; undefined when it is not there. */
+    read(declaration, key, at) {
+      const value = declaration[key];
+      return value === void 0 ? void 0 : this.reader(value, key, declaration, at);
+    }
+    /** It may be left out; one that is there but does not pass is left out too (and said), not the whole entry. */
+    optional() {
+      return new _PluginUiField(this.takes, this.reader, true, this.about, this.holds);
+    }
+    doc(about) {
+      return new _PluginUiField(this.takes, this.reader, this.isOptional, about, this.holds);
+    }
+  };
+  var refuse = (refused) => ({ refused });
+  var isRefusal = (value) => isRecord(value) && typeof value.refused === "string" && Object.keys(value).length === 1;
+  function pluginUiKind(name, about, fields, finish) {
+    return {
+      name,
+      about,
+      fields,
+      read(raw, at) {
+        if (!isRecord(raw)) {
+          at.problems.push(`${at.where} must be an object`);
+          return void 0;
+        }
+        const entry = {};
+        let passed = true;
+        for (const [key, field] of Object.entries(fields)) {
+          const got = field.read(raw, key, at);
+          if (!got) {
+            if (!field.isOptional) {
+              at.problems.push(`${at.where} needs "${key}"`);
+              passed = false;
+            }
+            continue;
+          }
+          if (got.problem) {
+            at.problems.push(`${at.where}: ${got.problem}`);
+          }
+          if (got.value !== void 0) {
+            entry[key] = got.value;
+          } else if (!field.isOptional) {
+            passed = false;
+          }
+        }
+        if (!passed) {
+          return void 0;
+        }
+        if (!finish) {
+          return entry;
+        }
+        const done = finish(entry, at);
+        if (isRefusal(done)) {
+          at.problems.push(`${at.where}: ${done.refused}`);
+          return void 0;
+        }
+        return done;
+      }
+    };
+  }
+  function pluginUiTypes(name, about, types) {
+    return {
+      name,
+      about,
+      fields: {},
+      types,
+      read(raw, at) {
+        if (!isRecord(raw)) {
+          at.problems.push(`${at.where} must be an object`);
+          return void 0;
+        }
+        const type = raw.type;
+        const kind = typeof type === "string" && Object.prototype.hasOwnProperty.call(types, type) ? types[type] : void 0;
+        if (typeof type !== "string" || !kind) {
+          at.problems.push(`${at.where}: "type" must be one of ${Object.keys(types).join(", ")}`);
+          return void 0;
+        }
+        const value = kind.read(raw, at);
+        return value === void 0 ? void 0 : { type, ...value };
+      }
+    };
+  }
+  var pluginUiText = (value, language) => value.l10n[language] ?? value.text;
+  var pluginUiFields = {
+    /** An id: a letter, then letters, digits, _ or - (64 at most). */
+    id: () => new PluginUiField("an id: a letter, then letters, digits, _ or -", (value, key) => typeof value === "string" && PLUGIN_UI_ID.test(value) ? { value } : { problem: `"${key}" must be a letter, then letters, digits, _ or - (64 at most)` }),
+    /** A plain value, such as one of a setting's enum. */
+    value: (max) => new PluginUiField(`text, at most ${max} characters`, (value, key) => typeof value === "string" && value.length > 0 && value.length <= max ? { value } : { problem: `"${key}" must be a text of at most ${max} characters` }),
+    /**
+     * A text people read, with its translations beside it (`l10n` for a title, `<key>L10n` for another).
+     * `notBreezell`: no text in it may name Breezell, or the plugin's part could pass for Breezell's own.
+     */
+    text: (max, options = {}) => new PluginUiField(`text, at most ${max} characters; translations in "${options.l10n ?? "<key>L10n"}"`, (value, key, declaration) => {
+      if (typeof value !== "string" || !value.trim()) {
+        return { problem: `"${key}" must be a text` };
+      }
+      const l10nKey = options.l10n ?? `${key}L10n`;
+      const translations = declaration[l10nKey];
+      if (translations !== void 0 && !isRecord(translations)) {
+        return { problem: `"${l10nKey}" must map languages to texts, like { "zh-TW": "…" }` };
+      }
+      const all = [value, ...Object.values(isRecord(translations) ? translations : {}).filter((t) => typeof t === "string")];
+      if (options.notBreezell && all.some((t) => /breezell/i.test(t))) {
+        return { problem: `"${key}": a name with "Breezell" in it is Breezell's, not a plugin's` };
+      }
+      const text = { text: value.trim().slice(0, max), l10n: l10nMap(translations, max) };
+      return all.some((t) => t.trim().length > max) ? { value: text, problem: `"${key}" is cut to ${max} characters (its translations too)` } : { value: text };
+    }),
+    /** A codicon's name. */
+    codicon: () => new PluginUiField("a codicon's name", (value, key) => typeof value === "string" && PLUGIN_UI_CODICON.test(value) ? { value } : { problem: `"${key}" must be a codicon's name, like "rocket"` }),
+    /** A codicon's name, or `plugin:<path>` to an image file of the plugin's own. */
+    icon: () => new PluginUiField("a codicon's name, or plugin:<path> to an image (png, jpg, gif, webp, avif)", (value, key, _declaration, at) => {
+      if (typeof value === "string" && PLUGIN_UI_CODICON.test(value)) {
+        return { value: { codicon: value } };
+      }
+      const image = typeof value === "string" ? pluginAssetPath(value) : void 0;
+      if (!image) {
+        return { problem: `"${key}" must be a codicon's name, or plugin:<path> to an image file inside the plugin` };
+      }
+      return at.context.fileExists && !at.context.fileExists(image) ? { problem: `"${key}": "${image}" does not exist` } : { value: { image } };
+    }),
+    /** One of the plugin's own commands. */
+    command: () => new PluginUiField("one of the plugin's own commands (contributes.commands)", (value, key, _declaration, at) => {
+      if (typeof value !== "string" || !at.context.commands.has(value)) {
+        return { problem: `"${key}" must be one of the plugin's own commands, in contributes.commands` };
+      }
+      return isInternalCommand(value) ? { problem: `"${key}": a command with "breezell" in its name is Breezell's: rename "${value}"` } : { value };
+    }),
+    /** One of the plugin's own settings, none named after Breezell. */
+    setting: () => new PluginUiField("one of the plugin's own settings (contributes.configuration)", (value, key, _declaration, at) => {
+      if (typeof value !== "string" || !at.context.settings.has(value)) {
+        return { problem: `"${key}" must be one of the plugin's own settings, in contributes.configuration` };
+      }
+      return /breezell/i.test(value) ? { problem: `"${key}": a setting named after Breezell is not for a plugin` } : { value };
+    }),
+    /** A name what the plugin sends at run time goes under (setState). */
+    state: () => new PluginUiField("a name: a letter, then letters, digits or _ (32 at most)", (value, key) => typeof value === "string" && STATE_KEY.test(value) ? { value } : { problem: `"${key}" must be a name: a letter, then letters, digits or _ (32 at most)` }),
+    /** A file inside the plugin, of a kind (`file`: what the file must be, said in the problem). */
+    file: (kind, file) => new PluginUiField(`${file} inside the plugin`, (value, key, _declaration, at) => {
+      const path = typeof value === "string" ? value.replace(/^\.\//, "") : "";
+      if (!isSafeMarketPath(path) || !kind.test(path)) {
+        return { problem: `"${key}" must be ${file} inside the plugin` };
+      }
+      return at.context.fileExists && !at.context.fileExists(path) ? { problem: `"${key}": "${path}" does not exist` } : { value: path };
+    }),
+    /** https origins a page of the plugin's may reach: none unless listed. */
+    origins: (max) => new PluginUiField(`https origins, at most ${max}`, (value, key) => {
+      const origins = Array.isArray(value) ? value.filter((o) => typeof o === "string" && HTTPS_ORIGIN.test(o)) : [];
+      if (!Array.isArray(value) || origins.length !== value.length) {
+        return { problem: `"${key}" takes https origins, like ["https://api.example.com"]` };
+      }
+      return value.length > max ? { value: origins.slice(0, max), problem: `"${key}": at most ${max}` } : { value: origins };
+    }),
+    /** A whole number from `min` to `max`; one outside is brought within. */
+    integer: (min, max) => new PluginUiField(`a whole number from ${min} to ${max}`, (value, key) => {
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        return { problem: `"${key}" must be a number` };
+      }
+      const within = Math.min(max, Math.max(min, Math.round(value)));
+      return within === value ? { value } : { value: within, problem: `"${key}" is taken as ${within}: from ${min} to ${max}` };
+    }),
+    /** One entry of a kind. */
+    one: (kind) => new PluginUiField(`a ${kind.name}`, (value, key, _declaration, at) => {
+      const entry = kind.read(value, { ...at, where: `${at.where} › ${key}` });
+      return entry === void 0 ? { problem: `"${key}" is left out` } : { value: entry };
+    }, false, "", [kind]),
+    /**
+     * A list of entries of a kind. Entries that do not pass are left out (and said), so one bad entry does
+     * not take the rest with it; past `max` the rest are left out. `unique`: a key no two may share.
+     */
+    list: (kind, limits) => new PluginUiField(`a list of ${kind.name}s, at most ${limits.max}`, (value, key, _declaration, at) => {
+      if (!Array.isArray(value)) {
+        return { problem: `"${key}" must be a list` };
+      }
+      const listed = at.where ? `${at.where} › ${key}` : `ui.${key}`;
+      const entries = [];
+      value.slice(0, limits.max).forEach((raw, index) => {
+        const name = limits.unique && isRecord(raw) && typeof raw[limits.unique] === "string" ? JSON.stringify(raw[limits.unique]) : `#${index + 1}`;
+        const where = `${listed} ${name}`;
+        const entry = kind.read(raw, { ...at, where });
+        if (entry === void 0) {
+          return;
+        }
+        const unique = limits.unique;
+        if (unique && entries.some((e) => e[unique] === entry[unique])) {
+          at.problems.push(`${where}: the ${unique} is used twice`);
+          return;
+        }
+        entries.push(entry);
+      });
+      if (value.length > limits.max) {
+        at.problems.push(`${listed}: at most ${limits.max}; the rest are left out`);
+      }
+      return limits.min && entries.length < limits.min ? { problem: `"${key}" needs at least ${limits.min}` } : { value: entries };
+    }, false, "", [kind])
+  };
+  var F = pluginUiFields;
+  function pluginUiSettingControl(schema, choices, at) {
+    const known = Array.isArray(schema.enum) ? schema.enum.filter((v) => typeof v === "string") : void 0;
+    if (choices && !known?.length) {
+      at.problems.push(`${at.where}: "choices" are for a setting with an enum; they are passed over`);
+    }
+    if (schema.type === "boolean") {
+      return { kind: "switch" };
+    }
+    if ((schema.type === "number" || schema.type === "integer") && !known) {
+      const minimum = typeof schema.minimum === "number" && Number.isFinite(schema.minimum) ? schema.minimum : void 0;
+      const maximum = typeof schema.maximum === "number" && Number.isFinite(schema.maximum) ? schema.maximum : void 0;
+      const step = typeof schema.multipleOf === "number" && schema.multipleOf > 0 ? schema.multipleOf : schema.type === "integer" ? 1 : void 0;
+      if (minimum === void 0 || maximum === void 0 || minimum >= maximum) {
+        return refuse('a number needs "minimum" and "maximum" in its contributes.configuration entry');
+      }
+      return { kind: "number", minimum, maximum, ...step ? { step } : {} };
+    }
+    if (schema.type === "string" && !known && schema.format === "color-hex") {
+      return { kind: "color" };
+    }
+    if (schema.type === "string" && !known) {
+      return { kind: "text", maxLength: Math.min(L.settingTextChars, typeof schema.maxLength === "number" && schema.maxLength > 0 ? Math.floor(schema.maxLength) : L.settingTextChars) };
+    }
+    if (known?.length) {
+      const named = (choices ?? []).filter((choice) => {
+        if (known.includes(choice.value)) {
+          return true;
+        }
+        at.problems.push(`${at.where}: the choice ${JSON.stringify(choice.value)} is not among the setting's enum`);
+        return false;
+      });
+      return named.length < 2 ? refuse(`needs "choices": at least two of the setting's enum, at most ${L.choices}, each with a title`) : { kind: "choices", choices: named };
+    }
+    return refuse('a setting here is a boolean, a string (with an enum for choices, "format": "color-hex" for a colour) or a number with a minimum and maximum');
+  }
+  var HEX_COLOR = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i;
+  function isPluginUiControlValue(control, value) {
+    switch (control.kind) {
+      case "choices":
+        return control.choices.some((choice) => choice.value === value);
+      case "number":
+        return typeof value === "number" && Number.isFinite(value) && value >= control.minimum && value <= control.maximum;
+      case "text":
+        return typeof value === "string" && value.length <= control.maxLength && !/[\u0000-\u001f\u007f]/.test(value);
+      case "color":
+        return typeof value === "string" && HEX_COLOR.test(value);
+      case "switch":
+        return typeof value === "boolean";
+    }
+  }
+  var CHOICE = pluginUiKind("choice", "One value of the setting's enum, as the control names it.", {
+    value: F.value(L.settingTextChars).doc("A value of the setting's enum."),
+    title: F.text(L.titleChars, { l10n: "l10n" }).doc("What the control calls it.")
+  });
+  var FRAME = pluginUiKind("frame", "The plugin's own page, in an isolated frame under a line naming the plugin: no script of it runs in Breezell's window.", {
+    entry: F.file(HTML_FILE, "an .html page").doc("The page."),
+    network: F.origins(L.networkOrigins).optional().doc("https origins it may reach; none unless listed.")
+  });
+  var PLUGIN_UI_BLOCKS = pluginUiTypes("block", 'One part of a page, picked by "type". Breezell draws every one of them in its own look.', {
+    heading: pluginUiKind("heading", "A heading over the blocks after it.", {
+      title: F.text(L.titleChars, { l10n: "l10n", notBreezell: true }),
+      description: F.text(L.descriptionChars).optional().doc("A line under it.")
+    }),
+    text: pluginUiKind("text", `A paragraph: the plugin's words, or what it sends at run time under "state" (which then takes their place).`, {
+      text: F.text(L.textChars).optional(),
+      state: F.state().optional()
+    }, (block) => block.text || block.state ? block : refuse('needs "text", "state" or both')),
+    rows: pluginUiKind("rows", "Rows of a label and a value, which the plugin sends at run time.", {
+      title: F.text(L.titleChars, { l10n: "l10n", notBreezell: true }).optional(),
+      state: F.state()
+    }),
+    meters: pluginUiKind("meters", "Bars of how much of something is used (0 to 100), which the plugin sends at run time.", {
+      title: F.text(L.titleChars, { l10n: "l10n", notBreezell: true }).optional(),
+      state: F.state()
+    }),
+    list: pluginUiKind("list", `A list the plugin sends at run time; with "command", picking an item runs it with { item: <the item's id> }.`, {
+      title: F.text(L.titleChars, { l10n: "l10n", notBreezell: true }).optional(),
+      state: F.state(),
+      command: F.command().optional()
+    }),
+    setting: pluginUiKind("setting", "A control over one of the plugin's own settings, after its type: a switch, a number, a colour, a text, or a choice of its enum.", {
+      setting: F.setting(),
+      title: F.text(L.titleChars, { l10n: "l10n", notBreezell: true }),
+      description: F.text(L.descriptionChars).optional().doc("Said under the control."),
+      choices: F.list(CHOICE, { max: L.choices, unique: "value" }).optional().doc("For a setting with an enum: a title for each value offered.")
+    }, (block, at) => {
+      const control = pluginUiSettingControl(at.context.settings.get(block.setting) ?? {}, block.choices, at);
+      return isRefusal(control) ? control : { setting: block.setting, title: block.title, ...block.description ? { description: block.description } : {}, control };
+    }),
+    button: pluginUiKind("button", "A button that runs one of the plugin's own commands.", {
+      command: F.command(),
+      title: F.text(L.titleChars, { l10n: "l10n", notBreezell: true }),
+      description: F.text(L.descriptionChars).optional().doc("Its tooltip."),
+      icon: F.codicon().optional()
+    }),
+    frame: pluginUiKind("frame", "The plugin's own page among the blocks, in an isolated frame under a line naming the plugin.", {
+      entry: F.file(HTML_FILE, "an .html page"),
+      height: F.integer(L.frameMinHeight, L.frameMaxHeight).optional().doc(`Pixels; ${L.frameDefaultHeight} when not given.`),
+      network: F.origins(L.networkOrigins).optional().doc("https origins it may reach; none unless listed.")
+    })
+  });
+  var PAGE = pluginUiKind("page", "A page of the space: its entry in the space's sidebar, and what it shows: blocks Breezell draws, or a page of the plugin's own.", {
+    id: F.id(),
+    title: F.text(L.titleChars, { l10n: "l10n", notBreezell: true }),
+    description: F.text(L.descriptionChars, { notBreezell: true }).optional().doc("Said under the page's title."),
+    blocks: F.list(PLUGIN_UI_BLOCKS, { max: L.blocksPerPage }).optional(),
+    frame: F.one(FRAME).optional().doc(`The page is a page of the plugin's own: give this or "blocks".`)
+  }, (page) => page.blocks === void 0 === (page.frame === void 0) ? refuse('needs "blocks" or "frame": one of them') : page);
+  var SPACE = pluginUiKind("space", "A space of the plugin's own in Box: an entry in the space switcher, and its pages in the sidebar.", {
+    id: F.id(),
+    title: F.text(L.titleChars, { l10n: "l10n", notBreezell: true }).doc("Its name in the switcher."),
+    subtitle: F.text(L.subtitleChars, { notBreezell: true }).optional().doc("The line under its name."),
+    icon: F.icon().optional().doc("Its tile in the switcher; the plugins' icon when not given."),
+    pages: F.list(PAGE, { max: L.pagesPerSpace, min: 1, unique: "id" })
+  }, (space, at) => {
+    const typeOf = /* @__PURE__ */ new Map();
+    const pages = space.pages.map((page) => page.blocks ? {
+      ...page,
+      blocks: page.blocks.filter((block) => {
+        const state = "state" in block ? block.state : void 0;
+        const known = state ? typeOf.get(state) : void 0;
+        if (state && !known) {
+          typeOf.set(state, block.type);
+        } else if (state && known !== block.type) {
+          at.problems.push(`${at.where} › pages ${JSON.stringify(page.id)}: "${state}" is shown as ${known} already; a ${block.type} block cannot show it too, so it is left out`);
+          return false;
+        }
+        return true;
+      })
+    } : page);
+    return { ...space, pages };
+  });
+  var PLUGIN_UI_SLOTS = {
+    spaces: { kind: SPACE, max: 1, permission: "ui.contribute", place: "Box: the space switcher, and the space's own sidebar and pages" }
+  };
+  function readDefinedPluginUi(ui, context, problems) {
+    const defined = {};
+    for (const [key, slot] of Object.entries(PLUGIN_UI_SLOTS)) {
+      const got = F.list(slot.kind, { max: slot.max, unique: "id" }).read(ui, key, { where: "", context, problems });
+      if (got?.problem) {
+        problems.push(`ui.${key}: ${got.problem}`);
+      }
+      if (got?.value?.length) {
+        defined[key] = got.value;
+      }
+    }
+    return defined;
+  }
+  function pluginUiPermissionsNeeded(defined) {
+    return Object.entries(PLUGIN_UI_SLOTS).filter(([key]) => !!defined[key]?.length).map(([key, slot]) => ({ key, permission: slot.permission }));
+  }
+  function checkDefinedPluginUi(ui, packageJson, fileExists) {
+    if (!isRecord(ui)) {
+      return { problems: [], permissions: [] };
+    }
+    const problems = [];
+    const defined = readDefinedPluginUi(ui, pluginUiReadContext(packageJson, fileExists), problems);
+    return { problems, permissions: pluginUiPermissionsNeeded(defined) };
+  }
+  var STATE_READERS = {
+    text: (raw) => typeof raw === "string" ? raw.slice(0, L.textChars).split(/\r?\n/).map((line) => plainLine(line, L.textChars)).filter((line) => !!line).slice(0, L.stateTextLines) : void 0,
+    rows: (raw) => Array.isArray(raw) ? raw.slice(0, L.stateRows).flatMap((row) => {
+      const label = isRecord(row) ? plainLine(row.label, L.stateLabelChars) : void 0;
+      const value = isRecord(row) ? plainLine(row.value, L.stateValueChars) : void 0;
+      return label && value ? [{ label, value }] : [];
+    }) : void 0,
+    meters: (raw) => Array.isArray(raw) ? raw.slice(0, L.stateMeters).flatMap((meter) => {
+      const label = isRecord(meter) ? plainLine(meter.label, L.stateLabelChars) : void 0;
+      const percent = isRecord(meter) && typeof meter.percent === "number" && Number.isFinite(meter.percent) ? Math.round(Math.min(100, Math.max(0, meter.percent)) * 10) / 10 : void 0;
+      const detail = isRecord(meter) ? plainLine(meter.detail, L.stateMeterDetailChars) : void 0;
+      return label && percent !== void 0 ? [{ label, percent, ...detail ? { detail } : {} }] : [];
+    }) : void 0,
+    list: (raw) => Array.isArray(raw) ? raw.slice(0, L.stateListItems).flatMap((item) => {
+      const id = isRecord(item) ? plainLine(item.id, L.stateItemIdChars) : void 0;
+      const title = isRecord(item) ? plainLine(item.title, L.stateItemTitleChars) : void 0;
+      const detail = isRecord(item) ? plainLine(item.detail, L.stateItemDetailChars) : void 0;
+      const icon = isRecord(item) && typeof item.icon === "string" && PLUGIN_UI_CODICON.test(item.icon) ? item.icon : void 0;
+      return id && title ? [{ id, title, ...detail ? { detail } : {}, ...icon ? { icon } : {} }] : [];
+    }) : void 0
+  };
+  function pluginUiStateTypes(space) {
+    const types = /* @__PURE__ */ new Map();
+    for (const page of space.pages) {
+      for (const block of page.blocks ?? []) {
+        if ((block.type === "text" || block.type === "rows" || block.type === "meters" || block.type === "list") && block.state) {
+          types.set(block.state, block.type);
+        }
+      }
+    }
+    return types;
+  }
+  function readPluginUiState(space, raw) {
+    if (!isRecord(raw)) {
+      return { values: {}, problems: ["the state must be an object of names and what each shows"] };
+    }
+    const types = pluginUiStateTypes(space);
+    const values = {};
+    const problems = [];
+    for (const [name, value] of Object.entries(raw)) {
+      const type = types.get(name);
+      const read = type && value !== null ? STATE_READERS[type](value) : void 0;
+      if (!type) {
+        problems.push(`"${name}": no block of space "${space.id}" shows it`);
+      } else if (value === null) {
+        values[name] = null;
+      } else if (read === void 0) {
+        problems.push(`"${name}" is shown by a ${type} block: ${type === "text" ? "it takes a text" : "it takes a list"}`);
+      } else {
+        values[name] = read;
+      }
+    }
+    return { values, problems };
+  }
+  function describePluginUiSlot(key) {
+    const slot = PLUGIN_UI_SLOTS[key];
+    const out = [`### ui.${key}`, "", `${slot.place}. At most ${slot.max} a plugin; needs the "${slot.permission}" permission.`];
+    const seen = /* @__PURE__ */ new Set();
+    const describe = (kind, title) => {
+      if (seen.has(kind)) {
+        return;
+      }
+      seen.add(kind);
+      out.push("", `#### ${title}`, "", kind.about);
+      const fields = Object.entries(kind.fields);
+      if (fields.length) {
+        out.push("", "| Key | Takes | |", "| --- | --- | --- |");
+        for (const [name, field] of fields) {
+          out.push(`| \`${name}\` | ${field.takes.replace("<key>L10n", `${name}L10n`)} | ${[field.isOptional ? "optional" : "required", field.about].filter(Boolean).join(". ")} |`);
+        }
+      }
+      for (const field of fields.map(([, f]) => f)) {
+        field.holds.forEach((held) => describe(held, held.name));
+      }
+      for (const [type, typed] of Object.entries(kind.types ?? {})) {
+        describe(typed, `${kind.name} "${type}"`);
+      }
+    };
+    describe(slot.kind, slot.kind.name);
+    return out.join("\n") + "\n";
+  }
+  return __toCommonJS(breezellPluginUiDefinition_exports);
+})();
+// ---- end of the generated plugin UI definition ----
 const UI_COLOR = /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla)\([0-9.,%\s/]{1,40}\)|transparent|currentcolor|[a-z]{3,24}|var\(--(vscode|breezell)-[a-zA-Z0-9-]{1,80}\))$/i;
 const UI_LITERAL_COLOR = /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla)\([0-9.,%\s/]{1,40}\))$/i;
 const UI_MAX_PX = { padding: 64, margin: 64, gap: 64, borderRadius: 64, borderWidth: 4, size: 2000 };
@@ -620,6 +1217,74 @@ function checkUiOptions(raw, pkg, errors) {
 	return good > 0;
 }
 
+/**
+ * Tiles on Box › Models › Sign in (ui.signIns), at most 2. Keep in step with readPluginSignIn in Breezell.
+ * Returns how many pass.
+ */
+function checkUiSignIns(list, pkg, errors) {
+	if (list.length > 2) {
+		errors.push('ui.signIns: at most 2');
+	}
+	const own = uiOwnSettings(pkg);
+	const commands = (Array.isArray(pkg.contributes?.commands) ? pkg.contributes.commands : pkg.contributes?.commands ? [pkg.contributes.commands] : []).map(c => c?.command);
+	const ids = new Set();
+	const settings = new Set();
+	let good = 0;
+	for (const s of list.slice(0, 2)) {
+		const where = `ui.signIns: ${JSON.stringify(s?.id ?? s)}`;
+		const schema = typeof s?.setting === 'string' ? own[s.setting] : undefined;
+		const titles = [s?.title, ...Object.values(s?.l10n && typeof s.l10n === 'object' ? s.l10n : {})].filter(t => typeof t === 'string');
+		if (!UI_ID.test(s?.id ?? '')) {
+			errors.push(`${where}: "id" must match ${UI_ID}`);
+		} else if (typeof s?.title !== 'string' || !s.title.trim()) {
+			errors.push(`${where} needs a title`);
+		} else if (titles.some(t => /breezell/i.test(t))) {
+			errors.push(`${where}: a title named after Breezell is not for a plugin`);
+		} else if (!UI_CODICON.test(s?.icon ?? '')) {
+			errors.push(`${where}: "icon" must be a codicon's name`);
+		} else if (!schema) {
+			errors.push(`${where}: "setting" must be one of the plugin's own, in contributes.configuration`);
+		} else if (/breezell/i.test(s.setting)) {
+			errors.push(`${where}: a setting named after Breezell is not for a plugin`);
+		} else if (schema.type !== 'boolean') {
+			errors.push(`${where}: "${s.setting}" must be a boolean`);
+		} else if (schema.default === true) {
+			errors.push(`${where}: "${s.setting}" must be off by default: the user turns it on`);
+		} else if (s.command !== undefined && /breezell/i.test(String(s.command))) {
+			errors.push(`${where}: "${s.command}" is Breezell's`);
+		} else if (s.command !== undefined && !commands.includes(s.command)) {
+			errors.push(`${where}: "command" must be one of the plugin's own, in contributes.commands`);
+		} else if (s.actions !== undefined && (!Array.isArray(s.actions) || s.actions.length > 3)) {
+			errors.push(`${where}: "actions" must be a list of at most 3`);
+		} else if ((s.actions ?? []).some(a => typeof a?.title !== 'string' || !a.title.trim())) {
+			errors.push(`${where}: each of "actions" needs a title`);
+		} else if ((s.actions ?? []).some(a => /breezell/i.test(String(a?.command)) || !commands.includes(a?.command))) {
+			errors.push(`${where}: "actions[].command" must be one of the plugin's own, in contributes.commands`);
+		} else if ((s.actions ?? []).some(a => [a.title, ...Object.values(a?.l10n && typeof a.l10n === 'object' ? a.l10n : {})].some(t => typeof t === 'string' && /breezell/i.test(t)))) {
+			errors.push(`${where}: a button named after Breezell is not for a plugin`);
+		} else if (s.options !== undefined && (!Array.isArray(s.options) || s.options.length > 3)) {
+			errors.push(`${where}: "options" must be a list of at most 3`);
+		} else if ((s.options ?? []).some(o => typeof o?.setting !== 'string' || o.setting === s.setting || own[o.setting]?.type !== 'boolean')) {
+			errors.push(`${where}: each of "options" needs a boolean "setting" of the plugin's own (contributes.configuration), other than the tile's`);
+		} else if ((s.options ?? []).some(o => typeof o?.title !== 'string' || !o.title.trim() || [o.title, ...Object.values(o?.l10n && typeof o.l10n === 'object' ? o.l10n : {})].some(t => typeof t === 'string' && /breezell/i.test(t)) || /breezell/i.test(o.setting))) {
+			errors.push(`${where}: each of "options" needs a title, and none named after Breezell`);
+		} else if ((s.options ?? []).some(o => o.confirm !== undefined && (typeof o.confirm?.title !== 'string' || !o.confirm.title.trim() || typeof o.confirm?.message !== 'string' || !o.confirm.message.trim()))) {
+			errors.push(`${where}: an option's "confirm" needs a title and a message`);
+		} else if (s.consent !== undefined && (typeof s.consent?.title !== 'string' || !s.consent.title.trim() || typeof s.consent?.message !== 'string' || !s.consent.message.trim())) {
+			errors.push(`${where}: "consent" needs a title and a message`);
+		} else if (ids.has(s.id)) {
+			errors.push(`${where}: the id is used twice`);
+		} else if (settings.has(s.setting)) {
+			errors.push(`${where}: "${s.setting}" already turns another tile`);
+		} else {
+			ids.add(s.id);
+			settings.add(s.setting);
+			good++;
+		}
+	}
+	return good;
+}
+
 function checkUi(ui, pkg, errors, dir) {
 	if (ui === undefined) {
 		return;
@@ -875,14 +1540,24 @@ function checkUi(ui, pkg, errors, dir) {
 	if (slashCommands.length > 8) {
 		errors.push('ui.slashCommands: at most 8');
 	}
-	if (buttons.length || surfaces.some(s => s?.slot && !UI_OWN_SCREEN_SLOTS.includes(s.slot)) || modes.length || hasOptions || slashCommands.length) {
-		needs('ui.contribute', 'ui.buttons, ui.surfaces, ui.options, ui.modes and ui.slashCommands');
+	const signIns = checkUiSignIns(list('signIns'), pkg, errors);
+	if (buttons.length || surfaces.some(s => s?.slot && !UI_OWN_SCREEN_SLOTS.includes(s.slot)) || modes.length || hasOptions || slashCommands.length || signIns) {
+		needs('ui.contribute', 'ui.buttons, ui.surfaces, ui.options, ui.modes, ui.slashCommands and ui.signIns');
 	}
 	if (patches.length || companion || tokenSets || variantPatches || fonts.length || stylesheet) {
 		needs('ui.modify', 'ui.patches, ui.tokens, ui.variants, ui.fonts, ui.stylesheet, a companion and a page in the title bar');
 	}
 	if (renderers.length) {
 		needs('chat.render', 'ui.renderers');
+	}
+	if (list('signIns').some(s => s?.agent === true)) {
+		needs('chat.agent', 'a sign-in tile with "agent"');
+	}
+	// The places Breezell's plugin UI definition opens (ui.spaces...): checked by Breezell's own code, generated above.
+	const defined = UI_DEFINITION.checkDefinedPluginUi(ui, pkg, relative => !fileMissing(relative));
+	errors.push(...defined.problems);
+	for (const { key, permission } of defined.permissions) {
+		needs(permission, `ui.${key}`);
 	}
 }
 
@@ -1091,7 +1766,7 @@ function readZip(buffer) {
 // package.json checks
 // ---------------------------------------------------------------------------
 
-function checkPackage(pkg, { forMarket = false, nls, dir } = {}) {
+function checkPackage(pkg, { forMarket = false, nls, dir, requireBreezellVersions = false } = {}) {
 	const errors = [];
 	const warnings = [];
 	for (const field of ['displayName', 'description']) {
@@ -1153,16 +1828,47 @@ function checkPackage(pkg, { forMarket = false, nls, dir } = {}) {
 		if (declared.launcher !== undefined) {
 			const own = (pkg.contributes?.commands ?? []).map(c => c?.command);
 			const l = declared.launcher;
-			const ok = l && typeof l === 'object' && (typeof l.command === 'string' ? own.includes(l.command) : typeof l.window === 'string' && (declared.windows ?? []).some(w => w?.id === l.window));
+			const ok = l && typeof l === 'object' && (typeof l.command === 'string' ? own.includes(l.command)
+				: typeof l.window === 'string' ? (declared.windows ?? []).some(w => w?.id === l.window)
+					: typeof l.signIn === 'string' && (declared.ui?.signIns ?? []).some(s => s?.id === l.signIn));
 			if (!ok) {
-				errors.push('"contributes.breezell.launcher" needs "command" (one of the plugin\'s contributes.commands) or "window" (one of its windows); "sidebar": false keeps it out of the Box sidebar');
+				errors.push('"contributes.breezell.launcher" needs "command" (one of the plugin\'s contributes.commands), "window" (one of its windows) or "signIn" (one of its ui.signIns, shown as a page in Box); "sidebar": false keeps it out of the Box sidebar');
 			}
 		}
-		for (const key of ['skills', 'rules']) {
-			const list = declared[key] ?? [];
-			if (!Array.isArray(list) || list.some(p => typeof p !== 'string' || p.startsWith('/') || p.split(/[\\/]/).includes('..'))) {
-				errors.push(`"contributes.breezell.${key}" must be an array of paths inside the plugin`);
-			}
+		const inside = p => typeof p === 'string' && !!p && !p.startsWith('/') && !p.split(/[\\/]/).includes('..');
+		const skills = declared.skills ?? [];
+		if (!Array.isArray(skills) || skills.some(p => !inside(p))) {
+			errors.push('"contributes.breezell.skills" must be an array of paths inside the plugin');
+		}
+		// A rule: a .md path (every request), or { path, when, models }: while one of the plugin's own
+		// settings has a value, and only for some models (`*` for any characters, case ignored).
+		const rules = declared.rules ?? [];
+		if (!Array.isArray(rules)) {
+			errors.push('"contributes.breezell.rules" must be an array of .md paths or { "path", "when", "models" }');
+		} else {
+			const settings = uiOwnSettings(pkg);
+			rules.forEach((rule, i) => {
+				const where = `"contributes.breezell.rules[${i}]"`;
+				const entry = typeof rule === 'string' ? { path: rule } : rule;
+				if (typeof entry !== 'object' || entry === null || Array.isArray(entry) || !inside(entry.path) || !entry.path.toLowerCase().endsWith('.md')) {
+					errors.push(`${where} must be a path inside the plugin ending in .md, or { "path", "when", "models" }`);
+					return;
+				}
+				if (entry.when !== undefined) {
+					uiConditionOk(entry.when, settings, where, errors);
+					const choices = settings[entry.when?.setting]?.enum;
+					if (Array.isArray(choices) && !choices.includes(entry.when.value)) {
+						errors.push(`${where}: "when.value" ${JSON.stringify(entry.when.value)} is none of the setting's values (${choices.map(v => JSON.stringify(v)).join(', ')}), so the rule would never apply`);
+					}
+				}
+				if (entry.models !== undefined && (!Array.isArray(entry.models) || !entry.models.length || entry.models.length > 16 || entry.models.some(m => typeof m !== 'string' || !/^[A-Za-z0-9*._:/@+-]{1,80}$/.test(m)))) {
+					errors.push(`${where}: "models" must be 1 to 16 model names (letters, digits, . _ : / @ + - and * for any characters)`);
+				}
+				const extra = Object.keys(entry).filter(k => !['path', 'when', 'models'].includes(k));
+				if (extra.length) {
+					errors.push(`${where}: Breezell reads "path", "when" and "models", not ${extra.map(k => JSON.stringify(k)).join(', ')}`);
+				}
+			});
 		}
 		const servers = declared.mcpServers ?? {};
 		if (typeof servers !== 'object' || Array.isArray(servers) || Object.values(servers).some(s => typeof s !== 'object' || s === null || (typeof s.command !== 'string' && typeof s.url !== 'string'))) {
@@ -1230,6 +1936,15 @@ function checkPackage(pkg, { forMarket = false, nls, dir } = {}) {
 		}
 		if (bz.source !== undefined && bz.source !== 'open' && bz.source !== 'closed') {
 			errors.push('"breezell.source" must be "open" or "closed"');
+		}
+		// The Breezell versions it runs on, read as Breezell reads them (src/vs/base/common/breezellVersions.ts).
+		if (bz.breezellVersions === undefined) {
+			(requireBreezellVersions ? errors : warnings).push('"breezell.breezellVersions" is missing: the Breezell versions the plugin runs on, such as ["all"], [">=1.4.741"] or ["1.4.741", "1.4.742"] (docs/manifest.md)');
+		} else {
+			const parsed = PHONE_PLUGIN.parseBreezellVersions(bz.breezellVersions);
+			if (parsed.error) {
+				errors.push(parsed.error.replace('"breezellVersions"', '"breezell.breezellVersions"'));
+			}
 		}
 	}
 	const kinds = Array.isArray(pkg.extensionKind) ? pkg.extensionKind : pkg.extensionKind ? [pkg.extensionKind] : [];
@@ -1368,7 +2083,8 @@ function packageFiles(dir, pkg, open) {
 	// What a pack declares: skills, rules and themes ship as they are, and each window's folder.
 	const windowFolders = (pkg.contributes?.breezell?.windows ?? []).map(w => typeof w?.entry === 'string' ? w.entry.replace(/^\.\//, '') : undefined).filter(Boolean)
 		.map(entry => path.posix.dirname(entry) === '.' ? entry : path.posix.dirname(entry));
-	for (const rel of [...(pkg.contributes?.breezell?.skills ?? []), ...(pkg.contributes?.breezell?.rules ?? []), ...(pkg.contributes?.themes ?? []).map(t => t.path), ...windowFolders]) {
+	const rulePaths = (pkg.contributes?.breezell?.rules ?? []).map(rule => typeof rule === 'string' ? rule : rule?.path);
+	for (const rel of [...(pkg.contributes?.breezell?.skills ?? []), ...rulePaths, ...(pkg.contributes?.themes ?? []).map(t => t.path), ...windowFolders]) {
 		if (typeof rel === 'string') {
 			walk(rel.replace(/^\.\//, '').replace(/\/$/, ''));
 		}
@@ -1525,7 +2241,8 @@ function submit(dir, flags) {
 			fail(`package.nls${suffix ? `.${suffix}` : ''}.json in the package is not valid JSON`);
 		}
 	};
-	const { errors } = checkPackage(pkg, { forMarket: true, nls: readNls('') });
+	// A new version says which Breezell versions it runs on: Breezell does not install it on the others.
+	const { errors } = checkPackage(pkg, { forMarket: true, nls: readNls(''), requireBreezellVersions: true });
 	if (errors.length) {
 		fail(`the package's package.json:\n  - ${errors.join('\n  - ')}`);
 	}
@@ -1578,7 +2295,7 @@ function submit(dir, flags) {
 	const repository = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
 	const author = typeof pkg.author === 'string' ? { name: pkg.author } : pkg.author ?? { name: pkg.publisher };
 	const versions = (previous?.versions ?? []).filter(v => v.version !== pkg.version);
-	versions.push({ version: pkg.version, path: relPackage, sha256: digest, size: buffer.length, apiVersion: pkg.breezell.apiVersion, permissions: pkg.breezell.permissions ?? [], ...(pkg.breezell.optionalPermissions?.length ? { optionalPermissions: pkg.breezell.optionalPermissions } : {}), publishedAt: new Date().toISOString() });
+	versions.push({ version: pkg.version, path: relPackage, sha256: digest, size: buffer.length, apiVersion: pkg.breezell.apiVersion, permissions: pkg.breezell.permissions ?? [], ...(pkg.breezell.optionalPermissions?.length ? { optionalPermissions: pkg.breezell.optionalPermissions } : {}), breezellVersions: pkg.breezell.breezellVersions, publishedAt: new Date().toISOString() });
 	versions.sort((a, b) => compareVersions(b.version, a.version));
 	const l10n = marketL10n(pkg, readNls);
 	const meta = {
@@ -1639,6 +2356,7 @@ function buildIndex(marketRoot) {
 			l10n: meta.l10n && Object.keys(meta.l10n).length ? meta.l10n : undefined,
 			package: { path: latest.path, sha256: latest.sha256, size: latest.size },
 			updatedAt: latest.publishedAt,
+			...(latest.breezellVersions ? { breezellVersions: latest.breezellVersions } : {}),
 		});
 	}
 	const updatedAt = plugins.map(p => p.updatedAt).sort().pop() ?? '1970-01-01T00:00:00.000Z';
@@ -1701,6 +2419,19 @@ function checkMarket(marketRoot) {
 		}
 		if (pkg.breezell?.source !== entry.source) {
 			problems.push(`${where}: source differs from the package (${pkg.breezell?.source})`);
+		}
+		// Every version says which Breezell versions it runs on: its package.json, or plugin.json for a version
+		// published before the field (Breezell reads the index's). Where both say it, they say the same.
+		if (entry.breezellVersions === undefined) {
+			problems.push(`${where}: no "breezellVersions" (add it to this version in packages/${entry.id}/plugin.json)`);
+		} else {
+			const parsed = PHONE_PLUGIN.parseBreezellVersions(entry.breezellVersions);
+			if (parsed.error) {
+				problems.push(`${where}: ${parsed.error}`);
+			}
+			if (pkg.breezell?.breezellVersions !== undefined && JSON.stringify(pkg.breezell.breezellVersions) !== JSON.stringify(entry.breezellVersions)) {
+				problems.push(`${where}: breezellVersions differ from the package (${JSON.stringify(pkg.breezell.breezellVersions)})`);
+			}
 		}
 		if (entry.source === 'closed' && [...files.keys()].some(f => f.startsWith('extension/src/'))) {
 			problems.push(`${where}: a closed source package contains src/`);
@@ -1788,6 +2519,1065 @@ function checkBlocklist(marketRoot) {
 }
 
 // ---------------------------------------------------------------------------
+// Phone plugins: plugins/phone/, data the Breezell phone app draws (themes, file previews), no code
+// ---------------------------------------------------------------------------
+
+// ---- generated from the phone app's plugin rules (packages/protocol/src/phonePlugins.ts) by scripts/breezell-plugin-devkit/sync-phone-plugin.mjs: do not edit by hand ----
+const PHONE_PLUGIN = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // Breezellwangye/breezell-mobile/packages/protocol/src/phone-plugin-rules.ts
+  var phone_plugin_rules_exports = {};
+  __export(phone_plugin_rules_exports, {
+    PHONE_BASE_PALETTES: () => PHONE_BASE_PALETTES,
+    PHONE_CONTRAST_PAIRS: () => PHONE_CONTRAST_PAIRS,
+    PHONE_LOCALES: () => PHONE_LOCALES,
+    PHONE_MARKET_INDEX_PATH: () => PHONE_MARKET_INDEX_PATH,
+    PHONE_PLUGIN_API: () => PHONE_PLUGIN_API,
+    PHONE_PLUGIN_LIMITS: () => PHONE_PLUGIN_LIMITS,
+    PHONE_PREVIEW_VARIABLES: () => PHONE_PREVIEW_VARIABLES,
+    PHONE_RENDERERS: () => PHONE_RENDERERS,
+    PHONE_RENDERER_SINCE: () => PHONE_RENDERER_SINCE,
+    PHONE_THEME_VARIABLES: () => PHONE_THEME_VARIABLES,
+    README_LOCALES: () => README_LOCALES,
+    addsOf: () => addsOf,
+    breezellVersionFit: () => breezellVersionFit,
+    compareBreezellVersions: () => compareBreezellVersions,
+    compareVersions: () => compareVersions,
+    effectivePalette: () => effectivePalette,
+    isPhoneMarketPath: () => isPhoneMarketPath,
+    isPhonePaletteValue: () => isPhonePaletteValue,
+    isPhoneReadableMarketPath: () => isPhoneReadableMarketPath,
+    isValidPluginId: () => isValidPluginId,
+    isValidVersion: () => isValidVersion,
+    paletteProblems: () => paletteProblems,
+    parseBreezellVersions: () => parseBreezellVersions,
+    parsePhoneMarketEntry: () => parsePhoneMarketEntry,
+    parsePhoneMarketIndex: () => parsePhoneMarketIndex,
+    parsePhonePluginManifest: () => parsePhonePluginManifest,
+    phoneBlockReason: () => phoneBlockReason,
+    phonePluginBlock: () => phonePluginBlock,
+    phoneReadmeOf: () => phoneReadmeOf,
+    wordsIn: () => wordsIn,
+    writtenWords: () => writtenWords
+  });
+
+  // Breezellwangye/breezell-mobile/packages/protocol/src/cssColour.ts
+  var UNSAFE_CSS = /url|expression|image|import|attr|element|paint|@|;|\{|\}|\\|\/\*|<|>|javascript:/i;
+  var LITERAL_COLOR = /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla)\([0-9.,%\s/]{1,40}\))$/i;
+  function splitTopLevel(value, separator) {
+    const out = [];
+    let depth = 0;
+    let current = "";
+    for (const char of value) {
+      if (char === "(") {
+        depth++;
+      } else if (char === ")") {
+        depth = Math.max(0, depth - 1);
+      }
+      if (char === separator && depth === 0) {
+        out.push(current);
+        current = "";
+      } else {
+        current += char;
+      }
+    }
+    out.push(current);
+    return out;
+  }
+  var SHADOW_LIMITS = { offset: 16, blur: 48, spread: 8 };
+  var shadowPx = (value) => value === "0" ? 0 : /^-?[0-9]{1,3}(\.[0-9]{1,2})?px$/.test(value) ? Number(value.slice(0, -2)) : void 0;
+  function isShadow(value, isColour, limits = SHADOW_LIMITS) {
+    if (value === "none") {
+      return true;
+    }
+    const layers = splitTopLevel(value, ",");
+    return layers.length >= 1 && layers.length <= 3 && layers.every((layer) => {
+      const parts = splitTopLevel(layer.trim(), " ").filter(Boolean);
+      const sizes = parts.map(shadowPx).filter((n) => n !== void 0);
+      const colors = parts.filter((part) => shadowPx(part) === void 0 && part !== "inset" && isColour(part));
+      const insets = parts.filter((part) => part === "inset");
+      if (colors.length > 1 || insets.length > 1 || sizes.length < 2 || sizes.length > 4 || colors.length + sizes.length + insets.length !== parts.length) {
+        return false;
+      }
+      const [x = 0, y = 0, blur = 0, spread = 0] = sizes;
+      return Math.abs(x) <= limits.offset && Math.abs(y) <= limits.offset && blur >= 0 && blur <= limits.blur && Math.abs(spread) <= limits.spread;
+    });
+  }
+  function parseCssColor(value) {
+    const v = value.trim().toLowerCase();
+    const hex = /^#([0-9a-f]{3,8})$/.exec(v);
+    if (hex) {
+      const h = hex[1];
+      if (h.length === 3 || h.length === 4) {
+        const parts = [...h].map((c) => parseInt(c + c, 16));
+        return [parts[0], parts[1], parts[2], h.length === 4 ? parts[3] / 255 : 1];
+      }
+      if (h.length === 6 || h.length === 8) {
+        const parts = [0, 2, 4, 6].map((i) => parseInt(h.slice(i, i + 2), 16));
+        return [parts[0], parts[1], parts[2], h.length === 8 ? parts[3] / 255 : 1];
+      }
+      return void 0;
+    }
+    const fn = /^(rgba?|hsla?)\((.*)\)$/.exec(v);
+    if (!fn) {
+      return void 0;
+    }
+    const numbers = fn[2].split(/[\s,/]+/).filter(Boolean);
+    if (numbers.length < 3 || numbers.length > 4) {
+      return void 0;
+    }
+    const channel = (text, max) => {
+      const n = Number(text.replace("%", ""));
+      if (!Number.isFinite(n)) {
+        return void 0;
+      }
+      return text.endsWith("%") ? Math.min(max, Math.max(0, n / 100 * max)) : Math.min(max, Math.max(0, n));
+    };
+    const alpha = numbers.length === 4 ? channel(numbers[3], 1) : 1;
+    if (alpha === void 0) {
+      return void 0;
+    }
+    if (fn[1].startsWith("rgb")) {
+      const [r, g, b] = numbers.slice(0, 3).map((n) => channel(n, 255));
+      return r === void 0 || g === void 0 || b === void 0 ? void 0 : [r, g, b, alpha];
+    }
+    const hue = Number(numbers[0].replace(/deg$/, ""));
+    const s = channel(numbers[1], 1);
+    const l = channel(numbers[2], 1);
+    if (!Number.isFinite(hue) || s === void 0 || l === void 0 || !numbers[1].endsWith("%") || !numbers[2].endsWith("%")) {
+      return void 0;
+    }
+    const k = (n) => (n + (hue % 360 + 360) % 360 / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+    return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255), alpha];
+  }
+  function contrastRatio(a, b) {
+    const luminance = (c) => {
+      const [r = 0, g = 0, b2 = 0] = c.slice(0, 3).map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b2;
+    };
+    const [light = 0, dark = 0] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (light + 0.05) / (dark + 0.05);
+  }
+
+  // Breezellwangye/breezell-mobile/packages/protocol/src/pluginMarket.ts
+  var PLUGIN_ID_PART = /^[a-z0-9][a-z0-9-]{0,62}$/;
+  function isValidPluginId(id) {
+    const parts = id.split(".");
+    return parts.length === 2 && PLUGIN_ID_PART.test(parts[0]) && PLUGIN_ID_PART.test(parts[1]);
+  }
+  var VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
+  function isValidVersion(version) {
+    return VERSION.test(version);
+  }
+  function compareVersions(a, b) {
+    const ma = VERSION.exec(a);
+    const mb = VERSION.exec(b);
+    if (!ma || !mb) {
+      return ma ? 1 : mb ? -1 : 0;
+    }
+    for (let i = 1; i <= 3; i++) {
+      const d = Number(ma[i]) - Number(mb[i]);
+      if (d !== 0) {
+        return d < 0 ? -1 : 1;
+      }
+    }
+    if (ma[4] === mb[4]) {
+      return 0;
+    }
+    if (!ma[4]) {
+      return 1;
+    }
+    if (!mb[4]) {
+      return -1;
+    }
+    return ma[4] < mb[4] ? -1 : 1;
+  }
+  function isSafeMarketPath(path) {
+    return path.length > 0 && path.length <= 300 && /^[A-Za-z0-9._\-/]+$/.test(path) && !path.startsWith("/") && path.split("/").every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
+  }
+  var BREEZELL_MARKET_BLOCKLIST_PATH = "blocklist.json";
+  var BREEZELL_PLUGIN_MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
+  var README_LOCALES = ["zh-CN", "zh-TW", "ja", "ko", "ru", "es", "pt-BR"];
+
+  // Breezellwangye/breezell-mobile/packages/protocol/src/phonePlugins.ts
+  var PHONE_PLUGIN_API = 2;
+  var PHONE_PLUGIN_LIMITS = {
+    /** A manifest's bytes (it is kept on the phone whole). */
+    manifestBytes: 32 * 1024,
+    themes: 8,
+    viewers: 8,
+    extensions: 12,
+    nameChars: 60,
+    descriptionChars: 400,
+    valueChars: 120,
+    /** Plugins of the market kept on one phone. */
+    installed: 40
+  };
+  var PHONE_LOCALES = { en: "en", zh: "zh-TW", zhHans: "zh-CN", ja: "ja", ko: "ko" };
+  var wordsIn = (words, lang) => words[lang] ?? (lang === "zhHans" ? words.zh : void 0) ?? words.en;
+  var PHONE_THEME_VARIABLES = {
+    "bg": "colour",
+    "surface": "colour",
+    "border": "colour",
+    "divider": "colour",
+    "border-strong": "colour",
+    "ink": "colour",
+    "muted": "colour",
+    "accent": "colour",
+    "on-accent": "colour",
+    "accent-soft": "colour",
+    "accent-ink": "colour",
+    "ring": "colour",
+    "error-ink": "colour",
+    "icon-shadow": "shadow",
+    "icon-shadow-lg": "shadow",
+    "bubble": "colour",
+    "code-bg": "colour",
+    "scrim": "colour",
+    "syn-plain": "colour",
+    "syn-kw": "colour",
+    "syn-str": "colour",
+    "syn-num": "colour",
+    "syn-cmt": "colour",
+    "syn-type": "colour",
+    "syn-gutter": "colour",
+    "file-code": "colour",
+    "file-data": "colour",
+    "link-hover": "colour"
+  };
+  var PHONE_BASE_PALETTES = {
+    dark: {
+      "bg": "#141311",
+      "surface": "#1c1b18",
+      "border": "#2f2c27",
+      "divider": "#2a2823",
+      "border-strong": "#57524a",
+      "ink": "#ede9e1",
+      "muted": "#a29c90",
+      "accent": "#7dd3ae",
+      "on-accent": "#10201a",
+      "accent-soft": "#23352d",
+      "accent-ink": "#7dd3ae",
+      "ring": "rgba(125, 211, 174, 0.16)",
+      "error-ink": "#ff9a8b",
+      "icon-shadow": "0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.5)",
+      "icon-shadow-lg": "0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 60px rgba(0, 0, 0, 0.55)",
+      "bubble": "#2a2823",
+      "code-bg": "#0e0d0c",
+      "scrim": "rgba(0, 0, 0, 0.55)",
+      "syn-plain": "#ede9e1",
+      "syn-kw": "#c7a6f2",
+      "syn-str": "#e8c07d",
+      "syn-num": "#f0b27a",
+      "syn-cmt": "#8c867a",
+      "syn-type": "#8ec5f0",
+      "syn-gutter": "#7d776c",
+      "file-code": "#8ec5f0",
+      "file-data": "#e8c07d",
+      "link-hover": "#a6e6ca"
+    },
+    light: {
+      "bg": "#faf8f4",
+      "surface": "#ffffff",
+      "border": "#e3ded5",
+      "divider": "#eeeae3",
+      "border-strong": "#b9b2a6",
+      "ink": "#1c1a17",
+      "muted": "#6b655b",
+      "accent": "#1f7a5a",
+      "on-accent": "#ffffff",
+      "accent-soft": "#dcefe6",
+      "accent-ink": "#17664a",
+      "ring": "rgba(31, 122, 90, 0.16)",
+      "error-ink": "#b3261e",
+      "icon-shadow": "0 10px 24px rgba(28, 26, 23, 0.18)",
+      "icon-shadow-lg": "0 18px 40px rgba(28, 26, 23, 0.22)",
+      "bubble": "#ece8e0",
+      "code-bg": "#ffffff",
+      "scrim": "rgba(28, 26, 23, 0.32)",
+      "syn-plain": "#1c1a17",
+      "syn-kw": "#7a3eb8",
+      "syn-str": "#8a5a00",
+      "syn-num": "#a04b15",
+      "syn-cmt": "#6b655b",
+      "syn-type": "#1f5f9e",
+      "syn-gutter": "#8c867a",
+      "file-code": "#2f6fa8",
+      "file-data": "#9a6200",
+      "link-hover": "#17664a"
+    }
+  };
+  var PHONE_SHADOW_LIMITS = { offset: 32, blur: 80, spread: 8 };
+  var PHONE_CONTRAST_PAIRS = [
+    ["ink", "bg", 4.5],
+    ["ink", "surface", 4.5],
+    ["on-accent", "accent", 4.5],
+    ["muted", "bg", 3]
+  ];
+  var OPAQUE = ["bg", "surface", "ink", "muted", "accent", "on-accent"];
+  var PHONE_PREVIEW_VARIABLES = ["bg", "bubble", "surface", "border", "border-strong", "accent"];
+  var PHONE_RENDERERS = {
+    /** A Markdown file as the page it makes. */
+    markdown: {},
+    /** Separated values as rows of cards: the separator ('auto': a tab for .tsv, a comma otherwise), whether the first row names the columns. */
+    table: { separator: ["auto", ",", "	", ";", "|"], header: "boolean" },
+    /** A PDF's pages, read only: scrolled, zoomed, searched, with its outline and links (phoneApi 2). */
+    pdf: {}
+  };
+  var PHONE_RENDERER_SINCE = { markdown: 1, table: 1, pdf: 2 };
+  var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  var PART_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+  var EXTENSION = /^[a-z0-9][a-z0-9+_-]{0,15}$/;
+  var SHA256 = /^[0-9a-f]{64}$/;
+  var textOf = (value, max) => typeof value === "string" && value.trim() && value.trim().length <= max ? value.trim() : void 0;
+  var isHttpsUrl = (value) => {
+    if (typeof value !== "string" || value.length > 300) {
+      return false;
+    }
+    try {
+      return new URL(value).protocol === "https:";
+    } catch {
+      return false;
+    }
+  };
+  function phoneWordsOf(value, max, where, problems) {
+    const en = textOf(isRecord(value) ? value.en : value, max);
+    if (!en) {
+      return void 0;
+    }
+    const words = { en };
+    if (isRecord(value)) {
+      for (const lang of ["zh", "zhHans", "ja", "ko"]) {
+        const raw = value[PHONE_LOCALES[lang]];
+        if (raw === void 0) {
+          continue;
+        }
+        const text = textOf(raw, max);
+        if (text) {
+          words[lang] = text;
+        } else {
+          problems.push(`${where}: "${PHONE_LOCALES[lang]}" must be text of at most ${max} characters`);
+        }
+      }
+    }
+    return words;
+  }
+  function namedOf(raw, problems) {
+    const l10n = isRecord(raw.l10n) ? raw.l10n : {};
+    const field = (key, max) => phoneWordsOf({
+      en: raw[key],
+      ...Object.fromEntries(["zh", "zhHans", "ja", "ko"].flatMap((lang) => {
+        const translated = l10n[PHONE_LOCALES[lang]];
+        return isRecord(translated) && translated[key] !== void 0 ? [[PHONE_LOCALES[lang], translated[key]]] : [];
+      }))
+    }, max, key, problems);
+    return { name: field("displayName", PHONE_PLUGIN_LIMITS.nameChars), description: field("description", PHONE_PLUGIN_LIMITS.descriptionChars) };
+  }
+  function isPhonePaletteValue(name, value) {
+    const kind = Object.prototype.hasOwnProperty.call(PHONE_THEME_VARIABLES, name) ? PHONE_THEME_VARIABLES[name] : void 0;
+    if (!kind || typeof value !== "string" || value.length > PHONE_PLUGIN_LIMITS.valueChars) {
+      return false;
+    }
+    const v = value.trim();
+    if (!v || UNSAFE_CSS.test(v) || /var\(|env\(/i.test(v)) {
+      return false;
+    }
+    const isColour = (part) => LITERAL_COLOR.test(part) && parseCssColor(part) !== void 0;
+    return kind === "colour" ? isColour(v) : isShadow(v, isColour, PHONE_SHADOW_LIMITS);
+  }
+  var effectivePalette = (theme) => ({ ...PHONE_BASE_PALETTES[theme.base], ...theme.palette });
+  function paletteProblems(theme) {
+    const palette = effectivePalette(theme);
+    const problems = [];
+    const colours = /* @__PURE__ */ new Map();
+    for (const name of OPAQUE) {
+      const colour = parseCssColor(palette[name]);
+      if (!colour || colour[3] < 1) {
+        problems.push(`"${name}" must be a colour nothing shows through`);
+      } else {
+        colours.set(name, colour);
+      }
+    }
+    for (const [text, ground, least] of PHONE_CONTRAST_PAIRS) {
+      const a = colours.get(text) ?? parseCssColor(palette[text]);
+      const b = colours.get(ground);
+      if (a && b) {
+        const ratio = contrastRatio(a, b);
+        if (ratio < least) {
+          problems.push(`"${text}" on "${ground}" reads at ${ratio.toFixed(2)}:1, under ${least}:1`);
+        }
+      }
+    }
+    return problems;
+  }
+  function themeOf(raw, where, problems) {
+    if (!isRecord(raw)) {
+      problems.push(`${where}: not an object`);
+      return void 0;
+    }
+    const id = typeof raw.id === "string" && PART_ID.test(raw.id) ? raw.id : void 0;
+    const at = id ? `theme "${id}"` : where;
+    const name = phoneWordsOf(raw.name, PHONE_PLUGIN_LIMITS.nameChars, `${at} name`, problems);
+    const base = raw.base === "dark" || raw.base === "light" ? raw.base : void 0;
+    if (!id || !name || !base || !isRecord(raw.palette)) {
+      problems.push(`${at}: needs an "id" (a-z, 0-9, -), a "name", a "base" ("dark" or "light") and a "palette"`);
+      return void 0;
+    }
+    const palette = {};
+    for (const [key, value] of Object.entries(raw.palette)) {
+      if (!Object.prototype.hasOwnProperty.call(PHONE_THEME_VARIABLES, key)) {
+        problems.push(`${at}: "${key}" is not a variable of the app's themes`);
+      } else if (!isPhonePaletteValue(key, value)) {
+        problems.push(`${at}: "${key}" must be ${PHONE_THEME_VARIABLES[key] === "colour" ? "a colour written out (#rgb, #rrggbb, rgb(), hsl())" : "a shadow of at most 3 layers in px with colours written out"}, at most ${PHONE_PLUGIN_LIMITS.valueChars} characters`);
+      } else {
+        palette[key] = value.trim();
+      }
+    }
+    const unreadable = paletteProblems({ base, palette });
+    if (unreadable.length) {
+      problems.push(...unreadable.map((problem) => `${at} is left out: ${problem}`));
+      return void 0;
+    }
+    return { id, name, base, palette };
+  }
+  function optionsOf(renderer, raw, at, problems) {
+    if (raw === void 0) {
+      return {};
+    }
+    if (!isRecord(raw)) {
+      problems.push(`${at}: "options" must be an object`);
+      return void 0;
+    }
+    if (renderer !== "table") {
+      return {};
+    }
+    const options = {};
+    if (raw.separator !== void 0) {
+      if (!PHONE_RENDERERS.table.separator.includes(raw.separator)) {
+        problems.push(`${at}: "separator" must be one of "auto", ",", "\\t", ";", "|"`);
+        return void 0;
+      }
+      options.separator = raw.separator;
+    }
+    if (raw.header !== void 0) {
+      if (typeof raw.header !== "boolean") {
+        problems.push(`${at}: "header" must be true or false`);
+        return void 0;
+      }
+      options.header = raw.header;
+    }
+    return options;
+  }
+  function viewerOf(raw, where, problems, phoneApi) {
+    if (!isRecord(raw)) {
+      problems.push(`${where}: not an object`);
+      return void 0;
+    }
+    const id = typeof raw.id === "string" && PART_ID.test(raw.id) ? raw.id : void 0;
+    const at = id ? `viewer "${id}"` : where;
+    const renderer = typeof raw.renderer === "string" && Object.prototype.hasOwnProperty.call(PHONE_RENDERERS, raw.renderer) ? raw.renderer : void 0;
+    if (!id || !renderer) {
+      problems.push(`${at}: needs an "id" (a-z, 0-9, -) and a "renderer" the app has (${Object.keys(PHONE_RENDERERS).join(", ")})`);
+      return void 0;
+    }
+    if (phoneApi < PHONE_RENDERER_SINCE[renderer]) {
+      problems.push(`${at}: the "${renderer}" renderer needs "phoneApi": ${PHONE_RENDERER_SINCE[renderer]}`);
+      return void 0;
+    }
+    const extensions = [...new Set((Array.isArray(raw.extensions) ? raw.extensions : []).map((e) => typeof e === "string" ? e.trim().toLowerCase().replace(/^\./, "") : ""))];
+    const bad = extensions.filter((e) => !EXTENSION.test(e));
+    if (!extensions.length || bad.length || extensions.length > PHONE_PLUGIN_LIMITS.extensions) {
+      problems.push(`${at}: "extensions" must list 1 to ${PHONE_PLUGIN_LIMITS.extensions} file extensions ("md", "csv")`);
+      return void 0;
+    }
+    const options = optionsOf(renderer, raw.options, at, problems);
+    if (!options) {
+      return void 0;
+    }
+    const name = raw.name === void 0 ? void 0 : phoneWordsOf(raw.name, PHONE_PLUGIN_LIMITS.nameChars, `${at} name`, problems);
+    return { id, renderer, extensions, options, ...name ? { name } : {} };
+  }
+  function listOf(raw, key, max, problems, read) {
+    if (raw === void 0) {
+      return [];
+    }
+    if (!Array.isArray(raw)) {
+      problems.push(`"${key}" must be a list`);
+      return [];
+    }
+    if (raw.length > max) {
+      problems.push(`"${key}": only the first ${max} are read`);
+    }
+    const out = [];
+    raw.slice(0, max).forEach((item, i) => {
+      const entry = read(item, `${key}[${i}]`, problems);
+      if (entry && out.some((other) => other.id === entry.id)) {
+        problems.push(`${key}[${i}]: "${entry.id}" is there twice`);
+      } else if (entry) {
+        out.push(entry);
+      }
+    });
+    return out;
+  }
+  function parsePhonePluginManifest(raw, readerApi = PHONE_PLUGIN_API) {
+    if (!isRecord(raw)) {
+      return { reason: "the manifest is not a JSON object", code: "invalid" };
+    }
+    const id = typeof raw.id === "string" ? raw.id.trim().toLowerCase() : "";
+    if (!isValidPluginId(id)) {
+      return { reason: `"id" must be publisher.name (a-z, 0-9, -), not ${JSON.stringify(raw.id)}`, code: "invalid" };
+    }
+    const version = typeof raw.version === "string" ? raw.version.trim() : "";
+    if (!isValidVersion(version)) {
+      return { reason: `${id}: "version" must be like 1.0.0`, code: "invalid" };
+    }
+    const phoneApi = raw.phoneApi;
+    if (typeof phoneApi !== "number" || !Number.isInteger(phoneApi) || phoneApi < 1) {
+      return { reason: `${id}: "phoneApi" must be a whole number from 1 to ${PHONE_PLUGIN_API}`, code: "invalid" };
+    }
+    if (phoneApi > readerApi) {
+      return { reason: `${id} needs a newer version of the app (phoneApi ${phoneApi})`, code: "newer" };
+    }
+    const problems = [];
+    const { name, description } = namedOf(raw, problems);
+    if (!name || !description) {
+      return { reason: `${id}: needs a "displayName" of at most ${PHONE_PLUGIN_LIMITS.nameChars} characters and a "description" of at most ${PHONE_PLUGIN_LIMITS.descriptionChars}`, code: "invalid" };
+    }
+    const authorName = isRecord(raw.author) ? textOf(raw.author.name, 100) : textOf(raw.author, 100);
+    const authorUrl = isRecord(raw.author) && isHttpsUrl(raw.author.url) ? raw.author.url : void 0;
+    const license = textOf(raw.license, 100);
+    if (raw.onByDefault !== void 0 && typeof raw.onByDefault !== "boolean") {
+      problems.push('"onByDefault" must be true or false');
+    }
+    const themes = listOf(raw.themes, "themes", PHONE_PLUGIN_LIMITS.themes, problems, themeOf);
+    const viewers = listOf(raw.viewers, "viewers", PHONE_PLUGIN_LIMITS.viewers, problems, (item, where, out) => viewerOf(item, where, out, phoneApi));
+    if (!themes.length && !viewers.length) {
+      return { reason: `${id} adds nothing the app can use${problems.length ? `: ${problems.join("; ")}` : ""}`, code: "invalid" };
+    }
+    return {
+      manifest: {
+        id,
+        version,
+        phoneApi,
+        name,
+        description,
+        ...authorName ? { author: { name: authorName, ...authorUrl ? { url: authorUrl } : {} } } : {},
+        ...license ? { license } : {},
+        onByDefault: raw.onByDefault === true,
+        themes,
+        viewers
+      },
+      problems
+    };
+  }
+  var writtenWords = (words) => Object.fromEntries(Object.keys(PHONE_LOCALES).flatMap((lang) => words[lang] ? [[PHONE_LOCALES[lang], words[lang]]] : []));
+  function addsOf(manifest) {
+    return {
+      themes: manifest.themes.map((theme) => {
+        const palette = effectivePalette(theme);
+        return { id: theme.id, name: writtenWords(theme.name), base: theme.base, preview: Object.fromEntries(PHONE_PREVIEW_VARIABLES.map((key) => [key, palette[key]])) };
+      }),
+      viewers: manifest.viewers.map((viewer) => ({ id: viewer.id, renderer: viewer.renderer, extensions: viewer.extensions }))
+    };
+  }
+  var isPhoneMarketPath = (path) => isSafeMarketPath(path) && path.startsWith("phone/") && /\.(json|md)$/.test(path);
+  var isPhoneReadableMarketPath = (path) => isPhoneMarketPath(path) || path === BREEZELL_MARKET_BLOCKLIST_PATH;
+  var PHONE_MARKET_INDEX_PATH = "phone/index.json";
+  var listText = (value, max, chars) => Array.isArray(value) ? value.flatMap((v) => textOf(v, chars) ?? []).slice(0, max) : [];
+  function parsePhoneMarketEntry(raw) {
+    if (!isRecord(raw)) {
+      return { reason: "not an object" };
+    }
+    const id = typeof raw.id === "string" ? raw.id.toLowerCase() : "";
+    if (!isValidPluginId(id)) {
+      return { reason: `invalid id ${JSON.stringify(raw.id)}` };
+    }
+    const version = typeof raw.version === "string" ? raw.version : "";
+    const phoneApi = raw.phoneApi;
+    if (!isValidVersion(version) || typeof phoneApi !== "number" || !Number.isInteger(phoneApi) || phoneApi < 1) {
+      return { reason: `${id}: invalid version or phoneApi` };
+    }
+    const pkg = raw.package;
+    if (!isRecord(pkg) || typeof pkg.path !== "string" || !isPhoneMarketPath(pkg.path) || !pkg.path.endsWith(".json") || typeof pkg.sha256 !== "string" || !SHA256.test(pkg.sha256) || typeof pkg.size !== "number" || !Number.isInteger(pkg.size) || pkg.size <= 0 || pkg.size > PHONE_PLUGIN_LIMITS.manifestBytes) {
+      return { reason: `${id}: invalid package` };
+    }
+    const problems = [];
+    const { name, description } = namedOf(raw, problems);
+    const author = isRecord(raw.author) ? textOf(raw.author.name, 100) : void 0;
+    const updatedAt = textOf(raw.updatedAt, 40);
+    if (!name || !description || !author || !updatedAt) {
+      return { reason: `${id}: needs a displayName, a description, an author and updatedAt` };
+    }
+    const authorUrl = isRecord(raw.author) && isHttpsUrl(raw.author.url) ? raw.author.url : void 0;
+    const license = textOf(raw.license, 100);
+    const readme = typeof raw.readme === "string" && isPhoneMarketPath(raw.readme) ? raw.readme : void 0;
+    const readmes = {};
+    for (const lang of ["zh", "zhHans", "ja", "ko"]) {
+      const path = isRecord(raw.readmes) ? raw.readmes[PHONE_LOCALES[lang]] : void 0;
+      if (typeof path === "string" && isPhoneMarketPath(path)) {
+        readmes[lang] = path;
+      }
+    }
+    const rawAdds = isRecord(raw.adds) ? raw.adds : {};
+    const themes = (Array.isArray(rawAdds.themes) ? rawAdds.themes : []).slice(0, PHONE_PLUGIN_LIMITS.themes).flatMap((theme) => {
+      if (!isRecord(theme) || typeof theme.id !== "string" || !PART_ID.test(theme.id) || theme.base !== "dark" && theme.base !== "light" || !isRecord(theme.preview)) {
+        return [];
+      }
+      const words = phoneWordsOf(theme.name, PHONE_PLUGIN_LIMITS.nameChars, `${id} theme name`, problems);
+      const preview = theme.preview;
+      if (!words || !PHONE_PREVIEW_VARIABLES.every((key) => isPhonePaletteValue(key, preview[key]))) {
+        return [];
+      }
+      return [{ id: theme.id, name: words, base: theme.base, preview: Object.fromEntries(PHONE_PREVIEW_VARIABLES.map((key) => [key, String(preview[key]).trim()])) }];
+    });
+    const viewers = (Array.isArray(rawAdds.viewers) ? rawAdds.viewers : []).slice(0, PHONE_PLUGIN_LIMITS.viewers).flatMap((viewer) => {
+      if (!isRecord(viewer) || typeof viewer.id !== "string" || !PART_ID.test(viewer.id) || typeof viewer.renderer !== "string" || !Object.prototype.hasOwnProperty.call(PHONE_RENDERERS, viewer.renderer)) {
+        return [];
+      }
+      const extensions = listText(viewer.extensions, PHONE_PLUGIN_LIMITS.extensions, 16).filter((e) => EXTENSION.test(e));
+      return extensions.length ? [{ id: viewer.id, renderer: viewer.renderer, extensions }] : [];
+    });
+    return {
+      entry: {
+        id,
+        version,
+        phoneApi,
+        name,
+        description,
+        categories: listText(raw.categories, 6, 40),
+        tags: listText(raw.tags, 12, 40),
+        author: { name: author, ...authorUrl ? { url: authorUrl } : {} },
+        ...license ? { license } : {},
+        ...readme ? { readme } : {},
+        ...Object.keys(readmes).length ? { readmes } : {},
+        adds: { themes, viewers },
+        package: { path: pkg.path, sha256: pkg.sha256, size: pkg.size },
+        updatedAt
+      }
+    };
+  }
+  function parsePhoneMarketIndex(raw) {
+    if (!isRecord(raw) || raw.schemaVersion !== 1 || !Array.isArray(raw.plugins)) {
+      return { error: 'the phone index is not schemaVersion 1 with a "plugins" list' };
+    }
+    const updatedAt = textOf(raw.updatedAt, 40) ?? "";
+    const plugins = [];
+    const skipped = [];
+    for (const item of raw.plugins.slice(0, 1e3)) {
+      const parsed = parsePhoneMarketEntry(item);
+      if ("reason" in parsed) {
+        skipped.push(parsed.reason);
+      } else if (plugins.some((entry) => entry.id === parsed.entry.id)) {
+        skipped.push(`${parsed.entry.id}: listed twice`);
+      } else {
+        plugins.push(parsed.entry);
+      }
+    }
+    return { index: { schemaVersion: 1, updatedAt, plugins }, skipped };
+  }
+  var phoneReadmeOf = (entry, lang) => (lang !== "en" ? entry.readmes?.[lang] : void 0) ?? (lang === "zhHans" ? entry.readmes?.zh : void 0) ?? entry.readme;
+  function phonePluginBlock(blocks, id, version) {
+    const lower = id.toLowerCase();
+    const publisher = lower.split(".")[0];
+    return blocks.find((block) => (block.id !== void 0 ? block.id === lower : block.publisher === publisher) && (!block.versions || block.versions.includes(version)));
+  }
+  var phoneBlockReason = (block, lang) => (lang !== "en" ? block.l10n?.[PHONE_LOCALES[lang]] : void 0) ?? block.reason;
+
+  // src/vs/base/common/breezellVersions.ts
+  var BREEZELL_VERSIONS_MAX_ITEMS = 32;
+  var VERSION_TEXT = /^\d{1,6}(?:\.\d{1,6}){1,4}$/;
+  var BOUND_TEXT = /^(>=|<=|>|<|=)?(\d{1,6}(?:\.\d{1,6}){1,4})$/;
+  function isBreezellVersion(text) {
+    return VERSION_TEXT.test(text);
+  }
+  function compareBreezellVersions(a, b) {
+    const pa = a.split(".");
+    const pb = b.split(".");
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const x = pa[i] ?? "0";
+      const y = pb[i] ?? "0";
+      if (i === 2) {
+        const width = Math.max(x.length, y.length);
+        const d2 = Number(x.padEnd(width, "0")) - Number(y.padEnd(width, "0"));
+        if (d2 !== 0) {
+          return d2 < 0 ? -1 : 1;
+        }
+        if (x.length !== y.length) {
+          return x.length < y.length ? -1 : 1;
+        }
+        continue;
+      }
+      const d = Number(x) - Number(y);
+      if (d !== 0) {
+        return d < 0 ? -1 : 1;
+      }
+    }
+    return 0;
+  }
+  var laterFrom = (a, b) => {
+    if (!a) {
+      return b;
+    }
+    const c = compareBreezellVersions(a.version, b.version);
+    return c > 0 || c === 0 && !a.inclusive ? a : b;
+  };
+  var earlierTo = (a, b) => {
+    if (!a) {
+      return b;
+    }
+    const c = compareBreezellVersions(a.version, b.version);
+    return c < 0 || c === 0 && !a.inclusive ? a : b;
+  };
+  function parseBreezellVersions(value) {
+    if (value === void 0) {
+      return { ranges: [{}] };
+    }
+    if (!Array.isArray(value) || value.length === 0) {
+      return { error: '"breezellVersions" must be a list of Breezell versions, such as ["all"], [">=1.4.741"] or ["1.4.741", "1.4.742"]' };
+    }
+    if (value.length > BREEZELL_VERSIONS_MAX_ITEMS) {
+      return { error: `"breezellVersions" lists more than ${BREEZELL_VERSIONS_MAX_ITEMS} items: use a range (">=1.4.741")` };
+    }
+    const ranges = [];
+    for (const item of value) {
+      if (typeof item !== "string" || item.trim().length === 0 || item.length > 64) {
+        return { error: `"breezellVersions" item ${JSON.stringify(item)} is not a version or a range` };
+      }
+      const text = item.trim();
+      if (text === "all" || text === "*") {
+        ranges.push({});
+        continue;
+      }
+      let from;
+      let to;
+      for (const part of text.split(/\s+/)) {
+        const match = BOUND_TEXT.exec(part);
+        if (!match) {
+          return { error: `"breezellVersions" item "${text}" is not a version or a range ("1.4.741", ">=1.4.741", ">=1.4.741 <1.5", "all")` };
+        }
+        const op = match[1] ?? "=";
+        const version = match[2];
+        if (op === "=" || op === ">=" || op === ">") {
+          from = laterFrom(from, { version, inclusive: op !== ">" });
+        }
+        if (op === "=" || op === "<=" || op === "<") {
+          to = earlierTo(to, { version, inclusive: op !== "<" });
+        }
+      }
+      if (from && to) {
+        const c = compareBreezellVersions(from.version, to.version);
+        if (c > 0 || c === 0 && !(from.inclusive && to.inclusive)) {
+          return { error: `"breezellVersions" item "${text}" takes in no version` };
+        }
+      }
+      ranges.push({ ...from ? { from } : {}, ...to ? { to } : {} });
+    }
+    return { ranges };
+  }
+  var above = (end, version) => {
+    const c = compareBreezellVersions(end.version, version);
+    return c > 0 || c === 0 && !end.inclusive;
+  };
+  var below = (end, version) => {
+    const c = compareBreezellVersions(end.version, version);
+    return c < 0 || c === 0 && !end.inclusive;
+  };
+  function breezellVersionInRange(range, version) {
+    return !(range.from && above(range.from, version)) && !(range.to && below(range.to, version));
+  }
+  function breezellVersionFit(value, running) {
+    if (!running || !isBreezellVersion(running)) {
+      return { fits: true };
+    }
+    const parsed = parseBreezellVersions(value);
+    if ("error" in parsed) {
+      return { fits: false, unreadable: true };
+    }
+    let needs;
+    for (const range of parsed.ranges) {
+      if (breezellVersionInRange(range, running)) {
+        return { fits: true };
+      }
+      if (range.from && above(range.from, running)) {
+        needs = needs ? compareBreezellVersions(range.from.version, needs.version) < 0 ? range.from : needs : range.from;
+      }
+    }
+    return needs ? { fits: false, needs } : { fits: false };
+  }
+  return __toCommonJS(phone_plugin_rules_exports);
+})();
+// ---- end of the generated phone plugin rules ----
+
+/** A phone plugin's manifest, in its folder. */
+const PHONE_MANIFEST = 'phone-plugin.json';
+
+/**
+ * A phone plugin's manifest read with the phone app's own rules (PHONE_PLUGIN): the market takes none that the app
+ * would leave anything out of, so every problem fails here.
+ */
+function readPhoneManifest(file) {
+	if (!fs.existsSync(file)) {
+		fail(`${file} not found: a phone plugin is one ${PHONE_MANIFEST} (run "init --template phone" to start one)`);
+	}
+	const bytes = fs.readFileSync(file);
+	if (bytes.length > PHONE_PLUGIN.PHONE_PLUGIN_LIMITS.manifestBytes) {
+		fail(`${file} is ${bytes.length} bytes: a phone plugin's manifest is at most ${PHONE_PLUGIN.PHONE_PLUGIN_LIMITS.manifestBytes}`);
+	}
+	let raw;
+	try {
+		raw = JSON.parse(bytes.toString('utf8'));
+	} catch (err) {
+		fail(`${file} is not JSON: ${err.message}`);
+	}
+	const parsed = PHONE_PLUGIN.parsePhonePluginManifest(raw);
+	if ('reason' in parsed) {
+		fail(`${file}: ${parsed.reason}`);
+	}
+	if (parsed.problems.length) {
+		fail(`${file}:\n  - ${parsed.problems.join('\n  - ')}`);
+	}
+	if (raw.id !== parsed.manifest.id) {
+		fail(`${file}: write "id" as ${parsed.manifest.id} (lower case)`);
+	}
+	return { bytes, raw, manifest: parsed.manifest };
+}
+
+/** A phone plugin's categories and tags, as written in its manifest (the market lists them; the app reads neither). */
+const phoneListOf = (value, max) => (Array.isArray(value) ? value.filter(v => typeof v === 'string' && v.trim() && v.length <= 40).map(v => v.trim()).slice(0, max) : []);
+
+function phoneValidate(dir) {
+	const { manifest } = readPhoneManifest(path.join(dir, PHONE_MANIFEST));
+	if (!fs.existsSync(path.join(dir, 'README.md'))) {
+		log('warning: no README.md: the market shows it on the plugin\'s page');
+	}
+	const adds = [...manifest.themes.map(theme => `theme ${theme.id} (over ${theme.base})`), ...manifest.viewers.map(viewer => `${viewer.renderer} viewer for ${viewer.extensions.map(e => `.${e}`).join(' ')}`)];
+	log(`${PHONE_MANIFEST} is fine: ${manifest.id} ${manifest.version} adds ${adds.join(', ')}`);
+}
+
+function phoneSubmit(dir, flags) {
+	if (typeof flags.market !== 'string') {
+		fail('--market <path> is required: a clone of your fork of BreezellCode/BreezellCode');
+	}
+	const marketRoot = path.resolve(flags.market, 'plugins');
+	if (!fs.existsSync(path.join(marketRoot, 'index.json'))) {
+		fail(`${marketRoot} has no index.json: is --market a clone of BreezellCode/BreezellCode?`);
+	}
+	const { bytes, raw, manifest } = readPhoneManifest(path.join(dir, PHONE_MANIFEST));
+	const { id, version } = manifest;
+	// one namespace and one blocklist for both kinds
+	if (fs.existsSync(path.join(marketRoot, 'packages', id))) {
+		fail(`${id} is a Breezell plugin's id in the market: a phone plugin needs an id of its own`);
+	}
+	const relPackage = `phone/packages/${id}/${version}/${id}-${version}.json`;
+	const target = path.join(marketRoot, relPackage);
+	const digest = sha256(bytes);
+	if (fs.existsSync(target) && sha256(fs.readFileSync(target)) !== digest) {
+		fail(`${id} ${version} is already in the market with other contents: published versions do not change, raise "version"`);
+	}
+	const metaFile = path.join(marketRoot, 'phone', 'packages', id, 'plugin.json');
+	const previous = fs.existsSync(metaFile) ? readJson(metaFile) : undefined;
+	if (previous && previous.versions?.some(v => compareVersions(v.version, version) > 0)) {
+		fail(`${id} already has a newer version than ${version} in the market`);
+	}
+	fs.mkdirSync(path.dirname(target), { recursive: true });
+	fs.writeFileSync(target, bytes);
+	let readme;
+	if (fs.existsSync(path.join(dir, 'README.md'))) {
+		readme = `phone/packages/${id}/README.md`;
+		fs.copyFileSync(path.join(dir, 'README.md'), path.join(marketRoot, readme));
+	}
+	const readmes = {};
+	for (const locale of README_LOCALES) {
+		const source = translationFile(dir, `README.${locale}.md`);
+		if (source) {
+			readmes[locale] = `phone/packages/${id}/${TRANSLATIONS_DIR}/README.${locale}.md`;
+			fs.mkdirSync(path.join(marketRoot, 'phone', 'packages', id, TRANSLATIONS_DIR), { recursive: true });
+			fs.copyFileSync(source, path.join(marketRoot, readmes[locale]));
+		}
+	}
+	const l10n = {};
+	for (const [locale, text] of Object.entries(raw.l10n ?? {})) {
+		if (README_LOCALES.includes(locale) && text && typeof text === 'object') {
+			const words = Object.fromEntries(['displayName', 'description'].filter(key => typeof text[key] === 'string' && text[key].trim()).map(key => [key, text[key].trim()]));
+			if (Object.keys(words).length) {
+				l10n[locale] = words;
+			}
+		}
+	}
+	const versions = (previous?.versions ?? []).filter(v => v.version !== version);
+	versions.push({ version, path: relPackage, sha256: digest, size: bytes.length, phoneApi: manifest.phoneApi, adds: PHONE_PLUGIN.addsOf(manifest), publishedAt: new Date().toISOString() });
+	versions.sort((a, b) => compareVersions(b.version, a.version));
+	writeJson(metaFile, {
+		id,
+		displayName: raw.displayName.trim(),
+		description: raw.description.trim(),
+		categories: phoneListOf(raw.categories, 6).length ? phoneListOf(raw.categories, 6) : [manifest.themes.length ? 'Themes' : 'Viewers'],
+		tags: phoneListOf(raw.tags, 12),
+		author: manifest.author ?? { name: id.split('.')[0] },
+		license: manifest.license,
+		readme,
+		readmes: Object.keys(readmes).length ? readmes : undefined,
+		l10n: Object.keys(l10n).length ? l10n : undefined,
+		versions,
+	});
+	writeJson(path.join(marketRoot, PHONE_PLUGIN.PHONE_MARKET_INDEX_PATH), buildPhoneIndex(marketRoot));
+	log(`added the phone plugin ${id} ${version} to ${marketRoot}`);
+	log('next, in the market clone:');
+	log(`  git checkout -b phone/${id}-${version}`);
+	log(`  git add plugins && git commit -m "Phone plugin: ${id} ${version}"`);
+	log('  git push, then open a pull request to BreezellCode/BreezellCode');
+}
+
+/** plugins/phone/index.json, from every phone/packages/<id>/plugin.json: each plugin at its newest version. */
+function buildPhoneIndex(marketRoot) {
+	const packagesDir = path.join(marketRoot, 'phone', 'packages');
+	const plugins = [];
+	for (const id of fs.existsSync(packagesDir) ? fs.readdirSync(packagesDir).sort() : []) {
+		const metaFile = path.join(packagesDir, id, 'plugin.json');
+		if (!fs.existsSync(metaFile)) {
+			continue;
+		}
+		const meta = readJson(metaFile);
+		const latest = meta.versions?.[0];
+		if (!latest) {
+			continue;
+		}
+		plugins.push({
+			id: meta.id,
+			displayName: meta.displayName,
+			description: meta.description,
+			l10n: meta.l10n && Object.keys(meta.l10n).length ? meta.l10n : undefined,
+			version: latest.version,
+			phoneApi: latest.phoneApi,
+			categories: meta.categories ?? [],
+			tags: meta.tags ?? [],
+			author: meta.author,
+			license: meta.license,
+			readme: meta.readme,
+			readmes: meta.readmes && Object.keys(meta.readmes).length ? meta.readmes : undefined,
+			adds: latest.adds,
+			package: { path: latest.path, sha256: latest.sha256, size: latest.size },
+			updatedAt: latest.publishedAt,
+		});
+	}
+	const updatedAt = plugins.map(p => p.updatedAt).sort().pop() ?? '1970-01-01T00:00:00.000Z';
+	return { schemaVersion: 1, updatedAt, plugins };
+}
+
+/**
+ * Every phone plugin matches its plugin.json and reads with the phone app's rules with nothing left out, its id is
+ * not a Breezell plugin's, its card colours are its manifest's, and phone/index.json is what buildPhoneIndex makes.
+ */
+function checkPhoneMarket(marketRoot) {
+	const indexFile = path.join(marketRoot, PHONE_PLUGIN.PHONE_MARKET_INDEX_PATH);
+	if (!fs.existsSync(path.join(marketRoot, 'phone'))) {
+		return [];
+	}
+	const problems = [];
+	const index = buildPhoneIndex(marketRoot);
+	for (const entry of index.plugins) {
+		const where = `phone ${entry.id}@${entry.version}`;
+		if (!PHONE_PLUGIN.isValidPluginId(entry.id)) {
+			problems.push(`${where}: bad id`);
+			continue;
+		}
+		if (fs.existsSync(path.join(marketRoot, 'packages', entry.id))) {
+			problems.push(`${where}: a Breezell plugin of the market has this id`);
+		}
+		for (const [locale] of Object.entries(entry.readmes ?? {}).filter(([l]) => !README_LOCALES.includes(l))) {
+			problems.push(`${where}: unknown README locale ${locale}`);
+		}
+		for (const rel of [entry.package.path, entry.readme, ...Object.values(entry.readmes ?? {})].filter(Boolean)) {
+			if (!PHONE_PLUGIN.isPhoneMarketPath(rel) || !fs.existsSync(path.join(marketRoot, rel))) {
+				problems.push(`${where}: missing or unsafe path ${rel}`);
+			}
+		}
+		const listed = PHONE_PLUGIN.parsePhoneMarketEntry(entry);
+		if ('reason' in listed) {
+			problems.push(`${where}: the phone app would not list it: ${listed.reason}`);
+		}
+		const file = path.join(marketRoot, entry.package.path);
+		if (!fs.existsSync(file)) {
+			continue;
+		}
+		const bytes = fs.readFileSync(file);
+		if (sha256(bytes) !== entry.package.sha256 || bytes.length !== entry.package.size) {
+			problems.push(`${where}: sha256 or size differs from plugin.json`);
+			continue;
+		}
+		let parsed;
+		try {
+			parsed = PHONE_PLUGIN.parsePhonePluginManifest(JSON.parse(bytes.toString('utf8')));
+		} catch (err) {
+			problems.push(`${where}: the manifest is not JSON: ${err.message}`);
+			continue;
+		}
+		if ('reason' in parsed) {
+			problems.push(`${where}: ${parsed.reason}`);
+			continue;
+		}
+		parsed.problems.forEach(p => problems.push(`${where}: ${p}`));
+		if (parsed.manifest.id !== entry.id || parsed.manifest.version !== entry.version || parsed.manifest.phoneApi !== entry.phoneApi) {
+			problems.push(`${where}: the manifest says ${parsed.manifest.id}@${parsed.manifest.version} (phoneApi ${parsed.manifest.phoneApi})`);
+		}
+		if (JSON.stringify(PHONE_PLUGIN.addsOf(parsed.manifest)) !== JSON.stringify(entry.adds)) {
+			problems.push(`${where}: "adds" differs from what the manifest adds`);
+		}
+	}
+	if (!fs.existsSync(indexFile) || JSON.stringify(readJson(indexFile)) !== JSON.stringify(index)) {
+		problems.push(`${PHONE_PLUGIN.PHONE_MARKET_INDEX_PATH} is not up to date: run "node plugins/devkit/breezell-plugin.mjs index plugins"`);
+	}
+	return problems;
+}
+
+/** A phone plugin to start from: its manifest, a README, and this devkit to check it with. */
+function initPhone(target, values) {
+	const files = {
+		[PHONE_MANIFEST]: `${JSON.stringify({
+			id: values.id,
+			version: '0.1.0',
+			phoneApi: PHONE_PLUGIN.PHONE_PLUGIN_API,
+			displayName: values.displayName,
+			description: values.description || 'A theme for the Breezell phone app.',
+			author: { name: values.publisher },
+			license: 'MIT',
+			themes: [{ id: 'night', name: { en: `${values.displayName} night` }, base: 'dark', palette: { bg: '#10141c', surface: '#171d28', border: '#263041', 'border-strong': '#475569', ink: '#e8edf5', muted: '#9aa7bb', accent: '#7cb7ff', 'on-accent': '#0b1220', 'accent-soft': '#1c2a40', 'accent-ink': '#9cc8ff', bubble: '#1c2433' } }],
+		}, null, '\t')}\n`,
+		'README.md': `# ${values.displayName}\n\n${values.description || 'A theme for the Breezell phone app.'}\n\nA phone plugin is data: the phone app draws the colours and previews it names, no code of it runs. See plugins/docs/phone.md in BreezellCode/BreezellCode.\n\nCheck it with \`node tools/breezell-plugin.mjs phone-validate\`.\n`,
+		'tools/breezell-plugin.mjs': fs.readFileSync(SELF, 'utf8'),
+	};
+	for (const [rel, content] of Object.entries(files)) {
+		const file = path.join(target, ...rel.split('/'));
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, content);
+	}
+	log(`created the phone plugin ${values.id} in ${target}`);
+	log(`next: edit ${PHONE_MANIFEST}, then node tools/breezell-plugin.mjs phone-validate`);
+}
+
+// ---------------------------------------------------------------------------
 // Templates
 // ---------------------------------------------------------------------------
 
@@ -1866,17 +3656,21 @@ async function init(dir, flags) {
 		}
 	}
 	const source = flags.source === 'closed' ? 'closed' : 'open';
-	const set = templateSet() ?? await fetchTemplateSet();
-	const templateId = typeof flags.template === 'string' ? flags.template : 'webview';
-	const template = set.templates[templateId];
-	if (!template) {
-		fail(`unknown template "${templateId}" (${Object.keys(set.templates).join(', ')})`);
-	}
 	const target = path.resolve(dir ?? name);
 	if (fs.existsSync(target) && fs.readdirSync(target).length && !flags.force) {
 		fail(`${target} is not empty (use --force to write into it)`);
 	}
 	const values = { publisher, name, id: `${publisher}.${name}`, displayName, description, source, apiVersion: String(API_VERSION) };
+	// a phone plugin is a manifest, not an extension: none of the templates' files
+	if (flags.template === 'phone') {
+		return initPhone(target, values);
+	}
+	const set = templateSet() ?? await fetchTemplateSet();
+	const templateId = typeof flags.template === 'string' ? flags.template : 'webview';
+	const template = set.templates[templateId];
+	if (!template) {
+		fail(`unknown template "${templateId}" (${[...Object.keys(set.templates), 'phone'].join(', ')})`);
+	}
 	const fillIn = text => text.replace(/\{\{(\w+)\}\}/g, (m, key) => values[key] ?? m);
 	for (const [rel, content] of Object.entries({ ...set.shared, ...template.files })) {
 		const file = path.join(target, ...rel.split('/'));
@@ -1892,11 +3686,13 @@ async function init(dir, flags) {
 const HELP = `breezell-plugin ${DEVKIT_VERSION}
 
   init [dir] --id publisher.name [--display-name "My Plugin"] [--description "..."]
-             [--template webview|ai|blank] [--source open|closed]
+             [--template webview|ai|blank|phone] [--source open|closed]
   build [dir] [--closed] [--watch]
   validate [dir]
   pack [dir] --open | --closed [--out <folder>]
   submit [dir] --market <clone of BreezellCode/BreezellCode> [--vsix <file>]
+  phone-validate [dir]
+  phone-submit [dir] --market <clone of BreezellCode/BreezellCode>
   index <market plugins folder> [--check]
   templates-json [--check <file>]
   types
@@ -1924,19 +3720,30 @@ async function main() {
 			return void await pack(dir, flags);
 		case 'submit':
 			return submit(dir, flags);
+		case 'phone-validate':
+			return phoneValidate(dir);
+		case 'phone-submit':
+			return phoneSubmit(dir, flags);
 		case 'index': {
 			if (!positional[0]) {
 				fail('index <market plugins folder>');
 			}
 			if (flags.check) {
 				const { problems, count } = checkMarket(dir);
+				problems.push(...checkPhoneMarket(dir));
 				if (problems.length) {
 					fail(`market check failed:\n  - ${problems.join('\n  - ')}`);
 				}
-				return log(`market is consistent: ${count} plugins`);
+				const phone = buildPhoneIndex(dir).plugins.length;
+				return log(`market is consistent: ${count} plugins${phone ? `, ${phone} phone plugins` : ''}`);
 			}
 			writeJson(path.join(dir, 'index.json'), buildIndex(dir));
-			return log(`wrote ${path.join(dir, 'index.json')}`);
+			log(`wrote ${path.join(dir, 'index.json')}`);
+			if (fs.existsSync(path.join(dir, 'phone'))) {
+				writeJson(path.join(dir, PHONE_PLUGIN.PHONE_MARKET_INDEX_PATH), buildPhoneIndex(dir));
+				log(`wrote ${path.join(dir, PHONE_PLUGIN.PHONE_MARKET_INDEX_PATH)}`);
+			}
+			return undefined;
 		}
 		case 'templates-json': {
 			const set = templateSet();

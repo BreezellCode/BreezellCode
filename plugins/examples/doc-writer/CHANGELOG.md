@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.6
+
+- The package now states the Breezell versions it runs on (all of them), which Breezell 1.4.743 and later check before installing or updating it.
+- Built with the current plugin kit (its typings and packing tool). Nothing else changes.
+
 ## 1.0.5
 
 - While the model reasons and no text has come yet, Write Doc Comment and Explain Selection say "Thinking… (n characters)" (in the notification, and in Explain's document), instead of showing nothing until the text starts. Uses `onReasoning`; a Breezell without it ignores it, and Doc Writer works as before there.

@@ -54,6 +54,20 @@
 	},
 	"versions": [
 		{
+			"version": "1.0.4",
+			"path": "packages/breezell.focus-timer/1.0.4/breezell.focus-timer-1.0.4.vsix",
+			"sha256": "da8752aadffdd3e1a8c8dfd6f8aee8a8cb655b1cbe95d2ed2d774d3cd87fe072",
+			"size": 24162,
+			"apiVersion": 1,
+			"permissions": [
+				"chat.events"
+			],
+			"breezellVersions": [
+				"all"
+			],
+			"publishedAt": "2026-12-10T09:58:39.694Z"
+		},
+		{
 			"version": "1.0.3",
 			"path": "packages/breezell.focus-timer/1.0.3/breezell.focus-timer-1.0.3.vsix",
 			"sha256": "a372044871e4f151c1186011390eadae90939610efd370a870d37a534c962e4d",

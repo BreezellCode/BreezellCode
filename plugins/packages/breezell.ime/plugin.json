@@ -67,6 +67,22 @@
 	},
 	"versions": [
 		{
+			"version": "1.2.2",
+			"path": "packages/breezell.ime/1.2.2/breezell.ime-1.2.2.vsix",
+			"sha256": "67b6f9530102390fd19c7c5424fa14142fc13babdb6c45d0b31b2b2151b40aa2",
+			"size": 1192379,
+			"apiVersion": 1,
+			"permissions": [],
+			"optionalPermissions": [
+				"editor.read",
+				"chat.input"
+			],
+			"breezellVersions": [
+				"all"
+			],
+			"publishedAt": "2026-12-10T10:00:30.888Z"
+		},
+		{
 			"version": "1.2.1",
 			"path": "packages/breezell.ime/1.2.1/breezell.ime-1.2.1.vsix",
 			"sha256": "8ecc74990dca4946c56b8c91bafd6ce5e352e3d298f2800b763fa83cdaf71ecb",

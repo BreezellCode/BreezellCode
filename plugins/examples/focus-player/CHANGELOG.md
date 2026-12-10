@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.5
+
+- The package now states the Breezell versions it runs on (all of them), which Breezell 1.4.743 and later check before installing or updating it.
+- Built with the current plugin kit (its typings and packing tool). Nothing else changes.
+
 ## 1.0.4
 
 - Description, commands and settings in Simplified and Traditional Chinese, Japanese, Korean, Russian, Spanish and Portuguese (Brazil).

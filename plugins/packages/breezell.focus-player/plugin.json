@@ -55,6 +55,20 @@
 	},
 	"versions": [
 		{
+			"version": "1.0.5",
+			"path": "packages/breezell.focus-player/1.0.5/breezell.focus-player-1.0.5.vsix",
+			"sha256": "6f4a76132b1eae78a21e598b6c1b1f255e6f0e8c01ded7103c8c81470d1c0b27",
+			"size": 35581,
+			"apiVersion": 1,
+			"permissions": [
+				"chat.events"
+			],
+			"breezellVersions": [
+				"all"
+			],
+			"publishedAt": "2026-12-10T09:58:39.660Z"
+		},
+		{
 			"version": "1.0.4",
 			"path": "packages/breezell.focus-player/1.0.4/breezell.focus-player-1.0.4.vsix",
 			"sha256": "a2a17a7ddf00491b3a0503d6e29e377300db36a2701710d8839b47bafb881182",

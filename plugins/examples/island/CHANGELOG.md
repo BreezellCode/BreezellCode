@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- The package now states the Breezell versions it runs on (1.4.53 and later), which Breezell 1.4.743 and later check before installing or updating it.
+- Built with the current plugin kit (its typings and packing tool). Nothing else changes.
+
 ## 1.0.1
 
 - It floats outside the window only while something is going on: the agent working, waiting for you, just done or failed, or a task running. With nothing to show it stays in the title bar, and once all is quiet it flies back there. It no longer hovers over other apps to say All quiet.

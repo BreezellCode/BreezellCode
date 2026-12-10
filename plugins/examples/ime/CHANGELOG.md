@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.2
+
+- The package now states the Breezell versions it runs on (all of them), which Breezell 1.4.743 and later check before installing or updating it.
+- Built with the current plugin kit (its typings and packing tool). Nothing else changes.
+
 ## 1.2.1
 
 - If you type a lot of English, it no longer pushes aside Chinese typed by its initials. How much English you write raised every English word in the list, even ones you never typed, so after 「…問題，」 `nbn` came before 能不能. Now it raises only the words you have used.

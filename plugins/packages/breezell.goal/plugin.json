@@ -60,6 +60,28 @@
 	},
 	"versions": [
 		{
+			"version": "1.1.2",
+			"path": "packages/breezell.goal/1.1.2/breezell.goal-1.1.2.vsix",
+			"sha256": "bc7868b57890d57194ed9d30ff488579c09e885c2f1001e628eeea358a158e9e",
+			"size": 141231,
+			"apiVersion": 1,
+			"permissions": [
+				"chat.events",
+				"chat.read",
+				"chat.send",
+				"models.request",
+				"ui.contribute",
+				"agent.tools"
+			],
+			"optionalPermissions": [
+				"chat.intercept"
+			],
+			"breezellVersions": [
+				"all"
+			],
+			"publishedAt": "2026-12-10T10:00:16.495Z"
+		},
+		{
 			"version": "1.1.1",
 			"path": "packages/breezell.goal/1.1.1/breezell.goal-1.1.1.vsix",
 			"sha256": "d527f11a21affb83e0942d22d8ea593b9168dba469beffac0234392fc36c3642",

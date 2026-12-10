@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- The package now states the Breezell versions it runs on (all of them), which Breezell 1.4.743 and later check before installing or updating it.
+- Built with the current plugin kit (its typings and packing tool). Nothing else changes.
+
 ## 1.0.1
 
 - Only her head and body catch the mouse: the rest of her frame lets clicks through to the chat, and the wheel over her scrolls it.

@@ -56,6 +56,20 @@
 	},
 	"versions": [
 		{
+			"version": "1.0.4",
+			"path": "packages/breezell.starter-pack/1.0.4/breezell.starter-pack-1.0.4.vsix",
+			"sha256": "900b4e90d990adcdf9f5387721340a0bb1da01a67e04aad6720234c895064ccc",
+			"size": 17999,
+			"apiVersion": 1,
+			"permissions": [
+				"agent.tools"
+			],
+			"breezellVersions": [
+				"all"
+			],
+			"publishedAt": "2026-12-10T09:58:39.729Z"
+		},
+		{
 			"version": "1.0.3",
 			"path": "packages/breezell.starter-pack/1.0.3/breezell.starter-pack-1.0.3.vsix",
 			"sha256": "a2ce7e26118116f248d56b2234bc6d4d1c58690cd31f13c1734ea70bc1528b14",
