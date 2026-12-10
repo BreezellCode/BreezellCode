@@ -71,6 +71,9 @@
 				"ui.modify",
 				"chat.events"
 			],
+			"breezellVersions": [
+				"all"
+			],
 			"publishedAt": "2026-11-03T22:11:49.753Z"
 		},
 		{
@@ -84,6 +87,9 @@
 				"ui.contribute",
 				"ui.modify",
 				"chat.events"
+			],
+			"breezellVersions": [
+				"all"
 			],
 			"publishedAt": "2026-11-02T14:31:38.621Z"
 		}

@@ -45,7 +45,8 @@
 		"optionalPermissions": [
 			"chat.intercept"
 		],
-		"source": "open"
+		"source": "open",
+		"breezellVersions": ["all"]
 	},
 	"contributes": {
 		"commands": [

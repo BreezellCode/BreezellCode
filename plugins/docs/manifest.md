@@ -9,7 +9,8 @@ What Breezell reads from a plugin's `package.json`. The rest is an ordinary VS C
 	"apiVersion": 1,
 	"permissions": ["chat.events", "models.request"],
 	"optionalPermissions": ["agent.hooks"],
-	"source": "open"
+	"source": "open",
+	"breezellVersions": [">=1.4.741"]
 }
 ```
 
@@ -19,8 +20,36 @@ What Breezell reads from a plugin's `package.json`. The rest is an ordinary VS C
 | `permissions` | Every permission it uses ([Permissions](permissions.md)). One Breezell does not know refuses the install |
 | `optionalPermissions` | Permissions only some versions know: an older Breezell leaves them out and installs the plugin. Check before use |
 | `source` | `open` or `closed`: what the package holds and what the market shows ([Publishing](publishing.md)) |
+| `breezellVersions` | The Breezell versions the plugin runs on ([below](#breezell-versions)). Required to submit to the market |
 
 Without a `breezell` object the extension is no plugin: `vscode.breezell` calls fail with `BreezellNotAPlugin`.
+
+## Breezell versions
+
+`breezellVersions` lists the Breezell versions the plugin runs on; it runs on every version one of the items takes in:
+
+| Item | Takes in |
+|---|---|
+| `"all"` (or `"*"`) | every version |
+| `"1.4.741"` | that version only |
+| `">=1.4.741"`, `">1.4.7"` | from a version on, or after it |
+| `"<=1.4.742"`, `"<1.5"` | up to a version, or before it |
+| `">=1.4.741 <1.5"` | every part at once |
+
+A Breezell the list leaves out does not install that version of the plugin, from the market or from a `.vsix`. The
+market shows what it needs ("Needs Breezell 1.4.741 or newer") with **Update Breezell**, which opens Box ▸ Updates; an
+update to it is announced the same way, and announced again as an update once Breezell runs it. Installed some other
+way, the plugin stays off and Breezell says why.
+
+Versions compare in the order Breezell releases them. A hot update is named after the version it builds on (on 1.4.7:
+1.4.71, 1.4.741; on 1.4.6: 1.4.6.1, 1.4.62 … 1.4.6991), so the third number reads as decimals:
+1.4.59 < 1.4.591 < 1.4.6 < 1.4.6.1 < 1.4.62 < 1.4.6991 < 1.4.7 < 1.4.71 < 1.4.741 < 1.4.75 < 1.4.8 < 1.5.0.
+`">=1.4.741"` therefore takes in 1.4.8 and 1.5.0 as well.
+
+Name the oldest version that has everything the plugin needs, as a range (`">=..."`), rather than a list of versions:
+a list of exact versions leaves out every later release. Use `"all"` when it needs nothing newer than the plugin
+system itself (1.4.5). The devkit checks the list (`validate`, `submit`, `index --check`) with the code Breezell reads
+it with. A Breezell older than the field (before 1.4.742) does not read it, and goes by `permissions` alone.
 
 ## Other fields that matter
 

@@ -35,7 +35,8 @@
 		"permissions": [
 			"models.request"
 		],
-		"source": "open"
+		"source": "open",
+		"breezellVersions": ["all"]
 	},
 	"contributes": {
 		"commands": [

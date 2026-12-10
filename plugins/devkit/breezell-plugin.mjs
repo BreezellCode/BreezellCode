@@ -1766,7 +1766,7 @@ function readZip(buffer) {
 // package.json checks
 // ---------------------------------------------------------------------------
 
-function checkPackage(pkg, { forMarket = false, nls, dir } = {}) {
+function checkPackage(pkg, { forMarket = false, nls, dir, requireBreezellVersions = false } = {}) {
 	const errors = [];
 	const warnings = [];
 	for (const field of ['displayName', 'description']) {
@@ -1936,6 +1936,15 @@ function checkPackage(pkg, { forMarket = false, nls, dir } = {}) {
 		}
 		if (bz.source !== undefined && bz.source !== 'open' && bz.source !== 'closed') {
 			errors.push('"breezell.source" must be "open" or "closed"');
+		}
+		// The Breezell versions it runs on, read as Breezell reads them (src/vs/base/common/breezellVersions.ts).
+		if (bz.breezellVersions === undefined) {
+			(requireBreezellVersions ? errors : warnings).push('"breezell.breezellVersions" is missing: the Breezell versions the plugin runs on, such as ["all"], [">=1.4.741"] or ["1.4.741", "1.4.742"] (docs/manifest.md)');
+		} else {
+			const parsed = PHONE_PLUGIN.parseBreezellVersions(bz.breezellVersions);
+			if (parsed.error) {
+				errors.push(parsed.error.replace('"breezellVersions"', '"breezell.breezellVersions"'));
+			}
 		}
 	}
 	const kinds = Array.isArray(pkg.extensionKind) ? pkg.extensionKind : pkg.extensionKind ? [pkg.extensionKind] : [];
@@ -2232,7 +2241,8 @@ function submit(dir, flags) {
 			fail(`package.nls${suffix ? `.${suffix}` : ''}.json in the package is not valid JSON`);
 		}
 	};
-	const { errors } = checkPackage(pkg, { forMarket: true, nls: readNls('') });
+	// A new version says which Breezell versions it runs on: Breezell does not install it on the others.
+	const { errors } = checkPackage(pkg, { forMarket: true, nls: readNls(''), requireBreezellVersions: true });
 	if (errors.length) {
 		fail(`the package's package.json:\n  - ${errors.join('\n  - ')}`);
 	}
@@ -2285,7 +2295,7 @@ function submit(dir, flags) {
 	const repository = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
 	const author = typeof pkg.author === 'string' ? { name: pkg.author } : pkg.author ?? { name: pkg.publisher };
 	const versions = (previous?.versions ?? []).filter(v => v.version !== pkg.version);
-	versions.push({ version: pkg.version, path: relPackage, sha256: digest, size: buffer.length, apiVersion: pkg.breezell.apiVersion, permissions: pkg.breezell.permissions ?? [], ...(pkg.breezell.optionalPermissions?.length ? { optionalPermissions: pkg.breezell.optionalPermissions } : {}), publishedAt: new Date().toISOString() });
+	versions.push({ version: pkg.version, path: relPackage, sha256: digest, size: buffer.length, apiVersion: pkg.breezell.apiVersion, permissions: pkg.breezell.permissions ?? [], ...(pkg.breezell.optionalPermissions?.length ? { optionalPermissions: pkg.breezell.optionalPermissions } : {}), breezellVersions: pkg.breezell.breezellVersions, publishedAt: new Date().toISOString() });
 	versions.sort((a, b) => compareVersions(b.version, a.version));
 	const l10n = marketL10n(pkg, readNls);
 	const meta = {
@@ -2346,6 +2356,7 @@ function buildIndex(marketRoot) {
 			l10n: meta.l10n && Object.keys(meta.l10n).length ? meta.l10n : undefined,
 			package: { path: latest.path, sha256: latest.sha256, size: latest.size },
 			updatedAt: latest.publishedAt,
+			...(latest.breezellVersions ? { breezellVersions: latest.breezellVersions } : {}),
 		});
 	}
 	const updatedAt = plugins.map(p => p.updatedAt).sort().pop() ?? '1970-01-01T00:00:00.000Z';
@@ -2408,6 +2419,19 @@ function checkMarket(marketRoot) {
 		}
 		if (pkg.breezell?.source !== entry.source) {
 			problems.push(`${where}: source differs from the package (${pkg.breezell?.source})`);
+		}
+		// Every version says which Breezell versions it runs on: its package.json, or plugin.json for a version
+		// published before the field (Breezell reads the index's). Where both say it, they say the same.
+		if (entry.breezellVersions === undefined) {
+			problems.push(`${where}: no "breezellVersions" (add it to this version in packages/${entry.id}/plugin.json)`);
+		} else {
+			const parsed = PHONE_PLUGIN.parseBreezellVersions(entry.breezellVersions);
+			if (parsed.error) {
+				problems.push(`${where}: ${parsed.error}`);
+			}
+			if (pkg.breezell?.breezellVersions !== undefined && JSON.stringify(pkg.breezell.breezellVersions) !== JSON.stringify(entry.breezellVersions)) {
+				problems.push(`${where}: breezellVersions differ from the package (${JSON.stringify(pkg.breezell.breezellVersions)})`);
+			}
 		}
 		if (entry.source === 'closed' && [...files.keys()].some(f => f.startsWith('extension/src/'))) {
 			problems.push(`${where}: a closed source package contains src/`);
@@ -2533,6 +2557,8 @@ const PHONE_PLUGIN = (() => {
     PHONE_THEME_VARIABLES: () => PHONE_THEME_VARIABLES,
     README_LOCALES: () => README_LOCALES,
     addsOf: () => addsOf,
+    breezellVersionFit: () => breezellVersionFit,
+    compareBreezellVersions: () => compareBreezellVersions,
     compareVersions: () => compareVersions,
     effectivePalette: () => effectivePalette,
     isPhoneMarketPath: () => isPhoneMarketPath,
@@ -2541,6 +2567,7 @@ const PHONE_PLUGIN = (() => {
     isValidPluginId: () => isValidPluginId,
     isValidVersion: () => isValidVersion,
     paletteProblems: () => paletteProblems,
+    parseBreezellVersions: () => parseBreezellVersions,
     parsePhoneMarketEntry: () => parsePhoneMarketEntry,
     parsePhoneMarketIndex: () => parsePhoneMarketIndex,
     parsePhonePluginManifest: () => parsePhonePluginManifest,
@@ -3177,6 +3204,128 @@ const PHONE_PLUGIN = (() => {
     return blocks.find((block) => (block.id !== void 0 ? block.id === lower : block.publisher === publisher) && (!block.versions || block.versions.includes(version)));
   }
   var phoneBlockReason = (block, lang) => (lang !== "en" ? block.l10n?.[PHONE_LOCALES[lang]] : void 0) ?? block.reason;
+
+  // src/vs/base/common/breezellVersions.ts
+  var BREEZELL_VERSIONS_MAX_ITEMS = 32;
+  var VERSION_TEXT = /^\d{1,6}(?:\.\d{1,6}){1,4}$/;
+  var BOUND_TEXT = /^(>=|<=|>|<|=)?(\d{1,6}(?:\.\d{1,6}){1,4})$/;
+  function isBreezellVersion(text) {
+    return VERSION_TEXT.test(text);
+  }
+  function compareBreezellVersions(a, b) {
+    const pa = a.split(".");
+    const pb = b.split(".");
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const x = pa[i] ?? "0";
+      const y = pb[i] ?? "0";
+      if (i === 2) {
+        const width = Math.max(x.length, y.length);
+        const d2 = Number(x.padEnd(width, "0")) - Number(y.padEnd(width, "0"));
+        if (d2 !== 0) {
+          return d2 < 0 ? -1 : 1;
+        }
+        if (x.length !== y.length) {
+          return x.length < y.length ? -1 : 1;
+        }
+        continue;
+      }
+      const d = Number(x) - Number(y);
+      if (d !== 0) {
+        return d < 0 ? -1 : 1;
+      }
+    }
+    return 0;
+  }
+  var laterFrom = (a, b) => {
+    if (!a) {
+      return b;
+    }
+    const c = compareBreezellVersions(a.version, b.version);
+    return c > 0 || c === 0 && !a.inclusive ? a : b;
+  };
+  var earlierTo = (a, b) => {
+    if (!a) {
+      return b;
+    }
+    const c = compareBreezellVersions(a.version, b.version);
+    return c < 0 || c === 0 && !a.inclusive ? a : b;
+  };
+  function parseBreezellVersions(value) {
+    if (value === void 0) {
+      return { ranges: [{}] };
+    }
+    if (!Array.isArray(value) || value.length === 0) {
+      return { error: '"breezellVersions" must be a list of Breezell versions, such as ["all"], [">=1.4.741"] or ["1.4.741", "1.4.742"]' };
+    }
+    if (value.length > BREEZELL_VERSIONS_MAX_ITEMS) {
+      return { error: `"breezellVersions" lists more than ${BREEZELL_VERSIONS_MAX_ITEMS} items: use a range (">=1.4.741")` };
+    }
+    const ranges = [];
+    for (const item of value) {
+      if (typeof item !== "string" || item.trim().length === 0 || item.length > 64) {
+        return { error: `"breezellVersions" item ${JSON.stringify(item)} is not a version or a range` };
+      }
+      const text = item.trim();
+      if (text === "all" || text === "*") {
+        ranges.push({});
+        continue;
+      }
+      let from;
+      let to;
+      for (const part of text.split(/\s+/)) {
+        const match = BOUND_TEXT.exec(part);
+        if (!match) {
+          return { error: `"breezellVersions" item "${text}" is not a version or a range ("1.4.741", ">=1.4.741", ">=1.4.741 <1.5", "all")` };
+        }
+        const op = match[1] ?? "=";
+        const version = match[2];
+        if (op === "=" || op === ">=" || op === ">") {
+          from = laterFrom(from, { version, inclusive: op !== ">" });
+        }
+        if (op === "=" || op === "<=" || op === "<") {
+          to = earlierTo(to, { version, inclusive: op !== "<" });
+        }
+      }
+      if (from && to) {
+        const c = compareBreezellVersions(from.version, to.version);
+        if (c > 0 || c === 0 && !(from.inclusive && to.inclusive)) {
+          return { error: `"breezellVersions" item "${text}" takes in no version` };
+        }
+      }
+      ranges.push({ ...from ? { from } : {}, ...to ? { to } : {} });
+    }
+    return { ranges };
+  }
+  var above = (end, version) => {
+    const c = compareBreezellVersions(end.version, version);
+    return c > 0 || c === 0 && !end.inclusive;
+  };
+  var below = (end, version) => {
+    const c = compareBreezellVersions(end.version, version);
+    return c < 0 || c === 0 && !end.inclusive;
+  };
+  function breezellVersionInRange(range, version) {
+    return !(range.from && above(range.from, version)) && !(range.to && below(range.to, version));
+  }
+  function breezellVersionFit(value, running) {
+    if (!running || !isBreezellVersion(running)) {
+      return { fits: true };
+    }
+    const parsed = parseBreezellVersions(value);
+    if ("error" in parsed) {
+      return { fits: false, unreadable: true };
+    }
+    let needs;
+    for (const range of parsed.ranges) {
+      if (breezellVersionInRange(range, running)) {
+        return { fits: true };
+      }
+      if (range.from && above(range.from, running)) {
+        needs = needs ? compareBreezellVersions(range.from.version, needs.version) < 0 ? range.from : needs : range.from;
+      }
+    }
+    return needs ? { fits: false, needs } : { fits: false };
+  }
   return __toCommonJS(phone_plugin_rules_exports);
 })();
 // ---- end of the generated phone plugin rules ----

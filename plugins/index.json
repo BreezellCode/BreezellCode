@@ -53,7 +53,10 @@
 				"sha256": "753a4a8958b2ff20b6d7b70b78904ef0f3593cf2763df5ba8b9aab8580d44587",
 				"size": 515964
 			},
-			"updatedAt": "2026-12-07T06:39:11.286Z"
+			"updatedAt": "2026-12-07T06:39:11.286Z",
+			"breezellVersions": [
+				">=1.4.65"
+			]
 		},
 		{
 			"id": "breezell.chat-mirror",
@@ -134,7 +137,10 @@
 				"sha256": "7a680297d2d541e67cac29dcad63f98ca7c6367bbce5043c96705ae45735d1a3",
 				"size": 51751
 			},
-			"updatedAt": "2026-10-31T12:23:32.595Z"
+			"updatedAt": "2026-10-31T12:23:32.595Z",
+			"breezellVersions": [
+				"all"
+			]
 		},
 		{
 			"id": "breezell.doc-writer",
@@ -200,7 +206,10 @@
 				"sha256": "de43b46f0ff29639c642fd6194448d05ad6608c3ec7db4e8a5f488d26e83768b",
 				"size": 31095
 			},
-			"updatedAt": "2026-10-30T06:49:32.284Z"
+			"updatedAt": "2026-10-30T06:49:32.284Z",
+			"breezellVersions": [
+				"all"
+			]
 		},
 		{
 			"id": "breezell.focus-player",
@@ -267,7 +276,10 @@
 				"sha256": "a2a17a7ddf00491b3a0503d6e29e377300db36a2701710d8839b47bafb881182",
 				"size": 35382
 			},
-			"updatedAt": "2026-10-29T21:30:05.669Z"
+			"updatedAt": "2026-10-29T21:30:05.669Z",
+			"breezellVersions": [
+				"all"
+			]
 		},
 		{
 			"id": "breezell.focus-timer",
@@ -333,7 +345,10 @@
 				"sha256": "a372044871e4f151c1186011390eadae90939610efd370a870d37a534c962e4d",
 				"size": 23617
 			},
-			"updatedAt": "2026-10-29T21:30:05.758Z"
+			"updatedAt": "2026-10-29T21:30:05.758Z",
+			"breezellVersions": [
+				"all"
+			]
 		},
 		{
 			"id": "breezell.goal",
@@ -413,7 +428,10 @@
 				"sha256": "d527f11a21affb83e0942d22d8ea593b9168dba469beffac0234392fc36c3642",
 				"size": 141099
 			},
-			"updatedAt": "2026-11-21T04:59:51.169Z"
+			"updatedAt": "2026-11-21T04:59:51.169Z",
+			"breezellVersions": [
+				"all"
+			]
 		},
 		{
 			"id": "breezell.gpt-tune",
@@ -482,7 +500,10 @@
 				"sha256": "9f7fc3e1809f5734eda083856e39fc581e9977ffb6d06b70ae92f1b657220e08",
 				"size": 46963
 			},
-			"updatedAt": "2026-11-27T05:11:06.077Z"
+			"updatedAt": "2026-11-27T05:11:06.077Z",
+			"breezellVersions": [
+				">=1.4.64"
+			]
 		},
 		{
 			"id": "breezell.ime",
@@ -563,7 +584,10 @@
 				"sha256": "8ecc74990dca4946c56b8c91bafd6ce5e352e3d298f2800b763fa83cdaf71ecb",
 				"size": 1192261
 			},
-			"updatedAt": "2026-11-20T13:20:52.875Z"
+			"updatedAt": "2026-11-20T13:20:52.875Z",
+			"breezellVersions": [
+				"all"
+			]
 		},
 		{
 			"id": "breezell.island",
@@ -640,7 +664,10 @@
 				"sha256": "193f9867a0ea30f9f8feaa8606f21d2caaea978c7a395aa91bdf65106e394f0f",
 				"size": 124421
 			},
-			"updatedAt": "2026-11-10T07:36:34.105Z"
+			"updatedAt": "2026-11-10T07:36:34.105Z",
+			"breezellVersions": [
+				">=1.4.53"
+			]
 		},
 		{
 			"id": "breezell.pet",
@@ -715,7 +742,10 @@
 				"sha256": "e48d47d3d58872648a539b3ad15c235fd8e9b60a78a9e64264c813611297d2b5",
 				"size": 216214
 			},
-			"updatedAt": "2026-11-03T22:11:49.753Z"
+			"updatedAt": "2026-11-03T22:11:49.753Z",
+			"breezellVersions": [
+				"all"
+			]
 		},
 		{
 			"id": "breezell.starter-pack",
@@ -783,7 +813,10 @@
 				"sha256": "a2ce7e26118116f248d56b2234bc6d4d1c58690cd31f13c1734ea70bc1528b14",
 				"size": 17868
 			},
-			"updatedAt": "2026-10-31T12:23:32.680Z"
+			"updatedAt": "2026-10-31T12:23:32.680Z",
+			"breezellVersions": [
+				"all"
+			]
 		},
 		{
 			"id": "xigong.cf-phone-tunnel",
@@ -834,7 +867,10 @@
 				"sha256": "6ded0dde3ac7667d8143eafe67dd0b6f2420a83f51452440e531c26a7ca5b58f",
 				"size": 132740
 			},
-			"updatedAt": "2026-12-04T09:37:54.406Z"
+			"updatedAt": "2026-12-04T09:37:54.406Z",
+			"breezellVersions": [
+				">=1.4.697"
+			]
 		}
 	]
 }

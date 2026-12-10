@@ -45,7 +45,8 @@
 			"models.select",
 			"agent.tools"
 		],
-		"source": "open"
+		"source": "open",
+		"breezellVersions": ["all"]
 	},
 	"contributes": {
 		"breezell": {

@@ -12,7 +12,7 @@ Read the reference page for the part you touch before writing it: they are short
 
 ## 1. Look before you change anything
 
-- `package.json`: the `breezell` object (`apiVersion`, `permissions`, `optionalPermissions`, `source`) and
+- `package.json`: the `breezell` object (`apiVersion`, `permissions`, `optionalPermissions`, `source`, `breezellVersions`: the Breezell versions it runs on, required to submit) and
   `contributes.breezell`.
 - `types/breezell.d.ts`: the API this project can call. When a call you need is missing, the copy is old:
   replace it, and `tools/breezell-plugin.mjs` with it, from

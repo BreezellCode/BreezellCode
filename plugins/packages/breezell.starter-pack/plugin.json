@@ -64,6 +64,9 @@
 			"permissions": [
 				"agent.tools"
 			],
+			"breezellVersions": [
+				"all"
+			],
 			"publishedAt": "2026-10-31T12:23:32.680Z"
 		},
 		{
@@ -73,6 +76,9 @@
 			"size": 16531,
 			"apiVersion": 1,
 			"permissions": [],
+			"breezellVersions": [
+				"all"
+			],
 			"publishedAt": "2026-10-29T21:30:05.925Z"
 		},
 		{
@@ -82,6 +88,9 @@
 			"size": 14352,
 			"apiVersion": 1,
 			"permissions": [],
+			"breezellVersions": [
+				"all"
+			],
 			"publishedAt": "2026-10-29T21:20:48.185Z"
 		},
 		{
@@ -91,6 +100,9 @@
 			"size": 6924,
 			"apiVersion": 1,
 			"permissions": [],
+			"breezellVersions": [
+				"all"
+			],
 			"publishedAt": "2026-10-29T20:40:12.534Z"
 		}
 	]

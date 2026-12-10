@@ -49,6 +49,9 @@
 				"chat.agent",
 				"chat.events"
 			],
+			"breezellVersions": [
+				">=1.4.65"
+			],
 			"publishedAt": "2026-12-07T06:39:11.286Z"
 		},
 		{
@@ -61,6 +64,9 @@
 				"ui.contribute",
 				"chat.agent",
 				"chat.events"
+			],
+			"breezellVersions": [
+				">=1.4.65"
 			],
 			"publishedAt": "2026-12-07T04:09:13.148Z"
 		},
@@ -75,6 +81,9 @@
 				"chat.agent",
 				"chat.events"
 			],
+			"breezellVersions": [
+				">=1.4.65"
+			],
 			"publishedAt": "2026-11-30T07:07:40.212Z"
 		},
 		{
@@ -87,6 +96,9 @@
 				"ui.contribute",
 				"chat.agent",
 				"chat.events"
+			],
+			"breezellVersions": [
+				">=1.4.65"
 			],
 			"publishedAt": "2026-11-30T06:49:05.787Z"
 		},
@@ -101,6 +113,9 @@
 				"chat.agent",
 				"chat.events"
 			],
+			"breezellVersions": [
+				">=1.4.65"
+			],
 			"publishedAt": "2026-11-28T09:40:35.952Z"
 		},
 		{
@@ -113,6 +128,9 @@
 				"ui.contribute",
 				"chat.agent",
 				"chat.events"
+			],
+			"breezellVersions": [
+				">=1.4.65"
 			],
 			"publishedAt": "2026-11-26T16:27:16.470Z"
 		},
@@ -127,6 +145,9 @@
 				"chat.agent",
 				"chat.events"
 			],
+			"breezellVersions": [
+				">=1.4.65"
+			],
 			"publishedAt": "2026-11-26T08:40:47.739Z"
 		},
 		{
@@ -139,6 +160,9 @@
 				"ui.contribute",
 				"chat.agent",
 				"chat.events"
+			],
+			"breezellVersions": [
+				">=1.4.65"
 			],
 			"publishedAt": "2026-11-25T15:55:04.180Z"
 		},
@@ -153,6 +177,9 @@
 				"chat.agent",
 				"chat.events"
 			],
+			"breezellVersions": [
+				">=1.4.65"
+			],
 			"publishedAt": "2026-11-23T14:56:01.144Z"
 		},
 		{
@@ -164,6 +191,9 @@
 			"permissions": [
 				"ui.contribute",
 				"chat.agent"
+			],
+			"breezellVersions": [
+				">=1.4.65"
 			],
 			"publishedAt": "2026-11-23T13:49:59.460Z"
 		},
@@ -177,6 +207,9 @@
 				"ui.contribute",
 				"chat.agent"
 			],
+			"breezellVersions": [
+				">=1.4.65"
+			],
 			"publishedAt": "2026-11-23T13:36:40.886Z"
 		},
 		{
@@ -189,6 +222,9 @@
 				"ui.contribute",
 				"chat.agent"
 			],
+			"breezellVersions": [
+				">=1.4.65"
+			],
 			"publishedAt": "2026-11-23T08:40:15.064Z"
 		},
 		{
@@ -200,6 +236,9 @@
 			"permissions": [
 				"ui.contribute",
 				"chat.agent"
+			],
+			"breezellVersions": [
+				">=1.4.65"
 			],
 			"publishedAt": "2026-11-23T07:29:49.397Z"
 		}

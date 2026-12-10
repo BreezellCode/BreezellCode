@@ -36,7 +36,8 @@
 		"permissions": [
 			"chat.events"
 		],
-		"source": "open"
+		"source": "open",
+		"breezellVersions": ["all"]
 	},
 	"contributes": {
 		"breezell": {

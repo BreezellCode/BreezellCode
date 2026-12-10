@@ -14,7 +14,8 @@
 	"breezell": {
 		"apiVersion": {{apiVersion}},
 		"permissions": ["chat.events"],
-		"source": "{{source}}"
+		"source": "{{source}}",
+		"breezellVersions": ["all"]
 	},
 	"contributes": {
 		"breezell": {

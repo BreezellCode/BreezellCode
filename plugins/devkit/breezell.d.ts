@@ -544,7 +544,12 @@ declare module 'vscode' {
 		}
 
 		export interface AgentUsage {
-			readonly context?: { readonly tokens: number; readonly window?: number; readonly parts?: AgentContextParts };
+			/**
+			 * `rulesInConversation` (Breezell newer than 1.4.741): Breezell's own rules reach the agent in the conversation
+			 * rather than in its system prompt (Antigravity CLI), so the context panel takes them out of the conversation
+			 * instead of the system prompt.
+			 */
+			readonly context?: { readonly tokens: number; readonly window?: number; readonly parts?: AgentContextParts; readonly rulesInConversation?: boolean };
 			readonly models: readonly { readonly model: string; readonly inputTokens: number; readonly outputTokens: number; readonly cacheReadTokens: number; readonly cacheWriteTokens: number }[];
 		}
 

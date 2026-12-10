@@ -77,6 +77,9 @@
 				"models.select",
 				"agent.tools"
 			],
+			"breezellVersions": [
+				"all"
+			],
 			"publishedAt": "2026-10-31T12:23:32.595Z"
 		},
 		{
@@ -90,6 +93,9 @@
 				"chat.send",
 				"chat.approve",
 				"models.select"
+			],
+			"breezellVersions": [
+				"all"
 			],
 			"publishedAt": "2026-10-30T12:33:41.824Z"
 		},
@@ -105,6 +111,9 @@
 				"chat.approve",
 				"models.select"
 			],
+			"breezellVersions": [
+				"all"
+			],
 			"publishedAt": "2026-10-30T12:12:30.655Z"
 		},
 		{
@@ -117,6 +126,9 @@
 				"chat.read",
 				"chat.send",
 				"chat.approve"
+			],
+			"breezellVersions": [
+				"all"
 			],
 			"publishedAt": "2026-10-30T10:56:01.016Z"
 		}

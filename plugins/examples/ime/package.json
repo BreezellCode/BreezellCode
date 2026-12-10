@@ -44,7 +44,8 @@
 			"editor.read",
 			"chat.input"
 		],
-		"source": "open"
+		"source": "open",
+		"breezellVersions": ["all"]
 	},
 	"contributes": {
 		"breezell": {

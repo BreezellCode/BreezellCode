@@ -14,7 +14,8 @@
 	"breezell": {
 		"apiVersion": {{apiVersion}},
 		"permissions": [],
-		"source": "{{source}}"
+		"source": "{{source}}",
+		"breezellVersions": ["all"]
 	},
 	"contributes": {
 		"commands": [

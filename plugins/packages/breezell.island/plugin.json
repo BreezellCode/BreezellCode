@@ -73,6 +73,9 @@
 				"ui.overlay",
 				"chat.read"
 			],
+			"breezellVersions": [
+				">=1.4.53"
+			],
 			"publishedAt": "2026-11-10T07:36:34.105Z"
 		},
 		{
@@ -89,6 +92,9 @@
 			"optionalPermissions": [
 				"ui.overlay",
 				"chat.read"
+			],
+			"breezellVersions": [
+				">=1.4.53"
 			],
 			"publishedAt": "2026-11-08T11:27:32.469Z"
 		}

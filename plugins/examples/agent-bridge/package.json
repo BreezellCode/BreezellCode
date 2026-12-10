@@ -40,7 +40,8 @@
 			"chat.agent",
 			"chat.events"
 		],
-		"source": "open"
+		"source": "open",
+		"breezellVersions": [">=1.4.65"]
 	},
 	"contributes": {
 		"breezell": {

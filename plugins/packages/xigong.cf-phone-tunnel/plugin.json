@@ -47,6 +47,9 @@
 			"permissions": [
 				"agent.tools"
 			],
+			"breezellVersions": [
+				">=1.4.697"
+			],
 			"publishedAt": "2026-12-04T09:37:54.406Z"
 		}
 	]

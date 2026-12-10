@@ -40,7 +40,8 @@
 			"ui.modify",
 			"chat.events"
 		],
-		"source": "open"
+		"source": "open",
+		"breezellVersions": ["all"]
 	},
 	"contributes": {
 		"commands": [

@@ -41,7 +41,8 @@
 			"ui.overlay",
 			"chat.read"
 		],
-		"source": "open"
+		"source": "open",
+		"breezellVersions": [">=1.4.53"]
 	},
 	"contributes": {
 		"configuration": {

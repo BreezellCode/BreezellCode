@@ -63,6 +63,9 @@
 			"permissions": [
 				"chat.events"
 			],
+			"breezellVersions": [
+				"all"
+			],
 			"publishedAt": "2026-10-29T21:30:05.669Z"
 		},
 		{
@@ -73,6 +76,9 @@
 			"apiVersion": 1,
 			"permissions": [
 				"chat.events"
+			],
+			"breezellVersions": [
+				"all"
 			],
 			"publishedAt": "2026-10-29T21:20:48.005Z"
 		},
@@ -85,6 +91,9 @@
 			"permissions": [
 				"chat.events"
 			],
+			"breezellVersions": [
+				"all"
+			],
 			"publishedAt": "2026-10-29T21:03:27.827Z"
 		},
 		{
@@ -96,6 +105,9 @@
 			"permissions": [
 				"chat.events"
 			],
+			"breezellVersions": [
+				"all"
+			],
 			"publishedAt": "2026-10-29T20:15:46.500Z"
 		},
 		{
@@ -106,6 +118,9 @@
 			"apiVersion": 1,
 			"permissions": [
 				"chat.events"
+			],
+			"breezellVersions": [
+				"all"
 			],
 			"publishedAt": "2026-10-29T19:37:08.675Z"
 		}
