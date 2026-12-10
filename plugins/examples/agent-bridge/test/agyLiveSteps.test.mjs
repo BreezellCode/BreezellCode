@@ -237,3 +237,139 @@ for (const copy of [false, true]) test(`read ${copy ? 'from a copy' : 'where it 
 	reader.dispose();
 	agy.done();
 });
+
+const varintField = (field, value) => [...varint(field * 8), ...varint(value)];
+const encodeGroup = g => [
+	...(g.name ? textField(1, g.name) : []),
+	...(g.children ?? []).flatMap(c => bytesField(2, encodeGroup(c))),
+	...(g.tokens ? varintField(3, g.tokens) : []),
+];
+const encodeTopGroup = g => [
+	...(g.name ? textField(1, g.name) : []),
+	...(g.type ? varintField(2, g.type) : []),
+	...(g.source ? textField(3, g.source) : []),
+	...(g.tokens ? varintField(4, g.tokens) : []),
+	...(g.children ?? []).flatMap(c => bytesField(5, encodeGroup(c))),
+];
+/** A `gen_metadata` row (`CortexStepGeneratorMetadata`: 1=chat_model -> 9=chat_start_metadata -> 10=context_window_metadata). */
+const genMetadata = ({ estimated = 0, maxContext = 512_000, totalTokens = 0, groups = [] } = {}) => {
+	const breakdown = [...groups.flatMap(g => bytesField(1, encodeTopGroup(g))), ...(totalTokens ? varintField(2, totalTokens) : [])];
+	const windowMeta = [...(estimated ? varintField(1, estimated) : []), ...(breakdown.length ? bytesField(3, breakdown) : []), ...(maxContext ? varintField(4, maxContext) : [])];
+	return Uint8Array.from(bytesField(1, bytesField(9, bytesField(10, windowMeta))));
+};
+
+test('agyContextMetadataOf and agyContextPartsOf: maps TokenType groups, splits Breezell vs external MCP tools, and scales down to actualTokens', () => {
+	const payload = genMetadata({
+		estimated: 22_000,
+		maxContext: 512_000,
+		totalTokens: 20_000,
+		groups: [
+			{ name: 'System Prompt', type: 1, tokens: 3_000 },
+			{
+				name: 'Tools', type: 2, tokens: 8_000, children: [
+					{ name: 'read_file', tokens: 1_000 },
+					{ name: 'mcp_breezell_edit_file', tokens: 2_000 },
+					{ name: 'mcp_breezell_mcp_github_search', tokens: 1_500 },
+					{ name: 'mcp_linear_list', tokens: 500 },
+				],
+			},
+			{ name: 'Rules', type: 3, tokens: 600 },
+			{ name: 'MCP Tools', type: 4, tokens: 400 },
+			{ name: 'Skills', type: 5, tokens: 1_200 },
+			{ name: 'Subagents', type: 6, tokens: 300 },
+			{ name: 'Chat Messages', type: 7, tokens: 6_000 },
+			{ name: 'Workflows', type: 8, tokens: 200 },
+			{ name: 'Plugins', type: 9, tokens: 100 },
+			{ name: 'Flows', type: 10, tokens: 200 },
+		],
+	});
+	const meta = live.agyContextMetadataOf(payload);
+	assert.equal(meta.estimatedTokens, 22_000);
+	assert.equal(meta.maxContextTokens, 512_000);
+	assert.equal(meta.totalTokens, 20_000);
+	assert.equal(meta.groups.length, 10);
+
+	// No downscaling when total <= actualTokens (total is max(20_000, groupSum=20_000) = 20_000).
+	const ownTools = new Set(['edit_file', 'run_terminal_cmd']);
+	assert.deepEqual(live.agyContextPartsOf(meta, 25_000, 'breezell', ownTools), {
+		systemPrompt: 3_000,
+		tools: 6_000, // 8_000 - 1_500 (bridged github MCP) - 500 (agy-own linear MCP)
+		rules: 600,
+		skills: 1_700, // 1_200 + 200 + 100 + 200
+		mcp: 2_400, // 400 + 1_500 + 500
+		subagents: 300,
+	});
+
+	// Proportional downscaling when agy's char-estimate total (20_000) exceeds actual API tokens (15_000 -> scale 0.75).
+	assert.deepEqual(live.agyContextPartsOf(meta, 15_000, 'breezell', ownTools), {
+		systemPrompt: 2_250,
+		tools: 4_500,
+		rules: 450,
+		skills: 1_275,
+		mcp: 1_800,
+		subagents: 225,
+	});
+
+	// Fallback when ownTools is omitted: mcp_breezell_<plain> stays in tools, mcp_breezell_mcp_* and other mcp_* move to mcp.
+	assert.deepEqual(live.agyContextPartsOf(meta, 25_000, 'breezell'), {
+		systemPrompt: 3_000,
+		tools: 6_000,
+		rules: 600,
+		skills: 1_700,
+		mcp: 2_400,
+		subagents: 300,
+	});
+
+	// Malformed or empty payloads return undefined cleanly.
+	assert.equal(live.agyContextMetadataOf(Uint8Array.from([0xff, 0xff])), undefined);
+	assert.equal(live.agyContextMetadataOf(genMetadata({ estimated: 0, maxContext: 0, totalTokens: 0, groups: [] })), undefined);
+	assert.equal(live.agyContextPartsOf(undefined, 10_000, 'breezell'), undefined);
+});
+
+for (const copy of [false, true]) {
+	test(`readContext ${copy ? 'from a copy (WSL)' : 'where it is'}: reads latest gen_metadata across updates and WAL checkpoints, and safely returns undefined when gen_metadata table is absent`, async () => {
+		// Minimal DB without gen_metadata table: read() still works, readContext() returns undefined.
+		const minimal = agyDatabase();
+		const minimalReader = live.agyLiveSteps(minimal.file, { copy });
+		minimal.put(1, modelStep('Thinking.'));
+		assert.equal(await minimalReader.readContext(), undefined);
+		assert.equal((await minimalReader.read(1)).get(1).thinking, 'Thinking.');
+		minimalReader.dispose();
+		minimal.done();
+
+		// DB with gen_metadata table: latest row read, updated across WAL checkpoints.
+		const agy = agyDatabase();
+		agy.db.exec('create table gen_metadata (idx integer primary key, data blob, size integer not null default 0)');
+		const putMeta = agy.db.prepare('insert or replace into gen_metadata (idx, data, size) values (?, ?, ?)');
+		const reader = live.agyLiveSteps(agy.file, { copy });
+		assert.equal(await reader.readContext(), undefined, 'empty table: nothing yet');
+
+		const row0 = genMetadata({ maxContext: 512_000, totalTokens: 12_000, groups: [{ name: 'System', type: 1, tokens: 2_000 }, { name: 'Tools', type: 2, tokens: 6_000 }] });
+		putMeta.run(0, row0, row0.length);
+		const first = await reader.readContext();
+		assert.equal(first.maxContextTokens, 512_000);
+		assert.equal(first.totalTokens, 12_000);
+		assert.equal(first.groups[0].tokens, 2_000);
+		// Reading again with no DB change returns cached result cleanly.
+		assert.deepEqual(await reader.readContext(), first);
+
+		// WAL checkpoint + newer gen_metadata row with updated breakdown.
+		agy.db.exec('pragma wal_checkpoint(truncate)');
+		const row1 = genMetadata({ maxContext: 1_000_000, totalTokens: 18_000, groups: [{ name: 'System', type: 1, tokens: 2_500 }, { name: 'Rules', type: 3, tokens: 900 }] });
+		putMeta.run(1, row1, row1.length);
+		const second = await reader.readContext();
+		assert.equal(second.maxContextTokens, 1_000_000);
+		assert.equal(second.totalTokens, 18_000);
+		assert.equal(second.groups[1].tokens, 900);
+
+		agy.db.exec('pragma wal_checkpoint(restart)');
+		const row2 = genMetadata({ maxContext: 1_000_000, totalTokens: 20_000, groups: [{ name: 'Skills', type: 5, tokens: 1_500 }] });
+		putMeta.run(2, row2, row2.length);
+		const third = await reader.readContext();
+		assert.equal(third.totalTokens, 20_000);
+		assert.equal(third.groups[0].tokens, 1_500);
+
+		reader.dispose();
+		agy.done();
+	});
+}

@@ -109,7 +109,7 @@ export interface Reply {
 }
 
 export type ModelUsage = { model: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
-export type Usage = { context?: { tokens: number; window?: number; parts?: ContextParts }; models: ModelUsage[] };
+export type Usage = { context?: { tokens: number; window?: number; parts?: ContextParts; rulesInConversation?: boolean }; models: ModelUsage[] };
 /**
  * What the context holds besides the conversation, in tokens, as the agent counts it (vscode.breezell.AgentContextParts):
  * Breezell counts the rest of `tokens` as the conversation.

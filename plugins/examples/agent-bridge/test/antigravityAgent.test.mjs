@@ -38,7 +38,7 @@ const TOOLS = [
  * `told`: a Breezell that takes a thought told after (thinkingStarted).
  */
 function recorder(approve = () => true, told = false) {
-	const log = { text: [], tools: [], sessions: [], usage: [], approvals: [], order: [] };
+	const log = { text: [], tools: [], sessions: [], usage: [], compactions: [], approvals: [], order: [] };
 	return {
 		log,
 		reply: {
@@ -49,6 +49,7 @@ function recorder(approve = () => true, told = false) {
 			tool: t => { log.tools.push(JSON.parse(JSON.stringify(t))); log.order.push(`tool ${t.id} ${t.status}${t.parent ? ` <${t.parent}>` : ''}`); },
 			session: id => log.sessions.push(id),
 			usage: u => log.usage.push(u),
+			compaction: c => { log.compactions.push(c); log.order.push(`compaction ${c.phase} ${c.trigger}`); },
 			approve: async request => { log.approvals.push(request); return approve(request); },
 		},
 	};
@@ -60,7 +61,7 @@ const token = () => {
 };
 
 /** One turn against a fake agy: the process it starts, the arguments, what Breezell's tools were asked to run. */
-function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, transcripts, thoughtWaitMs, followMs, modelIdOf, liveSteps, liveMs, ownMcpTold, result, hook, texts, callTool } = {}) {
+function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, transcripts, thoughtWaitMs, followMs, modelIdOf, liveSteps, liveMs, compactWaitMs, keepAlive, model = 'gemini-4-hydrogen-high', ownMcpTold, result, hook, texts, callTool } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), 'agent-bridge-agyconv-'));
 	const folders = { tools: { local: join(dir, 'tools'), agent: join(dir, 'tools') }, attachments: { local: join(dir, 'attachments'), agent: join(dir, 'attachments') } };
 	const child = fakeChild();
@@ -73,7 +74,7 @@ function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, t
 	const served = { answer: undefined, disposed: false };
 	const run = {
 		folders,
-		model: 'gemini-4-hydrogen-high',
+		model,
 		// `hook`: the bridge gives agy's hook for its own MCP calls (approvals.ts), and the endpoint it asks.
 		serve: async answer => { served.answer = answer; return { entry: { serverUrl: 'http://127.0.0.1:1234/mcp/abc', headers: { Authorization: 'Bearer secret' } }, ...(hook ? { endpoint: { url: 'http://127.0.0.1:1234/mcp/abc', token: 'secret' } } : {}), dispose: () => { served.disposed = true; } }; },
 		...(hook ? { hook: { command: address => `run-hook ${address}` } } : {}),
@@ -84,12 +85,14 @@ function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, t
 		...(modelIdOf ? { modelIdOf } : {}),
 		...(liveSteps ? { liveStepsOf: conversation => liveSteps[conversation] } : {}),
 		...(liveMs !== undefined ? { liveMs } : {}),
+		...(compactWaitMs !== undefined ? { compactWaitMs } : {}),
 		...(ownMcpTold ? { ownMcpTold } : {}),
 	};
 	const controls = {
 		breezellTools: tools,
 		callBreezellTool: async (name, input, id) => { ran.push([name, input, id]); return callTool ? callTool(name, input, id) : result?.(name) ?? (name === 'ask_question' ? { text: 'The user answered: Tabs', answers: [{ question_id: 'q1', selected: ['Tabs'] }] } : name === 'memories_recall' ? { text: '2 memories', resultType: 'search', count: 2 } : { text: `${name} done` }); },
 		...(stallMs ? { stallMs } : {}),
+		...(keepAlive ? { keepAlive } : {}),
 	};
 	const { reply, log } = recorder(approve, told);
 	const cancel = token();
@@ -130,6 +133,7 @@ test('a new conversation: its arguments, the rules of the run, Breezell\'s MCP s
 	assert.deepEqual(settings.permissions.deny.slice(0, 2), ['command(*)', 'write_file(*)'], 'its own writing and commands are Breezell\'s');
 	assert.ok(settings.permissions.deny.includes(`read_file(${s.folders.tools.agent}/)`), 'its folder of Breezell\'s settings fenced off');
 	assert.ok(settings.permissions.allow.includes('mcp(breezell/*)'));
+	assert.ok(settings.permissions.allow.includes('read_file(*)'), 'reading files allowed without prompting');
 
 	// the MCP server: in the conversation's own folder, no time limit (an approval may wait), Breezell's main tools loaded at the start
 	const server = s.config().mcpServers.breezell;
@@ -730,8 +734,10 @@ test('a call agy refused for want of an approval and ended its turn on (no hook 
 			assert.deepEqual(s.log.text, ['\n\nStopped: you did not allow `probe/ping`.\n']);
 		}
 		assert.deepEqual(s.ran.map(([name, input, id]) => [name, input.questions.map(q => [q.question, q.options.map(o => o.label)]), id]), [['ask_question', [['Allow `probe/ping`?', ['Allow', 'No']]], 'c1:grant-1']], `${pick} ${silent}`);
-		const row = s.log.tools.filter(t => t.id === 'c1:2').at(-1);
-		assert.deepEqual([row.status, silent ? row.output : undefined], ['error', silent ? agy.AGY_NOT_RUN : undefined], 'its row ends as failed');
+		// Breezell keeps a row's first end: it never ends as done first.
+		const rows = s.log.tools.filter(t => t.id === 'c1:2');
+		assert.deepEqual(rows.map(t => t.status), ['running', 'error'], `${pick} ${silent}: its row ends once, as failed`);
+		assert.equal(rows.at(-1).output, silent ? agy.AGY_NOT_RUN : refusal.message);
 		rmSync(s.dir, { recursive: true, force: true });
 	}
 });
@@ -748,6 +754,56 @@ test('a call agy refused so with no question card to ask in (a teammate): the us
 	assert.deepEqual(s.ran, [], 'nothing asked');
 	assert.deepEqual(s.log.text, ['\n\nStopped: `probe/ping` needs approval.\n\nStopped: `read_file` needs approval.\n']);
 	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('a read agy refused with nothing said (a file under .vscode, as agy 1.5.27 does): its row ends once, as not run, and the stop names the file; one that ran is done', async () => {
+	const s = setup({ texts: GRANT_TEXTS });
+	await startedOf(s);
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	step(s.child, { step_index: 0, state: 'DONE', step_type: 'user_input' });
+	step(s.child, { step_index: 1, state: 'DONE', step_type: 'agent_response' });
+	const read = (index, Path, end) => {
+		step(s.child, { step_index: index, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path } } });
+		step(s.child, { step_index: index, state: 'DONE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path }, ...end } });
+	};
+	// As agy streamed them: the one it refused ends DONE with no output and no error; its result alone says so.
+	read(2, '/proj/src/a.cpp', { output: '40 lines, 1200 bytes' });
+	read(3, '/proj/.vscode/run.ps1', {});
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: '', denied_actions: [{ action: 'read_file', display_name: 'ReadFile' }] } });
+	await settle();
+	s.child.end(0);
+	assert.deepEqual(await s.done, { session: 'c1' });
+	assert.deepEqual(s.log.tools.filter(t => t.id === 'c1:2').map(t => t.status), ['running', 'done']);
+	const refused = s.log.tools.filter(t => t.id === 'c1:3');
+	assert.deepEqual(refused.map(t => [t.status, t.output]), [['running', undefined], ['error', agy.AGY_NOT_RUN]], 'never done first');
+	assert.deepEqual(s.log.text, ['\n\nStopped: `read_file(/proj/.vscode/run.ps1)` needs approval.\n']);
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('a call that ran and returned nothing (an empty file) is done: once its model is asked again, or at its result when nothing was refused', async () => {
+	for (const goesOn of [true, false]) {
+		const s = setup({ texts: GRANT_TEXTS });
+		await startedOf(s);
+		s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+		step(s.child, { step_index: 0, state: 'DONE', step_type: 'user_input' });
+		step(s.child, { step_index: 1, state: 'DONE', step_type: 'agent_response' });
+		step(s.child, { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/proj/empty.txt' } } });
+		step(s.child, { step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/proj/empty.txt' } } });
+		await settle();
+		assert.deepEqual(s.log.tools.filter(t => t.id === 'c1:2').map(t => t.status), ['running'], 'not known yet');
+		if (goesOn) {
+			step(s.child, { step_index: 3, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'It is empty.' });
+			await settle();
+			assert.deepEqual(s.log.tools.filter(t => t.id === 'c1:2').map(t => t.status), ['running', 'done'], 'its model was asked again: it ran');
+		}
+		s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: goesOn ? 'It is empty.' : '' } });
+		await settle();
+		s.child.end(0);
+		assert.deepEqual(await s.done, { session: 'c1' });
+		assert.deepEqual(s.log.tools.filter(t => t.id === 'c1:2').map(t => t.status), ['running', 'done'], `${goesOn}: done once`);
+		assert.deepEqual(s.log.text, goesOn ? ['It is empty.'] : [], 'no stop told');
+		rmSync(s.dir, { recursive: true, force: true });
+	}
 });
 
 test('the hook\'s command as agy\'s shell runs it, its matcher, and what agy says of a call it refused', () => {
@@ -1002,4 +1058,208 @@ test('a teammate in Breezell\'s Teams: its new session is told it asks the user 
 		await s.done;
 		rmSync(s.dir, { recursive: true, force: true });
 	}
+});
+
+test('trustedWorkspaces in --settings: trusts tools folder, workspace cwd, and addDirs (cleaned and deduplicated, including Windows roots)', async () => {
+	// Direct agySettings helper: strips trailing slashes except roots and deduplicates.
+	const folders = { tools: { local: '/t/', agent: '/t/' }, attachments: { local: '/a', agent: '/a' } };
+	const direct = agy.agySettings(folders, [], { trusted: ['/proj/', '/proj', '/', 'C:\\', 'C:\\repo\\', '/extra/'] });
+	assert.deepEqual(direct.trustedWorkspaces, ['/t', '/proj', '/', 'C:\\', 'C:\\repo', '/extra']);
+
+	// Wired into runAgyTurn: includes tools folder, cwd, and addDirs.
+	const s = setup({ turn: { cwd: '/proj/', addDirs: ['/other/', '/proj'] } });
+	await startedOf(s);
+	const settings = JSON.parse(s.started[0].args[s.started[0].args.indexOf('--settings') + 1]);
+	assert.deepEqual(settings.trustedWorkspaces, [s.folders.tools.agent, '/proj', '/other']);
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('context breakdown and window from liveSteps.readContext(): splits Breezell vs external MCP tools, flags rulesInConversation, and caches window across turns', async () => {
+	const meta = {
+		maxContextTokens: 512_000,
+		totalTokens: 20_000,
+		groups: [
+			{ name: 'System Prompt', type: 1, tokens: 3_000 },
+			{
+				name: 'Tools', type: 2, tokens: 8_000, children: [
+					{ name: 'read_file', tokens: 1_000 },
+					{ name: 'mcp_breezell_edit_file', tokens: 2_000 },
+					{ name: 'mcp_breezell_mcp_github_search', tokens: 1_500 },
+					{ name: 'mcp_linear_list', tokens: 500 },
+				],
+			},
+			{ name: 'Rules', type: 3, tokens: 600 },
+			{ name: 'MCP Tools', type: 4, tokens: 400 },
+			{ name: 'Skills', type: 5, tokens: 1_200 },
+			{ name: 'Subagents', type: 6, tokens: 300 },
+			{ name: 'Chat Messages', type: 7, tokens: 6_500 },
+		],
+	};
+	let currentMeta = meta;
+	const reader = { read: async () => new Map(), readContext: async () => currentMeta, dispose: () => { } };
+	const s = setup({ model: 'gemini-4-ctx-breakdown', liveSteps: { c1: reader } });
+	await startedOf(s);
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	// First response: actual tokens (15_000) < breakdown total (20_000) -> proportional scale 0.75.
+	step(s.child, { step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: 'Hi', usage: { input_tokens: 15_000, output_tokens: 100, cache_read_tokens: 0 } });
+	await settle();
+	// Second response: readContext returns undefined -> falls back to cached window (512_000) without parts.
+	currentMeta = undefined;
+	step(s.child, { step_index: 2, state: 'DONE', step_type: 'agent_response', text_delta: '!', usage: { input_tokens: 2_000, output_tokens: 50, cache_read_tokens: 14_000 } });
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	s.child.end(0);
+	await s.done;
+	assert.deepEqual(s.log.usage, [
+		{
+			context: {
+				tokens: 15_000,
+				window: 512_000,
+				parts: { systemPrompt: 2_250, tools: 4_500, rules: 450, skills: 900, mcp: 1_800, subagents: 225 },
+				rulesInConversation: true,
+			},
+			models: [{ model: 'gemini-4-ctx-breakdown', inputTokens: 15_000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0 }],
+		},
+		{
+			context: { tokens: 16_000, window: 512_000 },
+			models: [{ model: 'gemini-4-ctx-breakdown', inputTokens: 2_000, outputTokens: 50, cacheReadTokens: 14_000, cacheWriteTokens: 0 }],
+		},
+	]);
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('manual compaction (turn.compact): omits --disable-slash-commands, waits for init and Mendel readiness log before sending /compact, emits postTokens usage and compaction done, and cleans up log', async () => {
+	// Missing session: fails immediately without spawning agy.
+	const missing = setup({ turn: { compact: true, text: '' } });
+	assert.deepEqual(await missing.done, { error: 'No Antigravity CLI conversation to compress yet.' });
+	assert.equal(missing.started.length, 0);
+	rmSync(missing.dir, { recursive: true, force: true });
+
+	// Successful manual compaction with Mendel log readiness + kept-process retirement.
+	const meta = {
+		maxContextTokens: 512_000,
+		totalTokens: 20_000,
+		groups: [
+			{ name: 'System Prompt', type: 1, tokens: 3_000 },
+			{ name: 'Tools', type: 2, tokens: 6_000 },
+			{ name: 'Chat Messages', type: 7, tokens: 11_000 },
+		],
+	};
+	const retired = [];
+	const adopted = [];
+	const keepAlive = {
+		conversation: 'conv-1',
+		pool: {
+			enabled: true,
+			take: async (conv, key) => { retired.push([conv, key]); return { kept: undefined, busy: false }; },
+			adopt: (conv, cand) => { adopted.push([conv, cand]); return true; },
+			release: async () => { },
+			retire: async () => { },
+		},
+	};
+	const reader = { read: async () => new Map(), readContext: async () => meta, dispose: () => { } };
+	const s = setup({
+		model: 'gemini-4-compact-ok',
+		turn: { compact: true, session: 'c1', text: '' },
+		liveSteps: { c1: reader },
+		compactWaitMs: 1_500,
+		keepAlive,
+		hook: true,
+	});
+	// Wait until agy process starts.
+	for (let i = 0; i < 200 && !s.started.length; i++) {
+		await new Promise(resolve => setTimeout(resolve, 5));
+	}
+	assert.equal(s.started.length, 1);
+	const { args } = s.started[0];
+	assert.ok(!args.includes('--disable-slash-commands'), 'slash commands enabled for /compact');
+	assert.deepEqual(args.slice(args.indexOf('--conversation'), args.indexOf('--conversation') + 2), ['--conversation', 'c1']);
+	const logPath = args[args.indexOf('--log-file') + 1];
+	assert.ok(logPath && logPath.startsWith(s.folders.tools.local), '--log-file passed in tools folder');
+	assert.equal(s.served.answer, undefined, 'manual compact does not start MCP server');
+	assert.equal(retired.length, 1, 'keepAlive pool checked so any kept --disable-slash-commands process is retired');
+	assert.equal(adopted.length, 0, 'compact process is never adopted into keepAlive');
+	assert.deepEqual(s.log.compactions, [{ phase: 'started', trigger: 'manual' }]);
+	assert.equal(s.child.sent.length, 0, 'waits for init before writing /compact');
+
+	// Emit init; /compact still waits until Mendel flags & slash command reload appear in logPath.
+	s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	await new Promise(resolve => setTimeout(resolve, 40));
+	assert.equal(s.child.sent.length, 0, 'waits for Mendel readiness in log file');
+	writeFileSync(logPath, 'INFO Fetching UseAICodeMendel flags\nINFO Slash commands unchanged after reload\n', 'utf8');
+	for (let i = 0; i < 200 && !s.child.sent.length; i++) {
+		await new Promise(resolve => setTimeout(resolve, 10));
+	}
+	assert.deepEqual(s.child.sent, [{ event: 'user', message: { content: '/compact' } }]);
+
+	// Suppressed text/reasoning during turn.compact; checkpoint DONE emits postTokens usage (without parts) + compaction done.
+	step(s.child, { step_index: 5, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'ignored' });
+	step(s.child, { step_index: 6, state: 'ACTIVE', step_type: 'checkpoint' });
+	// preTokens = 18_000 + 2_000 = 20_000; overhead = 3_000 + 6_000 = 9_000; summaryTokens = 1_400 - 400 = 1_000 -> postTokens = 10_000.
+	step(s.child, { step_index: 6, state: 'DONE', step_type: 'checkpoint', usage: { input_tokens: 2_000, output_tokens: 1_400, thinking_tokens: 400, cache_read_tokens: 18_000 } });
+	s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: '' } });
+	s.child.end(0);
+	assert.deepEqual(await s.done, { session: 'c1' });
+	assert.deepEqual(s.log.text, [], 'text suppressed during manual compaction');
+	assert.deepEqual(s.log.compactions, [
+		{ phase: 'started', trigger: 'manual' },
+		{ phase: 'done', trigger: 'manual', preTokens: 20_000, postTokens: 10_000 },
+	]);
+	assert.deepEqual(s.log.usage, [{
+		context: { tokens: 10_000, window: 512_000 },
+		models: [{ model: 'gemini-4-compact-ok', inputTokens: 2_000, outputTokens: 1_400, cacheReadTokens: 18_000, cacheWriteTokens: 0 }],
+	}], 'manual compact usage omits parts so Breezell keeps previous breakdown until next turn');
+	await settle();
+	assert.equal(existsSync(logPath), false, 'compact log cleaned up after turn');
+	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('manual compaction failure and auto-compaction during a normal turn', async () => {
+	// Manual compact where agy finishes without running a checkpoint -> compaction failed + error.
+	const noCheckpoint = setup({ turn: { compact: true, session: 'c1', text: '' }, compactWaitMs: 0 });
+	for (let i = 0; i < 200 && !noCheckpoint.started.length; i++) {
+		await new Promise(resolve => setTimeout(resolve, 5));
+	}
+	noCheckpoint.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	await startedOf(noCheckpoint);
+	noCheckpoint.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: 'literal text' } });
+	noCheckpoint.child.end(0);
+	const res1 = await noCheckpoint.done;
+	assert.equal(res1.session, 'c1');
+	assert.match(res1.error, /did not compact/i);
+	assert.deepEqual(noCheckpoint.log.compactions, [
+		{ phase: 'started', trigger: 'manual' },
+		{ phase: 'failed', trigger: 'manual' },
+	]);
+	rmSync(noCheckpoint.dir, { recursive: true, force: true });
+
+	// Auto-compaction during a normal turn: checkpoint ACTIVE -> DONE, then ACTIVE -> ERROR.
+	const meta = {
+		maxContextTokens: 512_000,
+		totalTokens: 15_000,
+		groups: [{ name: 'System Prompt', type: 1, tokens: 3_000 }, { name: 'Tools', type: 2, tokens: 5_000 }, { name: 'Chat Messages', type: 7, tokens: 7_000 }],
+	};
+	const reader = { read: async () => new Map(), readContext: async () => meta, dispose: () => { } };
+	const auto = setup({ model: 'gemini-4-auto-compact', liveSteps: { c1: reader } });
+	await startedOf(auto);
+	auto.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	step(auto.child, { step_index: 1, state: 'ACTIVE', step_type: 'checkpoint' });
+	step(auto.child, { step_index: 1, state: 'DONE', step_type: 'checkpoint', usage: { input_tokens: 15_000, output_tokens: 1_200, thinking_tokens: 200, cache_read_tokens: 0 } });
+	step(auto.child, { step_index: 2, state: 'ACTIVE', step_type: 'checkpoint' });
+	step(auto.child, { step_index: 2, state: 'ERROR', step_type: 'checkpoint' });
+	auto.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	auto.child.end(0);
+	assert.deepEqual(await auto.done, { session: 'c1' });
+	assert.deepEqual(auto.log.compactions, [
+		{ phase: 'started', trigger: 'auto' },
+		{ phase: 'done', trigger: 'auto', preTokens: 15_000, postTokens: 9_000 },
+		{ phase: 'started', trigger: 'auto' },
+		{ phase: 'failed', trigger: 'auto' },
+	]);
+	assert.equal(auto.log.usage[0].context.tokens, 9_000);
+	assert.equal(auto.log.usage[0].context.rulesInConversation, true);
+	assert.deepEqual(auto.log.usage[0].context.parts, { systemPrompt: 3_000, tools: 5_000, rules: 0, skills: 0, mcp: 0, subagents: 0 });
+	rmSync(auto.dir, { recursive: true, force: true });
 });

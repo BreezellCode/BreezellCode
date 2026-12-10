@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.6
+
+- Antigravity CLI: Breezell's context panel shows what an agy conversation's context holds, as agy itself counts it: its system prompt, its tools (Breezell's among them), rules, skills, MCP tools and subagents, as for Claude Code. With Breezell 1.4.743 or later, the rules agy carries in the conversation are no longer counted twice.
+- Antigravity CLI: compressing a conversation by hand in Breezell works with agy 1.3.5 or later, through agy's own `/compact`.
+- Antigravity CLI reads files without asking, as Claude Code does. A read it refuses all the same (a file under `.vscode`), or a call of its own MCP servers it refuses, no longer ends the reply without a word: its row says it did not run, and the reply's end names what was refused.
+- Antigravity CLI: a project's own MCP servers and hooks (`.agents/mcp_config.json`, `hooks.json`) load in projects agy was not told to trust, for that conversation only.
+- The Breezell versions the plugin runs on are declared (1.4.65 and later), for Breezell 1.4.743's plugin market.
+
 ## 1.2.5
 
 - Antigravity CLI: its orchestration modes, Orchestrator (Neon), (Carbon) and (Argon), are no longer listed in Breezell's model picker as models of their own.

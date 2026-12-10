@@ -129,6 +129,8 @@ export function parseAgyUsage(stdout: string): UsageLine[] {
 
 /** The first agy with `conversations clean <id>` (its changelog). An older one would take the words for a message to its model. */
 export const AGY_CLEAN_SINCE = '1.5.19';
+/** The first agy with `/compact` to compress a conversation on demand (its changelog). */
+export const AGY_COMPACT_SINCE = '1.3.5';
 
 /**
  * Has agy forget a conversation itself: its record, and its title and words in the history and search agy keeps (which

@@ -120,8 +120,8 @@ test('switched on: what agy says, on its page; its models in the picker; a turn 
 	assert.deepEqual(usage.map(u => [u.label, u.percent]), [['5 小時限額（Gemini 模型）', 4], ['每週限額（Gemini 模型）', 3], ['5 小時限額（Claude 與 GPT 模型）', 0], ['每週限額（Claude 與 GPT 模型）', 0]], 'how much is used; five hours before the week');
 	assert.ok(usage.every(u => /^重設時間：/.test(u.detail)), 'when each resets, in this computer\'s time');
 	assert.deepEqual(vs.agentLog.models.at(-1), ['antigravity', [
-		{ id: 'gemini-4-hydrogen', title: 'Gemini 4 Hydrogen', family: 'gemini', efforts: ['low', 'high'] },
-		{ id: 'claude-sonnet-4-6', title: 'Claude Sonnet 4.6 (Thinking)', family: 'claude' },
+		{ id: 'gemini-4-hydrogen', title: 'Gemini 4 Hydrogen', family: 'gemini', efforts: ['low', 'high'], compacts: true },
+		{ id: 'claude-sonnet-4-6', title: 'Claude Sonnet 4.6 (Thinking)', family: 'claude', compacts: true },
 	]]);
 
 	// a turn: agy in the conversation's folder, at the level picked, Breezell's tools served for it on 127.0.0.1
@@ -338,4 +338,17 @@ test('Breezell\'s plugin mode: told to a new session with its message, not again
 	assert.equal(kept.has('antigravity.pluginModeTold.c9'), false);
 	context.subscriptions.forEach(s => s.dispose());
 	rmSync(storage, { recursive: true, force: true });
+});
+
+test('manual compress advertised only when agy supports /compact (1.3.5 and newer)', async () => {
+	for (const [version, expected] of [['1.3.4', undefined], ['1.3.5', true]]) {
+		const { vs, storage, context } = await start(true, { version });
+		for (let i = 0; i < 200 && !vs.agentLog.models.some(([tile]) => tile === 'antigravity'); i++) {
+			await new Promise(resolve => setTimeout(resolve, 5));
+		}
+		const models = vs.agentLog.models.filter(([tile]) => tile === 'antigravity').at(-1)[1];
+		assert.deepEqual(models.map(m => m.compacts), [expected, expected], `agy ${version}`);
+		context.subscriptions.forEach(s => s.dispose());
+		rmSync(storage, { recursive: true, force: true });
+	}
 });

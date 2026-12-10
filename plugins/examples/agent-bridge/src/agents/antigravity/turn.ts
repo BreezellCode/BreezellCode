@@ -22,6 +22,7 @@ import * as path from 'node:path';
 import type { Target } from '../../core/cli';
 import { withoutArg, type KeptProcess } from '../../core/keepAlive';
 import type { McpAnswer } from '../../core/mcpHttp';
+import { joinFor } from '../../core/paths';
 import { AgentChild, AgentProcess, type ChildListener } from '../../core/process';
 import { fill } from '../../core/texts';
 import { BREEZELL_MCP_SERVER, createBreezellToolHost, mcpToolViews, NOT_ALLOWED, type OwnTool } from '../../core/tools';
@@ -29,7 +30,7 @@ import { attachedOutside, firstLine, planCardOf, PLAN_SHOWN, pluginModeToldOf, p
 import { hasTokens, tokenCount, usageRow } from '../../core/usage';
 import { memoriesViewOf, withUri, type ToolView } from '../../core/views';
 import { AGY_HOOK_METHOD, agyGrantedText, agyMcpCallOf, agyRefusalOf, writeAgyHook, type AgyHookDecision } from './approvals';
-import type { AgyLiveSteps } from './liveSteps';
+import { agyContextPartsOf, type AgyLiveSteps } from './liveSteps';
 import type { AgyTexts } from './texts';
 import { AGY_THOUGHT_WAIT_MS, AgyTranscript, agyThoughtOf, agyTranscriptOutput, type AgyTranscriptStep } from './transcript';
 import { agyCallOf, agyStepOf, agyViewOfUse, viewTitleOf } from './views';
@@ -76,6 +77,8 @@ export interface AgyRun {
 	readonly followMs?: number;
 	/** The picker's model a model of agy's is (its effort levels are one): a subagent's row and page show the one it works on. */
 	readonly modelIdOf?: (agyModel: string) => string | undefined;
+	/** Max ms to wait after `init` for agy's Mendel flags before sending `/compact` (AGY_COMPACT_READY_MS); tests set 0. */
+	readonly compactWaitMs?: number;
 }
 
 /**
@@ -103,6 +106,10 @@ export function agyIsWork(message: Record<string, unknown>): boolean {
 export const AGY_LIVE_MS = 300;
 /** How often a working subagent's transcript is read (its steps are written down as each is done). */
 export const AGY_FOLLOW_MS = 400;
+/** Max wait after `init` for agy's background Mendel flag fetch before sending `/compact` on a cold process. */
+export const AGY_COMPACT_READY_MS = 2_500;
+/** Each agy model's context window as gen_metadata last reported it, kept for turns when gen_metadata is unreadable. */
+const agyContextWindows = new Map<string, number>();
 
 /**
  * A model response that went silent (no event of agy's) for this long is taken for a dead connection: the turn stops
@@ -159,19 +166,24 @@ export function agySessionNote(turn: Pick<Turn, 'cwd' | 'addDirs' | 'rules' | 't
 }
 
 /**
- * The rules of one run: Breezell's MCP server allowed, agy's own MCP servers too when `ownMcp` (the user auto-approves
- * MCP tools; otherwise agy refuses their calls, as it refuses every call it would have to ask about, unless its hook lets
- * one through), and those the user let through after agy refused them (`granted`, as `<server>/<tool>`); agy's own writing
- * and commands denied (Breezell's tools do those); the conversation's own folder fenced off; attachments saved for it
- * readable.
+ * The rules of one run: Breezell's MCP server and reading files (`read_file(*)`, as Claude Code's `Read` runs without
+ * asking) allowed, agy's own MCP servers too when `ownMcp` (the user auto-approves MCP tools; otherwise agy refuses
+ * their calls, as it refuses every call it would have to ask about, unless its hook lets one through), and those the
+ * user let through after agy refused them (`granted`, as `<server>/<tool>`); agy's own writing and commands denied
+ * (Breezell's tools do those); the conversation's own folder fenced off (deny overrides allow in agy); attachments
+ * saved for it readable; `trustedWorkspaces` trusts the conversation's tools folder and workspace folders for this
+ * session only so untrusted projects still load `.agents/mcp_config.json` and `hooks.json`.
  */
-export function agySettings(folders: AgyFolders, readable: readonly string[], options?: { readonly ownMcp?: boolean; readonly granted?: readonly string[] }): Record<string, unknown> {
+export function agySettings(folders: AgyFolders, readable: readonly string[], options?: { readonly ownMcp?: boolean; readonly granted?: readonly string[]; readonly trusted?: readonly string[] }): Record<string, unknown> {
 	const spelled = (folder: string) => [...new Set([folder, folder.replace(/\\/g, '/')])].map(f => `${f.replace(/[\\/]+$/, '')}/`);
+	const clean = (folder: string) => /^[A-Za-z]:[\\/]*$/.test(folder) ? `${folder.slice(0, 2)}\\` : folder.replace(/[\\/]+$/, '') || '/';
+	const trustedWorkspaces = [...new Set([folders.tools.agent, ...(options?.trusted ?? [])].filter(Boolean).map(clean))];
 	return {
 		permissions: {
-			allow: [`mcp(${BREEZELL_MCP_SERVER}/*)`, ...(options?.ownMcp ? ['mcp(*)'] : []), ...(options?.granted ?? []).map(target => `mcp(${target})`), ...spelled(folders.attachments.agent).map(f => `read_file(${f})`), ...readable.map(file => `read_file(${file})`)],
+			allow: [`mcp(${BREEZELL_MCP_SERVER}/*)`, 'read_file(*)', ...(options?.ownMcp ? ['mcp(*)'] : []), ...(options?.granted ?? []).map(target => `mcp(${target})`), ...spelled(folders.attachments.agent).map(f => `read_file(${f})`), ...readable.map(file => `read_file(${file})`)],
 			deny: ['command(*)', 'write_file(*)', ...spelled(folders.tools.agent).map(f => `read_file(${f})`)],
 		},
+		trustedWorkspaces,
 	};
 }
 
@@ -189,12 +201,14 @@ Answer the message.
 `;
 
 /** The arguments of one turn. */
-export function agyTurnArgs(turn: Turn, run: Pick<AgyRun, 'folders' | 'model' | 'answerAgent'>, settings: Record<string, unknown>): string[] {
+export function agyTurnArgs(turn: Turn, run: Pick<AgyRun, 'folders' | 'model' | 'answerAgent'>, settings: Record<string, unknown>, extra?: { readonly logFile?: string }): string[] {
 	return [
-		'--input-format', 'stream-json', '--output-format', 'stream-json', '--print=', '--disable-slash-commands',
+		'--input-format', 'stream-json', '--output-format', 'stream-json', '--print=',
+		...(turn.compact ? [] : ['--disable-slash-commands']),
 		'--add-dir', run.folders.tools.agent,
 		...(turn.addDirs ?? []).flatMap(dir => ['--add-dir', dir]),
 		'--settings', JSON.stringify(settings),
+		...(extra?.logFile ? ['--log-file', extra.logFile] : []),
 		...(run.model ? ['--model', run.model] : []),
 		...(run.answerAgent ? ['--agent', AGY_ANSWER_AGENT] : []),
 		...(turn.session ? ['--conversation', turn.session] : []),
@@ -216,6 +230,13 @@ export function agyApiErrorOf(error: string | undefined): string | undefined {
 /** The text of a tool's output as agy writes it. */
 function outputOf(output: unknown): string {
 	return typeof output === 'string' ? output : output === undefined ? '' : JSON.stringify(output);
+}
+
+/** What a call of agy's own tools is on, as an approval names it (its first text parameter: a read's `Path`), kept short. */
+export function agyTargetOf(input: Record<string, unknown> | undefined): string | undefined {
+	const first = input && Object.values(input).find((value): value is string => typeof value === 'string' && !!value.trim());
+	const line = first?.trim().split('\n')[0];
+	return line ? line.length > 160 ? `${line.slice(0, 159)}…` : line : undefined;
 }
 
 /** A file name for an attachment saved for agy: its own name made safe, with the extension its kind has. */
@@ -275,10 +296,31 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 	}
 }
 
+/** Waits after `init` for a cold agy process's Mendel flag fetch (which enables `/compact`) to settle before sending `/compact`. */
+async function waitForCompactReady(logFile: string, maxWaitMs: number, token: Cancel): Promise<void> {
+	if (maxWaitMs <= 0 || token.isCancellationRequested) {
+		return;
+	}
+	const deadline = Date.now() + maxWaitMs;
+	let mendelSeenAt: number | undefined;
+	while (!token.isCancellationRequested && Date.now() < deadline) {
+		const text = await fs.promises.readFile(logFile, 'utf8').catch(() => '');
+		const at = Math.max(text.indexOf('UseAICodeMendel'), text.indexOf('Mendel flags'));
+		if (at >= 0) {
+			mendelSeenAt ??= Date.now();
+			const after = text.slice(at);
+			if (after.includes('Slash commands unchanged') || Date.now() - mendelSeenAt >= 350) {
+				return;
+			}
+		}
+		await new Promise(resolve => setTimeout(resolve, 50));
+	}
+}
+
 /** One program's part of a turn (runAgyTurn); `granted`: the calls of agy's own MCP servers the user let through in it. */
 async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Cancel, pathFor: (path: string) => string, run: AgyRun, files: TurnFiles | undefined, controls: TurnControls | undefined, granted: readonly string[]): Promise<AgyProgramResult> {
-	if (turn.compact) {
-		return { error: 'Antigravity CLI cannot compress its context when Breezell asks.' };
+	if (turn.compact && !turn.session) {
+		return { error: 'No Antigravity CLI conversation to compress yet.' };
 	}
 	const named = (view: ToolView | undefined) => files ? withUri(view, p => files.uriOf(p)) : view;
 	const listed = controls?.callBreezellTool ? controls.breezellTools ?? [] : [];
@@ -378,9 +420,27 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	// MCP tools, and agy refuses them otherwise. Its model is told they are off when its session starts, and told again
 	// when that changed since it was last told (a session told nothing had them as on).
 	const ownMcp = turn.autoApprove?.mcp === true;
-	const settings = agySettings(run.folders, attachedOutside(turn, pathFor).map(a => a.folder ? `${a.path.replace(/[\\/]+$/, '')}/` : a.path), { ownMcp, granted });
-	const args = agyTurnArgs(turn, run, settings);
+	const trusted: string[] = [];
+	if (turn.cwd) {
+		trusted.push(pathFor(turn.cwd));
+		if (target.where === 'native') {
+			try {
+				trusted.push(fs.realpathSync(turn.cwd));
+			} catch {
+				// Synthetic test path or not on disk yet.
+			}
+		}
+	}
+	if (turn.addDirs?.length) {
+		trusted.push(...turn.addDirs);
+	}
+	const compactLogName = turn.compact ? `compact-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log` : undefined;
+	const compactLog = compactLogName ? { local: path.join(run.folders.tools.local, compactLogName), agent: joinFor(run.folders.tools.agent)(run.folders.tools.agent, compactLogName) } : undefined;
+	const settings = agySettings(run.folders, attachedOutside(turn, pathFor).map(a => a.folder ? `${a.path.replace(/[\\/]+$/, '')}/` : a.path), { ownMcp, granted, trusted });
+	const args = agyTurnArgs(turn, run, settings, compactLog ? { logFile: compactLog.agent } : undefined);
 	const eager = Object.fromEntries(host.names.filter(name => host.eager.has(name) || own.some(tool => tool.name === name)).map(name => [name, { eager: true }]));
+	// Breezell's own tool names (excluding user MCP tools bridged through Breezell), for separating tools vs MCP in TokenBreakdown.
+	const ownTools = turn.compact ? undefined : new Set(host.names.filter(name => !mcpViews.has(`mcp_${BREEZELL_MCP_SERVER}_${name}`)));
 	// Its program kept between this conversation's turns: the kept one, when it was started just so (its session aside).
 	const keep = controls?.keepAlive?.pool.enabled ? controls.keepAlive : undefined;
 	const key = JSON.stringify({ args: withoutArg(args, '--conversation'), cwd: turn.cwd ?? '', tools: host.listTools(), eager });
@@ -398,12 +458,12 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 		// What it is given when it starts: its MCP server in the conversation's own folder (an empty one when it is offered
 		// nothing, so an old address is never left there).
 		if (started) {
-			served = host.names.length || run.hook ? await run.serve(rpc => route.answer ? route.answer(rpc) : route.idle?.(rpc) ?? Promise.resolve(noTurnAnswer(rpc))) : undefined;
+			served = !turn.compact && (host.names.length || run.hook) ? await run.serve(rpc => route.answer ? route.answer(rpc) : route.idle?.(rpc) ?? Promise.resolve(noTurnAnswer(rpc))) : undefined;
 			const agents = path.join(run.folders.tools.local, '.agents');
 			await fs.promises.mkdir(agents, { recursive: true });
 			await fs.promises.writeFile(path.join(agents, 'mcp_config.json'), JSON.stringify({ mcpServers: served && host.names.length ? { [BREEZELL_MCP_SERVER]: { ...served.entry, timeoutSeconds: -1, tools: eager } } : {} }, null, 1), 'utf8');
 			// Its own MCP calls asked about at each call (approvals.ts); a hook an earlier program left goes when there is none.
-			const hook = run.hook;
+			const hook = turn.compact ? undefined : run.hook;
 			hooked = await writeAgyHook(agents, served?.endpoint && hook ? { endpoint: served.endpoint, command: address => hook.command(address) } : undefined);
 			if (run.answerAgent) {
 				const agents = path.join(run.folders.tools.local, '.agents', 'agents');
@@ -433,13 +493,13 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	// Told on or off only when its calls are not asked about at each call (no hook): that is what decides them then.
 	const mcpNotice = !hooked && turn.session && !turn.compact && run.ownMcpTold && toldOwnMcp !== ownMcp ? ownMcp ? OWN_MCP_ON_NOTE : OWN_MCP_OFF_NOTE : undefined;
 	const noticed: Turn = mcpNotice ? { ...turn, notices: [...turn.notices ?? [], mcpNotice] } : turn;
-	// Pictures and PDFs as files it opens; everything else as every agent gets it.
+	// Pictures and PDFs as files it opens; everything else as every agent gets it. Manual compress sends `/compact` alone.
 	const given: Turn = saved.length ? { ...noticed, attachments: [...turn.attachments.filter(a => !a.data), ...saved] } : noticed;
-	const content = promptOf(given, pathFor, { media: false, newSession: run.answerAgent ? undefined : agySessionNote(turn, pathFor, run.folders.tools.agent, { ownMcp, asked: hooked }), modeNotes: { plan: PLAN_NOTE }, pluginModeTold: controls?.pluginModeTold });
+	const content = turn.compact ? '/compact' : promptOf(given, pathFor, { media: false, newSession: run.answerAgent ? undefined : agySessionNote(turn, pathFor, run.folders.tools.agent, { ownMcp, asked: hooked }), modeNotes: { plan: PLAN_NOTE }, pluginModeTold: controls?.pluginModeTold });
 
 	// Its model's thoughts: Breezell's "Thinking" from each request of the lead's on (agy tells nothing meanwhile), their
 	// text from its transcript once each step is done. A Breezell that has no "Thinking" told after gets none of this.
-	const thinkingStarted = reply.thinkingStarted ? () => reply.thinkingStarted?.() : undefined;
+	const thinkingStarted = !turn.compact && reply.thinkingStarted ? () => reply.thinkingStarted?.() : undefined;
 	const transcripts = new Map<string, AgyTranscript | undefined>();
 	const transcriptOf = (conversation: string): AgyTranscript | undefined => {
 		if (!transcripts.has(conversation)) {
@@ -632,7 +692,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 		}
 		const ownServer = served;
 		agent.onExit(() => ownServer?.dispose());
-		if (keep && !taken?.busy) {
+		if (keep && !taken?.busy && !turn.compact) {
 			const extra: AgyKept = { route, hooked };
 			const candidate: KeptProcess = { agent, key, session: undefined, isWork: agyIsWork, extra };
 			kept = keep.pool.adopt(keep.conversation, candidate) ? candidate : undefined;
@@ -647,13 +707,43 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 		let error: string | undefined;
 		let apiError: string | undefined;
 		let gotResult = false;
+		let compacting = Boolean(turn.compact);
+		let compacted = false;
+		let compactionFailed = false;
+		let compactSent = false;
+		const modelKey = run.model ?? turn.model;
+		const contextOf = async (tokens: number) => {
+			const meta = await live?.readContext?.().catch(() => undefined);
+			if (meta?.maxContextTokens) {
+				agyContextWindows.set(modelKey, meta.maxContextTokens);
+			}
+			const window = meta?.maxContextTokens ?? agyContextWindows.get(modelKey);
+			const parts = agyContextPartsOf(meta, tokens, BREEZELL_MCP_SERVER, ownTools);
+			return { tokens, ...(window ? { window } : {}), ...(parts ? { parts, rulesInConversation: true } : {}) };
+		};
+		if (turn.compact) {
+			reply.compaction?.({ phase: 'started', trigger: 'manual' });
+		}
 		/** Calls agy refused for want of an approval it could not ask for: its MCP servers' (`<server>/<tool>`), the rest by kind. */
 		const refusedMcp = new Set<string>();
 		const refusedOther = new Set<string>();
 		/** What its result says it refused so (agy ends its turn on such a call). */
 		let denied: string[] = [];
-		/** Its own MCP servers' calls of the turn as each ended, and whether with nothing to show (no output, no error). */
-		const ownMcpEnded: { readonly id: string; readonly name: string; readonly input?: Record<string, unknown>; readonly view?: ToolView; readonly parent?: string; readonly target: string; readonly empty: boolean }[] = [];
+		/**
+		 * Its calls that ended with nothing (no output, no error), by step: agy ends a call it refused so at times (a read of a
+		 * file under .vscode, its own MCP servers' calls), as it ends one that ran and returned nothing. Their rows wait: its
+		 * model asked again, they ran; its result naming what it refused, they did not. (Breezell keeps a row's first end.)
+		 */
+		const quiet = new Map<string, { readonly index: number; readonly name: string; readonly input?: Record<string, unknown>; readonly view?: ToolView; readonly parent?: string; readonly kind: string; readonly target?: string }>();
+		/** The calls of `quiet` up to a step: they ran (its model was asked again after them). */
+		const quietRan = (before: number) => {
+			for (const [id, call] of quiet) {
+				if (call.index < before) {
+					quiet.delete(id);
+					tell(id, call.name, call.input, 'done', call.view, call.parent, '');
+				}
+			}
+		};
 		const stallMs = controls?.stallMs ?? AGY_STALL_MS;
 		// An agy here ends at its interrupt, as at Ctrl+C; one in WSL ends with wsl.exe. Ended if it does not.
 		const running = proc = new AgentProcess(agent, {
@@ -687,8 +777,49 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 				}
 				return;
 			}
+			if (s.step_type === 'checkpoint') {
+				if (!lead) {
+					return;
+				}
+				const trigger = turn.compact ? 'manual' : 'auto';
+				if (!AGY_ENDED_STATES.has(String(s.state))) {
+					if (!compacting) {
+						compacting = true;
+						reply.compaction?.({ phase: 'started', trigger });
+					}
+					return;
+				}
+				compacting = false;
+				if (s.state === 'ERROR') {
+					compactionFailed = true;
+					reply.compaction?.({ phase: 'failed', trigger });
+					return;
+				}
+				compacted = true;
+				const used = s.usage && typeof s.usage === 'object' ? s.usage as Record<string, unknown> : undefined;
+				const row = used ? usageRow(modelKey, { input: used.input_tokens, output: used.output_tokens, cacheRead: used.cache_read_tokens }) : undefined;
+				const preTokens = row ? row.inputTokens + row.cacheReadTokens : 0;
+				const summaryTokens = row ? Math.max(0, row.outputTokens - tokenCount(used?.thinking_tokens)) : 0;
+				let postTokens: number | undefined;
+				if (preTokens > 0) {
+					const pre = await contextOf(preTokens);
+					const overhead = pre.parts ? Object.values(pre.parts).reduce((sum, n) => sum + (n ?? 0), 0) : 0;
+					postTokens = overhead > 0 ? Math.min(preTokens, overhead + summaryTokens) : undefined;
+					if (reply.usage && (postTokens || (row && hasTokens(row)))) {
+						const context = postTokens ? turn.compact ? { tokens: postTokens, ...(pre.window ? { window: pre.window } : {}) } : { ...pre, tokens: postTokens } : undefined;
+						reply.usage({ ...(context ? { context } : {}), models: row && hasTokens(row) ? [row] : [] });
+					}
+				} else if (reply.usage && row && hasTokens(row)) {
+					reply.usage({ models: [row] });
+				}
+				reply.compaction?.({ phase: 'done', trigger, ...(preTokens > 0 ? { preTokens } : {}), ...(postTokens !== undefined ? { postTokens } : {}) });
+				return;
+			}
 			if (s.step_type === 'agent_response') {
-				if (typeof s.text_delta === 'string' && s.text_delta) {
+				if (lead && quiet.size && typeof s.step_index === 'number') {
+					quietRan(s.step_index);
+				}
+				if (!turn.compact && typeof s.text_delta === 'string' && s.text_delta) {
 					// Its words begin: what is written of its thought is told first.
 					if (lead && wordsOf !== id) {
 						await readLive();
@@ -699,9 +830,11 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 				// A model request done: its tokens, a record of its own in Breezell's usage; the lead's input is the context it takes.
 				const used = s.state === 'DONE' && s.usage && typeof s.usage === 'object' ? s.usage as Record<string, unknown> : undefined;
 				if (used && reply.usage) {
-					const row = usageRow(run.model ?? turn.model, { input: used.input_tokens, output: used.output_tokens, cacheRead: used.cache_read_tokens });
+					const row = usageRow(modelKey, { input: used.input_tokens, output: used.output_tokens, cacheRead: used.cache_read_tokens });
 					if (hasTokens(row)) {
-						reply.usage({ ...(!parent && row.inputTokens + row.cacheReadTokens ? { context: { tokens: row.inputTokens + row.cacheReadTokens } } : {}), models: [row] });
+						const contextTokens = !turn.compact && !parent ? row.inputTokens + row.cacheReadTokens : 0;
+						const context = contextTokens > 0 ? await contextOf(contextTokens) : undefined;
+						reply.usage({ ...(context ? { context } : {}), models: [row] });
 					}
 				}
 				// Its thought: its size while no word of the step came (its calls come next), then its text, as written down.
@@ -723,6 +856,9 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 						reply.reasoning(rest, parent);
 					}
 				}
+				return;
+			}
+			if (turn.compact) {
 				return;
 			}
 			// A message to it (a subagent's report, a notice of agy's): its model goes on with it.
@@ -803,10 +939,12 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			}
 			// A lookup in Breezell's memories: its row says what kind of result and how many, as the call returned them.
 			const shown = view?.kind === 'memories' ? memoriesViewOf(view, host.recalled(input)) : view;
-			tell(id, name, input, failure ? 'error' : 'done', shown, parent, failure ?? outputOf(info.output));
-			// One of its own MCP servers' calls: agy ends one it refused with nothing at all at times (its result says it refused one).
-			if (lead && mcp) {
-				ownMcpEnded.push({ id, name, ...(input ? { input } : {}), ...(shown ? { view: shown } : {}), ...(parent ? { parent } : {}), target: `${mcp.server}/${mcp.tool}`, empty: !failure && !outputOf(info.output) });
+			const output = outputOf(info.output);
+			if (lead && !failure && !output && typeof s.step_index === 'number') {
+				const target = mcp ? `${mcp.server}/${mcp.tool}` : agyTargetOf(input);
+				quiet.set(id, { index: s.step_index, name, ...(input ? { input } : {}), ...(shown ? { view: shown } : {}), ...(parent ? { parent } : {}), kind: mcp ? 'mcp' : name, ...(target ? { target } : {}) });
+			} else {
+				tell(id, name, input, failure ? 'error' : 'done', shown, parent, failure ?? output);
 			}
 			// Its calls are over: its model is asked again, with what they returned.
 			if (lead) {
@@ -827,6 +965,13 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 				error = firstLine(r.error, 600) ?? `Antigravity CLI ended with ${String(r.status ?? 'an error')}.`;
 				apiError = agyApiErrorOf(typeof r.error === 'string' ? r.error : undefined);
 			}
+			if (turn.compact && !compacted && !stoppedByUser && !token.isCancellationRequested) {
+				if (!compactionFailed) {
+					compactionFailed = true;
+					reply.compaction?.({ phase: 'failed', trigger: 'manual' });
+				}
+				error ??= 'Antigravity CLI did not compact this conversation.';
+			}
 			// The turn is told. Its program kept (keepAlive): at rest for the conversation's next turn when the turn went
 			// well, once what agy said is told (below); otherwise its input closes, and agy ends.
 			keeping = !!kept && !!keep && keep.pool.holds(keep.conversation, kept) && r.status === 'SUCCESS' && !error && !running.stopAsked && !token.isCancellationRequested && agent.alive;
@@ -846,10 +991,13 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			if (!turn.compact && run.ownMcpTold && run.ownMcpTold.get(root) !== ownMcp) {
 				run.ownMcpTold.set(root, ownMcp);
 			}
+			// Open agy's SQLite record when reading live thoughts or gen_metadata context breakdown.
+			if (thinkingStarted || reply.usage) {
+				live ??= run.liveStepsOf?.(root);
+			}
 			// What its transcript holds already is of the conversation's earlier turns.
 			if (thinkingStarted) {
 				await transcriptOf(root)?.skipToEnd();
-				live ??= run.liveStepsOf?.(root);
 				// Read while its model works: not while its calls run, nor once its answer is over.
 				liveTimer ??= live && setInterval(() => {
 					if (!readingLive && !gotResult && !leadCalls.size && inFlight === 0 && liveFrom !== undefined) {
@@ -868,6 +1016,13 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			}
 			live?.dispose();
 			closeTranscripts();
+			if (compactLog) {
+				try {
+					fs.rmSync(compactLog.local, { force: true });
+				} catch {
+					void fs.promises.rm(compactLog.local, { force: true }).catch(() => undefined);
+				}
+			}
 			route.answer = undefined;
 			// A kept program's MCP server stays with it; a program of the turn's own goes with the turn.
 			if (!kept) {
@@ -877,13 +1032,24 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 		const outcome = (): AgyProgramResult => {
 			const failure = error && !token.isCancellationRequested ? error : undefined;
 			// Ended for want of approvals (its result says so): the calls it refused, and the kinds it names besides. agy names
-			// the MCP call it refused in that step's error, or at times ends the step with nothing: then the calls of its own
-			// servers that ended so are the ones, and their rows say they did not run.
-			if (denied.includes('mcp') && !refusedMcp.size) {
-				for (const call of ownMcpEnded.filter(c => c.empty)) {
-					refusedMcp.add(call.target);
-					tell(call.id, call.name, call.input, 'error', call.view, call.parent, AGY_NOT_RUN);
+			// a call it refused in that step's error, or at times ends the step with nothing: then its calls that ended so and
+			// were waiting still are the ones (those of a kind it names; when it names none of theirs, all of them), and their
+			// rows say they did not run. Without a refusal they ran.
+			const waiting = [...quiet];
+			quiet.clear();
+			const ofNamedKind = waiting.filter(([, call]) => call.kind === 'mcp' ? denied.includes('mcp') && !refusedMcp.size : denied.includes(call.kind));
+			const notRun = new Set((ofNamedKind.length ? ofNamedKind : denied.length ? waiting : []).map(([id]) => id));
+			for (const [id, call] of waiting) {
+				if (!notRun.has(id)) {
+					tell(id, call.name, call.input, 'done', call.view, call.parent, '');
+					continue;
 				}
+				if (call.kind === 'mcp') {
+					refusedMcp.add(call.target!);
+				} else {
+					refusedOther.add(call.target ? `${call.kind}(${call.target})` : call.kind);
+				}
+				tell(id, call.name, call.input, 'error', call.view, call.parent, AGY_NOT_RUN);
 			}
 			const mcp = denied.length ? [...refusedMcp] : [];
 			const named = denied.length ? [...refusedOther] : [];
@@ -910,6 +1076,15 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 					if (message.event === 'init' && typeof message.conversation_id === 'string' && message.conversation_id) {
 						if (message.conversation_id !== root) {
 							await begin(message.conversation_id);
+						}
+						if (turn.compact && !compactSent) {
+							compactSent = true;
+							if (compactLog) {
+								await waitForCompactReady(compactLog.local, run.compactWaitMs ?? AGY_COMPACT_READY_MS, token);
+							}
+							if (!token.isCancellationRequested && !settled && agent.alive) {
+								running.write(compactMessage);
+							}
 						}
 					} else if (message.event === 'step_update' && message.step_update && typeof message.step_update === 'object') {
 						await step(message.step_update as Record<string, unknown>);
@@ -947,13 +1122,22 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 						error = error ?? running.exitError('Antigravity CLI', code);
 						apiError = apiError ?? agyApiErrorOf(running.lastErrorLine());
 					}
+					if (turn.compact && !compacted && !compactionFailed && !token.isCancellationRequested) {
+						compactionFailed = true;
+						reply.compaction?.({ phase: 'failed', trigger: 'manual' });
+						error ??= 'Antigravity CLI did not compact this conversation.';
+					}
 					resolve(outcome());
 				});
 			},
 		};
 		agent.listen(listener);
 		const message = { event: 'user', message: { content } };
-		if (started) {
+		const compactMessage = message;
+		if (turn.compact) {
+			// agy emits `init` before reading stdin when resuming a conversation; wait for `init` + Mendel readiness
+			// before sending `/compact` so agy expands it as its system slash command rather than literal text.
+		} else if (started) {
 			running.write(message);
 		} else {
 			// A kept program says nothing of its conversation at its later turns: its start is set here, before the message.

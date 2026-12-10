@@ -536,7 +536,7 @@ declare module 'vscode' {
 		}
 
 		export interface AgentUsage {
-			readonly context?: { readonly tokens: number; readonly window?: number; readonly parts?: AgentContextParts };
+			readonly context?: { readonly tokens: number; readonly window?: number; readonly parts?: AgentContextParts; readonly rulesInConversation?: boolean };
 			readonly models: readonly { readonly model: string; readonly inputTokens: number; readonly outputTokens: number; readonly cacheReadTokens: number; readonly cacheWriteTokens: number }[];
 		}
 

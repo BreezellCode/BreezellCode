@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { AgentBridge, asReply, SECTION, type BridgeDeps } from '../../core/bridge';
-import { wslPathOf, type Target } from '../../core/cli';
+import { versionAtLeast, wslPathOf, type Target } from '../../core/cli';
 import type { UsageLine } from '../../core/limits';
 import { MCP_RELAY_SCRIPT, McpHttpServer, type McpAnswer } from '../../core/mcpHttp';
 import { languageKey } from '../../core/texts';
@@ -18,7 +18,7 @@ import type { Turn, TurnControls, TurnFiles, TurnResult } from '../../core/turn'
 import { AGY_HOOK_SCRIPT, agyHookCommand } from './approvals';
 import { deleteAgyConversations } from './conversations';
 import { agyDatabasePath, agyLiveSteps } from './liveSteps';
-import { AGY_PROGRAM, agyConfigDir, agyModelId, agyNotInstalled, fetchAgyUsage, forgetAgyConversation, groupAgyModels, inspectAgy, type AgyCheck, type AgyModel } from './program';
+import { AGY_COMPACT_SINCE, AGY_PROGRAM, agyConfigDir, agyModelId, agyNotInstalled, fetchAgyUsage, forgetAgyConversation, groupAgyModels, inspectAgy, type AgyCheck, type AgyModel } from './program';
 import { AGY_TEXTS, agyStatusOf } from './texts';
 import { agyTranscriptPath } from './transcript';
 import { runAgyTurn, type AgyFolders, type AgyRun } from './turn';
@@ -97,7 +97,8 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 	/** Its models, as `agy models` listed them when it was checked (signed in): one a model, its effort levels in Breezell's menu. */
 	protected async listModels(_target: Target, check: AgyCheck): Promise<readonly vscode.breezell.AgentModel[]> {
 		this.models = check.kind === 'signedIn' ? groupAgyModels(check.models) : [];
-		return this.models.map(({ variants: _variants, ...model }) => model as vscode.breezell.AgentModel);
+		const compacts = check.kind === 'signedIn' && (!check.version || versionAtLeast(check.version, AGY_COMPACT_SINCE));
+		return this.models.map(({ variants: _variants, ...model }) => ({ ...model, ...(compacts ? { compacts: true } : {}) }) as vscode.breezell.AgentModel);
 	}
 
 	protected statusOf(check: AgyCheck) {
