@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-15T09:39:21.259Z",
+	"updatedAt": "2026-12-15T11:20:08.175Z",
 	"plugins": [
 		{
 			"id": "breezell.agent-bridge",
@@ -56,6 +56,58 @@
 			"updatedAt": "2026-12-11T07:10:54.665Z",
 			"breezellVersions": [
 				">=1.4.65"
+			]
+		},
+		{
+			"id": "breezell.breezell-model-gateway",
+			"displayName": "Breezell Model Gateway",
+			"description": "Puts the account pool on your desktop as an app that runs without Breezell: the gateway for Claude Code, Codex and other agents, its keys and usage. It uses Breezell's setup, and only one of the two runs the gateway at a time.",
+			"version": "1.1.0",
+			"apiVersion": 1,
+			"categories": [],
+			"tags": [
+				"account pool",
+				"gateway",
+				"desktop app",
+				"claude code",
+				"codex",
+				"gemini cli",
+				"opencode"
+			],
+			"permissions": [],
+			"source": "closed",
+			"author": {
+				"name": "Breezell",
+				"url": "https://breezell.com"
+			},
+			"license": "Proprietary",
+			"icon": "packages/breezell.breezell-model-gateway/icon.png",
+			"readme": "packages/breezell.breezell-model-gateway/README.md",
+			"readmes": {
+				"zh-CN": "packages/breezell.breezell-model-gateway/i18n/README.zh-CN.md",
+				"zh-TW": "packages/breezell.breezell-model-gateway/i18n/README.zh-TW.md",
+				"ja": "packages/breezell.breezell-model-gateway/i18n/README.ja.md",
+				"ko": "packages/breezell.breezell-model-gateway/i18n/README.ko.md",
+				"ru": "packages/breezell.breezell-model-gateway/i18n/README.ru.md",
+				"es": "packages/breezell.breezell-model-gateway/i18n/README.es.md",
+				"pt-BR": "packages/breezell.breezell-model-gateway/i18n/README.pt-BR.md"
+			},
+			"l10n": {
+				"zh-CN": {
+					"description": "把账号池放到桌面，成为不用打开 Breezell 也能运行的应用：给 Claude Code、Codex 等代理用的网关、密钥和用量。它使用 Breezell 的设置，两者同一时间只有一个在运行网关。"
+				},
+				"zh-TW": {
+					"description": "把帳號池放到桌面，成為不用開啟 Breezell 也能執行的應用程式：給 Claude Code、Codex 等代理使用的閘道、金鑰和用量。它使用 Breezell 的設定，兩者同一時間只有一個在執行閘道。"
+				}
+			},
+			"package": {
+				"path": "packages/breezell.breezell-model-gateway/1.1.0/breezell.breezell-model-gateway-1.1.0.vsix",
+				"sha256": "f0903a9d83fbef0b73568505f9b6c66b8bde4c5e582bf654c2403300f0fbe805",
+				"size": 538269
+			},
+			"updatedAt": "2026-12-15T11:20:08.175Z",
+			"breezellVersions": [
+				">=1.4.755"
 			]
 		},
 		{
