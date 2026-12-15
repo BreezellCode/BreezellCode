@@ -39,6 +39,18 @@
 	},
 	"versions": [
 		{
+			"version": "1.1.1",
+			"path": "packages/breezell.breezell-model-gateway/1.1.1/breezell.breezell-model-gateway-1.1.1.vsix",
+			"sha256": "1cbde643ca15b158fd75450579dbb5fc956575ebcb6f5f38b457cc03d9cdaa30",
+			"size": 851260,
+			"apiVersion": 1,
+			"permissions": [],
+			"breezellVersions": [
+				">=1.4.755"
+			],
+			"publishedAt": "2026-12-15T12:35:57.421Z"
+		},
+		{
 			"version": "1.1.0",
 			"path": "packages/breezell.breezell-model-gateway/1.1.0/breezell.breezell-model-gateway-1.1.0.vsix",
 			"sha256": "f0903a9d83fbef0b73568505f9b6c66b8bde4c5e582bf654c2403300f0fbe805",
