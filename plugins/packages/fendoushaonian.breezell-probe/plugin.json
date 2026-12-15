@@ -1,0 +1,28 @@
+{
+	"id": "fendoushaonian.breezell-probe",
+	"displayName": "Probe Pack",
+	"description": "A tiny example pack submitted through the Breezell plugin market.",
+	"categories": [],
+	"tags": [],
+	"source": "open",
+	"repository": "https://github.com/fendoushaonian/BreezellCode/tree/main/plugins/examples/breezell-probe-pack",
+	"author": {
+		"name": "fendoushaonian"
+	},
+	"license": "MIT",
+	"readme": "packages/fendoushaonian.breezell-probe/README.md",
+	"versions": [
+		{
+			"version": "0.1.0",
+			"path": "packages/fendoushaonian.breezell-probe/0.1.0/fendoushaonian.breezell-probe-0.1.0.vsix",
+			"sha256": "a35b169270419a014b2d6c4cbe6a4e71b333681c01776884ac3c5b2472bbd1b0",
+			"size": 3255,
+			"apiVersion": 1,
+			"permissions": [],
+			"breezellVersions": [
+				"all"
+			],
+			"publishedAt": "2026-12-15T09:05:01.232Z"
+		}
+	]
+}

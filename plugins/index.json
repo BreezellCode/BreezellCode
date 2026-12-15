@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-11T07:10:54.665Z",
+	"updatedAt": "2026-12-15T09:05:01.232Z",
 	"plugins": [
 		{
 			"id": "breezell.agent-bridge",
@@ -814,6 +814,32 @@
 				"size": 17999
 			},
 			"updatedAt": "2026-12-10T09:58:39.729Z",
+			"breezellVersions": [
+				"all"
+			]
+		},
+		{
+			"id": "fendoushaonian.breezell-probe",
+			"displayName": "Probe Pack",
+			"description": "A tiny example pack submitted through the Breezell plugin market.",
+			"version": "0.1.0",
+			"apiVersion": 1,
+			"categories": [],
+			"tags": [],
+			"permissions": [],
+			"source": "open",
+			"repository": "https://github.com/fendoushaonian/BreezellCode/tree/main/plugins/examples/breezell-probe-pack",
+			"author": {
+				"name": "fendoushaonian"
+			},
+			"license": "MIT",
+			"readme": "packages/fendoushaonian.breezell-probe/README.md",
+			"package": {
+				"path": "packages/fendoushaonian.breezell-probe/0.1.0/fendoushaonian.breezell-probe-0.1.0.vsix",
+				"sha256": "a35b169270419a014b2d6c4cbe6a4e71b333681c01776884ac3c5b2472bbd1b0",
+				"size": 3255
+			},
+			"updatedAt": "2026-12-15T09:05:01.232Z",
 			"breezellVersions": [
 				"all"
 			]
