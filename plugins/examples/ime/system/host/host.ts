@@ -23,7 +23,7 @@
  * mods: 1 Shift, 2 Ctrl, 4 Alt, 8 Caps Lock. char: the UTF-16 code the key types (0 none).
  *
  * Breezell's input method plugin connects too, to say where its window's focus is:
- *   B <pid of Breezell> <its editor or chat has focus 0|1> <window focused 0|1> <on 0|1> → OK
+ *   B <pid of Breezell> <its editor or chat has focus 0|1> <window focused 0|1> <on 0|1> [<switched 0|1>] → OK
  * While that holds, the text service in that Breezell steps aside (its keys are not eaten), so the
  * editor and the chat keep Breezell's own input method, with the code and the conversation around
  * the caret.
@@ -40,7 +40,12 @@
  * Breezell's plugin follows it while this input method is the one on in Breezell (the text
  * service there said hello): the host sends it "EV mode <n|e>", and "EV tip 0" when the text
  * service there is gone (another keyboard was picked). The plugin switched on or off in Breezell
- * (its own shortcut) switches the system's state too.
+ * (its own shortcut) switches the system's state too: since 1.2.3 its B line says so (switched 1);
+ * every other B line (switched 0) only says where its focus is and changes no state. Following
+ * the system is never a switch, so a state told to the windows comes back as nothing, however
+ * the lines cross. An older plugin's B line has no such field, and it answers each state it
+ * follows with one: there "on" changing is a switch only while it has no state left to follow
+ * (it follows them in order, so its next change is the next one it was told).
  */
 import { AdaptiveModel, AdaptiveSnapshot } from '../../engine/src/index.js';
 import { ChineseComposer, ChineseData, Composer, JapaneseComposer, JapaneseData, KoreanComposer, KoreanData, LocalComposer, WubiComposer } from '../../src/composers.js';
@@ -192,7 +197,12 @@ interface Inside {
 	pid: number;
 	internal: boolean;
 	focused: boolean;
+	/** On, as it last said. */
 	enabled: boolean;
+	/** Its B lines say which are switches (plugin 1.2.3 on). */
+	marks: boolean;
+	/** An older plugin: the states it was told and will answer as it follows them, oldest first (ms told). */
+	readonly following: { on: boolean; at: number }[];
 }
 const insides = new Set<Inside>();
 
@@ -209,12 +219,33 @@ function tipIn(pid: number): boolean {
 	return false;
 }
 
-/** Tells Breezell's plugins in processes where this input method is on the system's state. */
-function tellBreezell(only?: number): void {
+/** How long an older plugin may take to follow a state (one it could not take, it never answers). */
+const FOLLOW_MS = 2000;
+
+/** The states an older plugin is still to follow (those told too long ago it will not answer). */
+function following(i: Inside): Inside['following'] {
+	const now = Date.now();
+	while (i.following.length && now - i.following[0].at > FOLLOW_MS) {
+		i.following.shift();
+	}
+	return i.following;
+}
+
+/** Tells Breezell's plugins in processes where this input method is on the system's state: all of them, one process's, or one window. */
+function tellBreezell(only?: number | Inside): void {
+	const on = !english;
 	for (const i of insides) {
-		if ((only === undefined || i.pid === only) && i.pid && tipIn(i.pid)) {
-			i.enabled = !english;
-			i.socket.write(`EV\tmode\t${english ? 'e' : 'n'}\n`);
+		if ((only === undefined || only === i || only === i.pid) && i.pid && tipIn(i.pid)) {
+			if (i.marks) {
+				// It follows without a word.
+				i.enabled = on;
+			} else {
+				// It will answer this one if it changes its state (where it will be after those before).
+				if (on !== (following(i).at(-1)?.on ?? i.enabled)) {
+					i.following.push({ on, at: Date.now() });
+				}
+			}
+			i.socket.write(`EV\tmode\t${on ? 'n' : 'e'}\n`);
 		}
 	}
 }
@@ -224,6 +255,23 @@ function setEnglish(value: boolean): void {
 		english = value;
 		tellBreezell();
 	}
+}
+
+/**
+ * Whether a B line is the user switching in that window. A plugin that says (1.2.3 on): when it
+ * says so. An older one: its "on" changed while it had nothing left to follow; a change while it
+ * had is it following the oldest state it was told (its states alternate, so that is the one).
+ */
+function isSwitch(inside: Inside, on: boolean, said: string | undefined): boolean {
+	if (said === '0' || said === '1') {
+		inside.marks = true;
+		inside.following.length = 0;
+		return said === '1';
+	}
+	if (on === inside.enabled) {
+		return false;
+	}
+	return following(inside).shift() === undefined;
 }
 
 /** The Breezell window of process `pid` whose editor or chat has the focus, if any. */
@@ -537,17 +585,17 @@ async function handle(conn: Connection, line: string): Promise<string> {
 		});
 		case 'B': {
 			const first = !conn.inside;
-			const inside = conn.inside ??= { socket: conn.socket, pid: 0, internal: false, focused: false, enabled: false };
+			const inside = conn.inside ??= { socket: conn.socket, pid: 0, internal: false, focused: false, enabled: false, marks: false, following: [] };
 			insides.add(inside);
 			const enabled = f[4] === '1';
-			const switched = !first && enabled !== inside.enabled;
+			const switched = isSwitch(inside, enabled, f[5]) && !first;
 			inside.pid = Number(f[1] ?? 0);
 			inside.internal = f[2] === '1';
 			inside.focused = f[3] === '1';
 			inside.enabled = enabled;
 			if (first) {
-				// Just connected: it takes the system's state if this input method is on there.
-				setTimeout(() => tellBreezell(inside.pid), 0);
+				// Just connected: it alone takes the system's state, if this input method is on there.
+				setTimeout(() => tellBreezell(inside), 0);
 			} else if (switched && tipIn(inside.pid)) {
 				// Switched in Breezell (its own shortcut): the system's state follows.
 				setEnglish(!enabled);

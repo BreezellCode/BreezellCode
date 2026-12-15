@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.3
+
+- With two or more Breezell windows open, switching between Chinese and English (Shift) could make the windows and the input method switch back and forth on their own, hundreds of times a second, until Breezell stopped responding and Windows ran out of memory. Each Shift press now switches once, in every window, however many are open, and switching in a Breezell window (Ctrl+Alt+Space) still switches the whole system.
+- A Breezell window that opens no longer switches the system to Chinese: it takes the state the system is in.
+
 ## 1.2.2
 
 - The package now states the Breezell versions it runs on (all of them), which Breezell 1.4.743 and later check before installing or updating it.

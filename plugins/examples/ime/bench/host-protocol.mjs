@@ -153,6 +153,39 @@ try {
 	const plugin2 = await client();
 	await plugin2.send(`B\t0\t1\t1\t1`);
 	check('a hello without a pid keeps the input method', (await old.send('T\t72\t104\t0')) === 'E\t1');
+
+	// Plugin 1.2.3 says which of its lines are switches. One about the focus switches nothing, even
+	// with a state older than the system's (it may cross a newer one on the way); a switch does.
+	const englishNow = async () => JSON.parse(await other.send('Q')).english;
+	const marked = await client();
+	await marked.send(`B\t${BREEZELL}\t0\t1\t1\t0`);
+	await wait();
+	await marked.send(`B\t${BREEZELL}\t0\t0\t0\t0`);
+	check('a 1.2.3 line about the focus, with another state, switches nothing', (await englishNow()) === false);
+	await marked.send(`B\t${BREEZELL}\t0\t1\t0\t1`);
+	check('a 1.2.3 switch sets the system: English', (await englishNow()) === true);
+	await marked.send(`B\t${BREEZELL}\t0\t1\t1\t1`);
+	check('and native', (await englishNow()) === false);
+	marked.close();
+	await wait();
+
+	// An older plugin answers each state it follows with a B line, and its lines cross new states.
+	const older2 = await client();
+	await older2.send(`B\t${BREEZELL}\t0\t1\t1`);
+	await wait();
+	await other.send('M');
+	await older2.send(`B\t${BREEZELL}\t0\t0\t1`);  // its focus moved before it heard "English"
+	check('an older plugin\'s line that crosses the new state switches nothing', (await englishNow()) === true);
+	await older2.send(`B\t${BREEZELL}\t0\t0\t0`);  // it follows
+	check('nor does its answer once it follows', (await englishNow()) === true);
+	await other.send('M');
+	await other.send('M');
+	await older2.send(`B\t${BREEZELL}\t0\t0\t1`);  // two Shifts: it follows the first,
+	await older2.send(`B\t${BREEZELL}\t0\t0\t0`);  // then the second
+	check('two Shifts at once: its two answers switch nothing', (await englishNow()) === true);
+	await older2.send(`B\t${BREEZELL}\t0\t0\t1`);  // its own shortcut, with nothing left to follow
+	check('and its own shortcut still switches the system', (await englishNow()) === false);
+	older2.close();
 	for (const c of [tip2, other, old, plugin2]) c.close();
 } finally {
 	host.kill();

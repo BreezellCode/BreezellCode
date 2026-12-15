@@ -585,7 +585,12 @@ class Ime implements vscode.Disposable {
 		return c;
 	}
 
-	private async setEnabled(on: boolean): Promise<void> {
+	/**
+	 * On or off in this window. `systemFollows`: the system's native / English follows this (the
+	 * user switched here); false when this window follows the system, or only restores its own
+	 * state at start, so it tells the host nothing (an older host would take it for a switch).
+	 */
+	private async setEnabled(on: boolean, systemFollows = true): Promise<void> {
 		if (on === this.enabled) {
 			return;
 		}
@@ -606,7 +611,9 @@ class Ime implements vscode.Disposable {
 		void this.context.globalState.update('enabled', on);
 		void vscode.commands.executeCommand('setContext', 'breezellIme.enabled', on);
 		this.log.info(on ? `on: ${this.layout}` : 'off');
-		this.host?.updateFocus();
+		if (systemFollows) {
+			this.host?.updateFocus(true);
+		}
 		await this.render();
 	}
 
@@ -621,7 +628,7 @@ class Ime implements vscode.Disposable {
 			return;
 		}
 		this.log.info(e.tipGone ? 'system input method switched away: off' : `system input method: ${on ? 'native' : 'English'}`);
-		await this.setEnabled(on);
+		await this.setEnabled(on, false);
 		if (e.tipGone || !this.windowFocused || !this.surfaceInternal) {
 			return;
 		}
@@ -738,7 +745,8 @@ class Ime implements vscode.Disposable {
 			this.log.info(`first start: setting up ${this.layout}`);
 			void this.settings.firstRun(packOfLayout(this.layout), async () => { await this.run(() => this.setEnabled(true)); });
 		} else if (this.context.globalState.get<boolean>('enabled') && hasPack(this.manifest, this.dataDir, packOfLayout(this.layout))) {
-			void this.run(() => this.setEnabled(true));
+			// As it was; where the system input method is on in Breezell, the host then tells it the system's state.
+			void this.run(() => this.setEnabled(true, false));
 		}
 	}
 

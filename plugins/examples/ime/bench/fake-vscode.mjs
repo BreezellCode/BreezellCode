@@ -90,6 +90,8 @@ export const window = {
 	onDidChangeActiveTextEditor: on('editor'),
 	onDidChangeWindowState: on('window'),
 };
+/** The window gains or loses the focus (bench/mode-loop.mjs). */
+export const setWindowFocused = focused => { window.state.focused = focused; for (const fn of [...listeners.window]) fn({ focused }); };
 export const workspace = {
 	getConfiguration: () => ({ get: (k, d) => (k in settings ? settings[k] : d), inspect: k => ({ globalValue: settings[k] }), update: async (k, v) => { settings[k] = v; for (const fn of [...listeners.config]) fn({ affectsConfiguration: id => id === `breezellIme.${k}` }); } }),
 	onDidChangeTextDocument: on('document'),

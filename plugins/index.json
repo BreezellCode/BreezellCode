@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-15T09:05:01.232Z",
+	"updatedAt": "2026-12-15T09:39:21.259Z",
 	"plugins": [
 		{
 			"id": "breezell.agent-bridge",
@@ -509,7 +509,7 @@
 			"id": "breezell.ime",
 			"displayName": "Breezell IME",
 			"description": "An input method that knows your code: pinyin, zhuyin, double pinyin, wubi, Japanese and Korean, in Breezell's editor and chat and, on Windows, in every program.",
-			"version": "1.2.2",
+			"version": "1.2.3",
 			"apiVersion": 1,
 			"categories": [
 				"Productivity"
@@ -580,11 +580,11 @@
 				}
 			},
 			"package": {
-				"path": "packages/breezell.ime/1.2.2/breezell.ime-1.2.2.vsix",
-				"sha256": "67b6f9530102390fd19c7c5424fa14142fc13babdb6c45d0b31b2b2151b40aa2",
-				"size": 1192379
+				"path": "packages/breezell.ime/1.2.3/breezell.ime-1.2.3.vsix",
+				"sha256": "798f185deb79a86172cce5d59131de51e14375a6f8a20da03e8e6298829a99b4",
+				"size": 1193653
 			},
-			"updatedAt": "2026-12-10T10:00:30.888Z",
+			"updatedAt": "2026-12-15T09:39:21.259Z",
 			"breezellVersions": [
 				"all"
 			]

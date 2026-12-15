@@ -197,17 +197,21 @@ export class HostClient {
 		}
 	}
 
-	/** Says where this window's focus is, when it changed. */
-	updateFocus(): void {
+	/**
+	 * Says where this window's focus is, when it changed; `switched`: the user turned the input
+	 * method on or off here, and the system's native / English follows. Only a switch says so: a
+	 * line that merely reports (or one an older host reads) can never start the state going round.
+	 */
+	updateFocus(switched = false): void {
 		const f = this.focus?.();
 		if (!f || !this.socket) {
 			return;
 		}
 		// The text service runs in Breezell's main process: this extension host's parent.
 		const line = `B\t${process.ppid}\t${f.internal ? 1 : 0}\t${f.focused ? 1 : 0}\t${f.enabled ? 1 : 0}`;
-		if (line !== this.sentFocus) {
+		if (line !== this.sentFocus || switched) {
 			this.sentFocus = line;
-			this.send(line, 4000).catch(() => { this.sentFocus = ''; });
+			this.send(`${line}\t${switched ? 1 : 0}`, 4000).catch(() => { this.sentFocus = ''; });
 		}
 	}
 
