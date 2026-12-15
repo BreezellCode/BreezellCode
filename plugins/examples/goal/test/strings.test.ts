@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { suite, test } from 'node:test';
-import { fill, GOAL_STRINGS, goalStrings } from '../src/strings';
+import { settingsFrom } from '../src/logic';
+import { fill, PERSISTENT_STRINGS, persistentStrings } from '../src/strings';
 
 const root = join(__dirname, '..', '..');
 
@@ -18,12 +19,12 @@ suite('words', () => {
 		return out;
 	};
 	const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort();
-	const english = walk(GOAL_STRINGS.en, '', new Map());
+	const english = walk(PERSISTENT_STRINGS.en, '', new Map());
 
 	test('all eight languages, as Breezell names them', () => {
-		assert.deepEqual(Object.keys(GOAL_STRINGS).sort(), ['en', 'es', 'ja', 'ko', 'pt-BR', 'ru', 'zh-CN', 'zh-TW']);
+		assert.deepEqual(Object.keys(PERSISTENT_STRINGS).sort(), ['en', 'es', 'ja', 'ko', 'pt-BR', 'ru', 'zh-CN', 'zh-TW']);
 	});
-	for (const [language, strings] of Object.entries(GOAL_STRINGS)) {
+	for (const [language, strings] of Object.entries(PERSISTENT_STRINGS)) {
 		test(`${language}: everything said, with the same blanks to fill`, () => {
 			const words = walk(strings, '', new Map());
 			assert.deepEqual([...words.keys()].sort(), [...english.keys()].sort());
@@ -35,21 +36,48 @@ suite('words', () => {
 		if (language !== 'en') {
 			test(`${language}: it says it in its own words`, () => {
 				const words = walk(strings, '', new Map());
-				const same = [...english].filter(([path, text]) => words.get(path) === text && !/^\{|^\/goal|tokens$|^Token/.test(text)).map(([path]) => path);
+				const same = [...english].filter(([path, text]) => words.get(path) === text && !/^\{|^\/goal|^\/persistent|tokens$|^Token|^Persistent/.test(text)).map(([path]) => path);
 				assert.ok(same.length <= 8, `${language} left in English: ${same.join(', ')}`);
 			});
 		}
 	}
+	test('the mode is named Persistent in every language, a name never translated, with the words around it in each', () => {
+		const translatedNames = /持續模式|持续模式|持続モード|지속 모드|[Нн]епрерывн\S* режим|[Pp]ersistente|[Mm]odo persistente/;
+		const englishNaming = [...english].filter(([, text]) => /Persistent/.test(text)).map(([path]) => path);
+		assert.ok(englishNaming.length >= 15, 'the messages that name it');
+		for (const [language, strings] of Object.entries(PERSISTENT_STRINGS)) {
+			const words = walk(strings, '', new Map());
+			assert.equal(strings.title, 'Persistent', language);
+			for (const path of englishNaming) {
+				assert.ok(words.get(path)!.includes('Persistent'), `${language}: ${path} does not name it`);
+			}
+			for (const [path, text] of words) {
+				assert.doesNotMatch(text, translatedNames, `${language}: ${path}`);
+				// Chinese and Japanese leave a space between it and their own words, none at their punctuation.
+				assert.doesNotMatch(text, /[㐀-鿿぀-ヿ]Persistent|Persistent[㐀-鿿぀-ヿ]/, `${language}: ${path}`);
+				assert.doesNotMatch(text, /Persistent [　-〿＀-￯]|[　-〿＀-￯] Persistent/, `${language}: ${path}`);
+			}
+		}
+		const files = ['package.json', ...readdirSync(join(root, 'i18n')).map(name => join('i18n', name))];
+		for (const file of files) {
+			const text = readFileSync(join(root, file), 'utf8');
+			assert.doesNotMatch(text, translatedNames, file);
+			assert.doesNotMatch(text, /[㐀-鿿぀-ヿ]Persistent|Persistent[㐀-鿿぀-ヿ]/, file);
+		}
+		for (const language of ['es', 'ja', 'ko', 'pt-br', 'ru', 'zh-cn', 'zh-tw']) {
+			assert.equal(JSON.parse(readFileSync(join(root, 'i18n', `package.nls.${language}.json`), 'utf8')).displayName, 'Persistent', language);
+		}
+	});
 	test('languages it is asked for', () => {
-		assert.equal(goalStrings('zh-TW'), GOAL_STRINGS['zh-TW']);
-		assert.equal(goalStrings('zh-tw'), GOAL_STRINGS['zh-TW']);
-		assert.equal(goalStrings('zh-CN'), GOAL_STRINGS['zh-CN']);
-		assert.equal(goalStrings('zh'), GOAL_STRINGS['zh-CN']);
-		assert.equal(goalStrings('pt-BR'), GOAL_STRINGS['pt-BR']);
-		assert.equal(goalStrings('pt'), GOAL_STRINGS['pt-BR']);
-		assert.equal(goalStrings(''), GOAL_STRINGS.en, 'empty for a moment at start');
-		assert.equal(goalStrings(undefined), GOAL_STRINGS.en);
-		assert.equal(goalStrings('de'), GOAL_STRINGS.en);
+		assert.equal(persistentStrings('zh-TW'), PERSISTENT_STRINGS['zh-TW']);
+		assert.equal(persistentStrings('zh-tw'), PERSISTENT_STRINGS['zh-TW']);
+		assert.equal(persistentStrings('zh-CN'), PERSISTENT_STRINGS['zh-CN']);
+		assert.equal(persistentStrings('zh'), PERSISTENT_STRINGS['zh-CN']);
+		assert.equal(persistentStrings('pt-BR'), PERSISTENT_STRINGS['pt-BR']);
+		assert.equal(persistentStrings('pt'), PERSISTENT_STRINGS['pt-BR']);
+		assert.equal(persistentStrings(''), PERSISTENT_STRINGS.en, 'empty for a moment at start');
+		assert.equal(persistentStrings(undefined), PERSISTENT_STRINGS.en);
+		assert.equal(persistentStrings('de'), PERSISTENT_STRINGS.en);
 	});
 	test('what fills a blank is text, whatever it holds', () => {
 		assert.equal(fill('a {x} b', { x: '$& {y} $1' }), 'a $& {y} $1 b');
@@ -59,7 +87,7 @@ suite('words', () => {
 	test('what the manifest shows is in every language', () => {
 		const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 		const ui = pkg.contributes.breezell.ui;
-		const titled = [...ui.buttons, ...ui.surfaces, ui.options, ...ui.options.items, ...ui.slashCommands];
+		const titled = [...ui.buttons, ...ui.surfaces, ...ui.statusLines, ...ui.statusLines.flatMap((line: { actions: unknown[] }) => line.actions), ui.options, ...ui.options.items, ...ui.options.items.flatMap((item: { choices?: { l10n?: unknown }[] }) => (item.choices ?? []).filter(choice => choice.l10n)), ...ui.slashCommands];
 		for (const item of titled) {
 			assert.deepEqual(Object.keys(item.l10n).sort(), ['es', 'ja', 'ko', 'pt-BR', 'ru', 'zh-CN', 'zh-TW'], item.title ?? item.name);
 		}
@@ -79,20 +107,52 @@ suite('words', () => {
 	test('the slash menu\'s commands are the plugin\'s own', () => {
 		const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 		const own = pkg.contributes.commands.map((command: { command: string }) => command.command);
-		for (const row of pkg.contributes.breezell.ui.slashCommands) {
+		const rows = pkg.contributes.breezell.ui.slashCommands;
+		assert.ok(rows.length <= 8, 'at most 8 rows a plugin');
+		for (const row of rows) {
 			if (row.command) {
 				assert.ok(own.includes(row.command), row.name);
 			}
-			assert.ok(row.name === 'goal' || row.name.startsWith('goal '), row.name);
+			assert.ok(/^(persistent|goal)( |$)/.test(row.name), row.name);
 		}
-		assert.equal(pkg.contributes.breezell.ui.slashCommands[0].command, undefined, '/goal goes in the box to be written on');
+		assert.equal(rows.find((row: { name: string }) => row.name === 'persistent').command, undefined, '/persistent goes in the box to be written on');
+		assert.equal(rows.find((row: { name: string }) => row.name === 'goal').command, undefined, '/goal still works, written on in the box');
+	});
+	test('the status line\'s actions and the button run the plugin\'s own commands', () => {
+		const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+		const own = pkg.contributes.commands.map((command: { command: string }) => command.command);
+		const [line] = pkg.contributes.breezell.ui.statusLines;
+		assert.deepEqual(line.actions.map((action: { id: string }) => action.id), ['pause', 'go', 'wake', 'off'], 'every action the engine shows');
+		for (const action of line.actions) {
+			assert.ok(own.includes(action.command), action.id);
+		}
+		for (const button of pkg.contributes.breezell.ui.buttons) {
+			assert.ok(own.includes(button.command), button.id);
+		}
 	});
 	test('the settings agree with the card that sets them', () => {
 		const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-		for (const item of pkg.contributes.breezell.ui.options.items) {
-			const setting = pkg.contributes.configuration.properties[item.setting];
-			assert.deepEqual(item.choices.map((choice: { value: string }) => choice.value), setting.enum, item.setting);
-			assert.ok(setting.enum.includes(setting.default), item.setting);
+		const properties = pkg.contributes.configuration.properties;
+		const items = pkg.contributes.breezell.ui.options.items;
+		assert.ok(items.length <= 12, 'at most 12 items on a card');
+		assert.deepEqual(items.map((item: { setting: string }) => item.setting).sort(), Object.keys(properties).sort(), 'every setting on the card');
+		for (const item of items) {
+			const setting = properties[item.setting];
+			if (setting.enum) {
+				assert.deepEqual(item.choices.map((choice: { value: string }) => choice.value), setting.enum, item.setting);
+				assert.ok(setting.enum.includes(setting.default), item.setting);
+			} else if (setting.type === 'integer' || setting.type === 'number') {
+				assert.ok(setting.minimum < setting.maximum && setting.default >= setting.minimum && setting.default <= setting.maximum, item.setting);
+				assert.equal(item.choices, undefined, item.setting);
+			} else {
+				assert.ok(['string', 'boolean'].includes(setting.type), item.setting);
+			}
 		}
+	});
+	test('the defaults the manifest gives are the ones the code falls back to', () => {
+		const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+		const properties = pkg.contributes.configuration.properties;
+		const raw = Object.fromEntries(Object.entries(properties).map(([key, value]) => [key.replace(/^goal\./, ''), (value as { default: unknown }).default]));
+		assert.deepEqual(settingsFrom(raw), settingsFrom({}));
 	});
 });

@@ -1,9 +1,10 @@
 {
 	"id": "breezell.goal",
-	"displayName": "Goal",
-	"description": "Give a conversation a goal and the AI keeps working until it is met, within limits you set. You can pause or stop it at any time.",
+	"displayName": "Persistent",
+	"description": "Persistent mode for every model: the AI keeps working on your request until it is done and verified, checks its own work, sleeps while it waits for something outside, and stops at the limits you set. Pause, stop or turn it off at any time.",
 	"categories": [],
 	"tags": [
+		"persistent",
 		"goal",
 		"agent",
 		"autonomous",
@@ -30,35 +31,58 @@
 	},
 	"l10n": {
 		"zh-CN": {
-			"displayName": "目标",
-			"description": "给对话一个目标，AI 会持续工作直到达成，并遵守你设定的上限。你随时可以暂停或停止。"
+			"displayName": "Persistent",
+			"description": "适用所有模型的 Persistent：AI 会持续处理你的请求，直到完成并验证，会自己检查成果，等待外部事件时会休眠，并在你设定的上限停下。你随时可以暂停、停止或关闭。"
 		},
 		"zh-TW": {
-			"displayName": "目標",
-			"description": "給對話一個目標，AI 會持續工作直到達成，並遵守你設定的上限。你隨時可以暫停或停止。"
+			"displayName": "Persistent",
+			"description": "適用所有模型的 Persistent：AI 會持續處理你的請求，直到完成並驗證，會自己檢查成果，等待外部事件時會休眠，並在你設定的上限停下。你隨時可以暫停、停止或關閉。"
 		},
 		"ja": {
-			"displayName": "ゴール",
-			"description": "会話にゴールを与えると、設定した上限の範囲で AI が達成まで作業を続けます。いつでも一時停止や停止ができます。"
+			"displayName": "Persistent",
+			"description": "すべてのモデルで使える Persistent：AI は依頼が完了して検証できるまで作業を続け、自分の成果を確認し、外部の出来事を待つ間はスリープし、設定した上限で止まります。いつでも一時停止、停止、オフにできます。"
 		},
 		"ko": {
-			"displayName": "목표",
-			"description": "대화에 목표를 주면 AI가 설정한 한도 안에서 달성할 때까지 계속 작업합니다. 언제든 일시 중지하거나 멈출 수 있습니다."
+			"displayName": "Persistent",
+			"description": "모든 모델에서 쓰는 Persistent: AI가 요청을 완료하고 검증할 때까지 계속 작업하고, 스스로 결과를 확인하며, 외부 일을 기다리는 동안 대기하고, 설정한 한도에서 멈춥니다. 언제든 일시 중지, 중지하거나 끌 수 있습니다."
 		},
 		"ru": {
-			"displayName": "Цель",
-			"description": "Задайте разговору цель, и ИИ будет работать, пока не достигнет её, в рамках заданных вами лимитов. Поставить на паузу или остановить можно в любой момент."
+			"displayName": "Persistent",
+			"description": "Persistent для любой модели: ИИ работает над вашим запросом, пока всё не будет сделано и проверено, сам проверяет результат, спит, пока ждёт внешнего события, и останавливается на заданных вами лимитах. Поставить на паузу, остановить или выключить можно в любой момент."
 		},
 		"es": {
-			"displayName": "Objetivo",
-			"description": "Da un objetivo a una conversación y la IA sigue trabajando hasta cumplirlo, dentro de los límites que fijes. Puedes pausarlo o detenerlo en cualquier momento."
+			"displayName": "Persistent",
+			"description": "Persistent para cualquier modelo: la IA sigue trabajando en tu petición hasta que esté hecha y verificada, comprueba su propio trabajo, espera en reposo mientras aguarda algo externo y se detiene en los límites que fijes. Puedes pausarlo, detenerlo o desactivarlo cuando quieras."
 		},
 		"pt-BR": {
-			"displayName": "Objetivo",
-			"description": "Dê um objetivo a uma conversa e a IA continua trabalhando até cumprir, dentro dos limites que você definir. Você pode pausar ou parar a qualquer momento."
+			"displayName": "Persistent",
+			"description": "Persistent para qualquer modelo: a IA continua trabalhando no seu pedido até estar concluído e verificado, verifica o próprio trabalho, aguarda em repouso enquanto espera algo externo e para nos limites que você definir. Pause, pare ou desative quando quiser."
 		}
 	},
 	"versions": [
+		{
+			"version": "1.2.0",
+			"path": "packages/breezell.goal/1.2.0/breezell.goal-1.2.0.vsix",
+			"sha256": "1bb3375c94b090dabc35fafae2e63dc7e5874d9ee9c531ad658a7a66eeb7873e",
+			"size": 217091,
+			"apiVersion": 1,
+			"permissions": [
+				"chat.events",
+				"chat.read",
+				"chat.send",
+				"models.request",
+				"ui.contribute",
+				"agent.tools"
+			],
+			"optionalPermissions": [
+				"chat.intercept",
+				"models.select"
+			],
+			"breezellVersions": [
+				"all"
+			],
+			"publishedAt": "2026-12-15T11:26:26.055Z"
+		},
 		{
 			"version": "1.1.2",
 			"path": "packages/breezell.goal/1.1.2/breezell.goal-1.1.2.vsix",

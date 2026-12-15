@@ -1,23 +1,25 @@
 /*
- * The strip above the chat box. It takes no room while the conversation has no goal, says how a goal
- * stands while it has one, and gives the plugin's code what the user presses. All it shows comes from
- * that code, and goes on the page as text.
+ * The strip above the chat box, for a Breezell older than 1.4.755, which has no status lines: a newer
+ * one shows the plugin's status line instead, and the plugin sends this page nothing. It takes no room
+ * while the conversation is not in persistent mode, says how the mode stands while it is, and gives the
+ * plugin's code what the user presses. All it shows comes from that code, and goes on the page as text.
  */
 
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
 
 interface View {
 	readonly status: string;
+	readonly tone: string;
 	readonly statusText: string;
-	readonly condition: string;
-	readonly note: string;
 	readonly progress: string;
-	readonly fractions: readonly number[];
+	readonly detail: string;
+	readonly objective: string;
+	readonly fraction?: number;
 	readonly actions: readonly { readonly id: string; readonly label: string }[];
 }
 
 const vscode = acquireVsCodeApi();
-const root = document.getElementById('goal') as HTMLElement;
+const root = document.getElementById('persistent') as HTMLElement;
 const MIN_HEIGHT = 44;
 
 function element(tag: string, className: string, text?: string): HTMLElement {
@@ -50,6 +52,7 @@ function draw(view: View | undefined): void {
 		return;
 	}
 	root.dataset.status = view.status;
+	root.dataset.tone = view.tone;
 	const head = element('div', 'head');
 	head.append(element('span', 'dot'), element('span', 'status', view.statusText), element('span', 'progress', view.progress));
 	const actions = element('span', 'actions');
@@ -60,14 +63,17 @@ function draw(view: View | undefined): void {
 		actions.append(button);
 	}
 	head.append(actions);
-	root.append(head, cutLine('condition', view.condition));
-	if (view.note) {
-		root.append(cutLine('note', view.note));
+	root.append(head);
+	if (view.objective) {
+		root.append(cutLine('objective', view.objective));
 	}
-	if (view.status === 'active' && view.fractions.length) {
+	if (view.detail && view.detail !== view.objective) {
+		root.append(cutLine('note', view.detail));
+	}
+	if (view.fraction !== undefined) {
 		const bar = element('div', 'bar');
 		const fill = element('div', 'fill');
-		fill.style.width = `${Math.round(Math.max(...view.fractions) * 100)}%`;
+		fill.style.width = `${Math.round(Math.min(1, Math.max(0, view.fraction)) * 100)}%`;
 		bar.append(fill);
 		root.append(bar);
 	}

@@ -3,7 +3,7 @@
 	"publisher": "breezell",
 	"displayName": "%displayName%",
 	"description": "%description%",
-	"version": "1.1.2",
+	"version": "1.2.0",
 	"license": "MIT",
 	"author": {
 		"name": "Breezell",
@@ -22,6 +22,7 @@
 		"Other"
 	],
 	"keywords": [
+		"persistent",
 		"goal",
 		"agent",
 		"autonomous",
@@ -43,10 +44,13 @@
 			"agent.tools"
 		],
 		"optionalPermissions": [
-			"chat.intercept"
+			"chat.intercept",
+			"models.select"
 		],
 		"source": "open",
-		"breezellVersions": ["all"]
+		"breezellVersions": [
+			"all"
+		]
 	},
 	"contributes": {
 		"commands": [
@@ -71,8 +75,23 @@
 				"category": "%command.category%"
 			},
 			{
+				"command": "goal.wake",
+				"title": "%command.wake%",
+				"category": "%command.category%"
+			},
+			{
 				"command": "goal.clear",
 				"title": "%command.clear%",
+				"category": "%command.category%"
+			},
+			{
+				"command": "goal.limits",
+				"title": "%command.limits%",
+				"category": "%command.category%"
+			},
+			{
+				"command": "goal.pickCheckModel",
+				"title": "%command.pickCheckModel%",
 				"category": "%command.category%"
 			}
 		],
@@ -80,52 +99,118 @@
 			"title": "%displayName%",
 			"properties": {
 				"goal.maxRounds": {
-					"type": "string",
-					"enum": [
-						"10",
-						"20",
-						"50",
-						"100"
-					],
-					"default": "20",
+					"type": "integer",
+					"default": 20,
+					"minimum": 1,
+					"maximum": 1000,
 					"description": "%config.maxRounds%"
 				},
 				"goal.maxTokens": {
 					"type": "string",
-					"enum": [
-						"off",
-						"100k",
-						"500k",
-						"2m"
-					],
 					"default": "off",
+					"maxLength": 12,
+					"pattern": "^\\s*(off|none|0|\\d+(\\.\\d+)?\\s*[kKmM]?)\\s*$",
 					"description": "%config.maxTokens%"
 				},
 				"goal.maxMinutes": {
+					"type": "integer",
+					"default": 0,
+					"minimum": 0,
+					"maximum": 10080,
+					"description": "%config.maxMinutes%"
+				},
+				"goal.checkMode": {
 					"type": "string",
 					"enum": [
-						"off",
-						"30",
-						"60",
-						"240"
+						"whenDone",
+						"everyTurn",
+						"off"
 					],
-					"default": "off",
-					"description": "%config.maxMinutes%"
+					"default": "whenDone",
+					"enumDescriptions": [
+						"%config.checkMode.whenDone%",
+						"%config.checkMode.everyTurn%",
+						"%config.checkMode.off%"
+					],
+					"description": "%config.checkMode%"
+				},
+				"goal.checkModel": {
+					"type": "string",
+					"default": "",
+					"maxLength": 200,
+					"description": "%config.checkModel%"
+				},
+				"goal.idleTurns": {
+					"type": "integer",
+					"default": 3,
+					"minimum": 1,
+					"maximum": 10,
+					"description": "%config.idleTurns%"
+				},
+				"goal.allowSleep": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.allowSleep%"
+				},
+				"goal.maxSleepMinutes": {
+					"type": "integer",
+					"default": 60,
+					"minimum": 1,
+					"maximum": 720,
+					"description": "%config.maxSleepMinutes%"
+				},
+				"goal.delaySeconds": {
+					"type": "integer",
+					"default": 0,
+					"minimum": 0,
+					"maximum": 600,
+					"description": "%config.delaySeconds%"
+				},
+				"goal.notify": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.notify%"
+				},
+				"goal.afterStop": {
+					"type": "string",
+					"enum": [
+						"resumeWhenYouWrite",
+						"wait"
+					],
+					"default": "resumeWhenYouWrite",
+					"enumDescriptions": [
+						"%config.afterStop.resumeWhenYouWrite%",
+						"%config.afterStop.wait%"
+					],
+					"description": "%config.afterStop%"
+				},
+				"goal.afterRestart": {
+					"type": "string",
+					"enum": [
+						"wait",
+						"continue"
+					],
+					"default": "wait",
+					"enumDescriptions": [
+						"%config.afterRestart.wait%",
+						"%config.afterRestart.continue%"
+					],
+					"description": "%config.afterRestart%"
 				}
 			}
 		},
 		"breezell": {
 			"tools": [
 				{
-					"name": "goal_get",
-					"displayName": "Read the goal",
-					"description": "Reads the goal of this conversation: what it asks, its status and how much of its limits is left. Only for a conversation that has a goal, and only if you have lost track of it: every message Goal sends already says this.",
+					"name": "persistent_status",
+					"displayName": "Persistent: how it stands",
+					"description": "Reads how persistent mode stands in this conversation: the request, the time now, the deadline, and how much of the run's rounds, tokens and time is used. Only for a conversation in persistent mode, and only if you have lost track: what Breezell sends you already says this.",
 					"inputSchema": {
 						"type": "object",
 						"properties": {
-							"goal_id": {
+							"session_id": {
 								"type": "string",
-								"description": "Only needed when the call says several goals are running."
+								"description": "Only needed when the call says several conversations are in persistent mode."
 							}
 						}
 					},
@@ -136,9 +221,9 @@
 					]
 				},
 				{
-					"name": "goal_update",
-					"displayName": "Report on the goal",
-					"description": "Reports that the goal of this conversation is met, or that it cannot go on without the user. Only for a conversation that has a goal. A reported success is checked against the work before it counts, so give the evidence: the commands run, their results, what changed. End your turn after calling this.",
+					"name": "persistent_report",
+					"displayName": "Persistent: report",
+					"description": "Reports to persistent mode in this conversation. complete: every request of the user is done and verified; it is checked against the work before it counts, so give the evidence (the commands run and their results, what changed). blocked: only the user can move the work on; say exactly what is needed. progress: a milestone the user should hear about while work goes on. After complete or blocked, end your turn. Only for a conversation in persistent mode.",
 					"inputSchema": {
 						"type": "object",
 						"properties": {
@@ -146,22 +231,54 @@
 								"type": "string",
 								"enum": [
 									"complete",
-									"blocked"
+									"blocked",
+									"progress"
 								],
-								"description": "complete: the goal is met. blocked: only the user can move it on."
+								"description": "complete, blocked or progress."
 							},
-							"evidence": {
+							"summary": {
 								"type": "string",
-								"description": "What shows it is met, or what is needed from the user."
+								"description": "The evidence that it is done, what is needed from the user, or the milestone in one or two sentences."
 							},
-							"goal_id": {
+							"session_id": {
 								"type": "string",
-								"description": "Only needed when the call says several goals are running."
+								"description": "Only needed when the call says several conversations are in persistent mode."
 							}
 						},
 						"required": [
 							"status",
-							"evidence"
+							"summary"
+						]
+					},
+					"modes": [
+						"chat",
+						"agent",
+						"entanglement"
+					]
+				},
+				{
+					"name": "persistent_sleep",
+					"displayName": "Persistent: sleep",
+					"description": "Waits for something outside this conversation (a deploy, a CI run, a job you cannot watch) without spending tokens: persistent mode continues the conversation after the minutes given, or sooner when the user writes. Not for your own background commands or subagents, which wake you when they end. After calling it, end your turn. Only for a conversation in persistent mode.",
+					"inputSchema": {
+						"type": "object",
+						"properties": {
+							"minutes": {
+								"type": "number",
+								"description": "How long to wait, from 1 minute; the user's settings set the most."
+							},
+							"reason": {
+								"type": "string",
+								"description": "What you wait for, in a few words."
+							},
+							"session_id": {
+								"type": "string",
+								"description": "Only needed when the call says several conversations are in persistent mode."
+							}
+						},
+						"required": [
+							"minutes",
+							"reason"
 						]
 					},
 					"modes": [
@@ -176,17 +293,17 @@
 					{
 						"id": "open",
 						"slot": "chat.input.toolbar",
-						"title": "Goal",
+						"title": "Persistent",
 						"l10n": {
-							"zh-TW": "目標",
-							"zh-CN": "目标",
-							"ja": "ゴール",
-							"ko": "목표",
-							"ru": "Цель",
-							"es": "Objetivo",
-							"pt-BR": "Objetivo"
+							"zh-TW": "Persistent",
+							"zh-CN": "Persistent",
+							"ja": "Persistent",
+							"ko": "Persistent",
+							"ru": "Persistent",
+							"es": "Persistent",
+							"pt-BR": "Persistent"
 						},
-						"icon": "target",
+						"icon": "sync",
 						"command": "goal.open",
 						"order": 40
 					}
@@ -194,15 +311,15 @@
 				"surfaces": [
 					{
 						"id": "strip",
-						"title": "Goal",
+						"title": "Persistent",
 						"l10n": {
-							"zh-TW": "目標",
-							"zh-CN": "目标",
-							"ja": "ゴール",
-							"ko": "목표",
-							"ru": "Цель",
-							"es": "Objetivo",
-							"pt-BR": "Objetivo"
+							"zh-TW": "Persistent",
+							"zh-CN": "Persistent",
+							"ja": "Persistent",
+							"ko": "Persistent",
+							"ru": "Persistent",
+							"es": "Persistent",
+							"pt-BR": "Persistent"
 						},
 						"entry": "ui/goal.html",
 						"slot": "chat.input.above",
@@ -210,151 +327,286 @@
 					}
 				],
 				"options": {
-					"title": "Goal",
+					"title": "Persistent",
 					"l10n": {
-						"zh-TW": "目標",
-						"zh-CN": "目标",
-						"ja": "ゴール",
-						"ko": "목표",
-						"ru": "Цель",
-						"es": "Objetivo",
-						"pt-BR": "Objetivo"
+						"zh-TW": "Persistent",
+						"zh-CN": "Persistent",
+						"ja": "Persistent",
+						"ko": "Persistent",
+						"ru": "Persistent",
+						"es": "Persistent",
+						"pt-BR": "Persistent"
 					},
 					"items": [
 						{
 							"setting": "goal.maxRounds",
-							"title": "Messages it may send on its own",
+							"title": "Messages it may send on its own, per run",
 							"l10n": {
-								"zh-TW": "可自動傳送的訊息數",
-								"zh-CN": "可自动发送的消息数",
-								"ja": "自動送信できるメッセージ数",
-								"ko": "자동으로 보낼 수 있는 메시지 수",
-								"ru": "Сколько сообщений можно отправить самому",
-								"es": "Mensajes que puede enviar por su cuenta",
-								"pt-BR": "Mensagens que pode enviar por conta própria"
-							},
-							"choices": [
-								{
-									"value": "10",
-									"title": "10"
-								},
-								{
-									"value": "20",
-									"title": "20"
-								},
-								{
-									"value": "50",
-									"title": "50"
-								},
-								{
-									"value": "100",
-									"title": "100"
-								}
-							]
+								"zh-TW": "每次執行可自動傳送的訊息數",
+								"zh-CN": "每次运行可自动发送的消息数",
+								"ja": "1 回の実行で自動送信できるメッセージ数",
+								"ko": "실행당 자동으로 보낼 수 있는 메시지 수",
+								"ru": "Сообщений, которые он может отправить сам за запуск",
+								"es": "Mensajes que puede enviar por su cuenta en cada ejecución",
+								"pt-BR": "Mensagens que pode enviar por conta própria em cada execução"
+							}
 						},
 						{
 							"setting": "goal.maxTokens",
-							"title": "Token limit per goal",
+							"title": "Token limit per run",
 							"l10n": {
-								"zh-TW": "每個目標的 Token 上限",
-								"zh-CN": "每个目标的 Token 上限",
-								"ja": "ゴールごとのトークン上限",
-								"ko": "목표당 토큰 한도",
-								"ru": "Лимит токенов на цель",
-								"es": "Límite de tokens por objetivo",
-								"pt-BR": "Limite de tokens por objetivo"
+								"zh-TW": "每次執行的 Token 上限",
+								"zh-CN": "每次运行的 Token 上限",
+								"ja": "1 回の実行のトークン上限",
+								"ko": "실행당 토큰 한도",
+								"ru": "Лимит токенов на запуск",
+								"es": "Límite de tokens por ejecución",
+								"pt-BR": "Limite de tokens por execução"
+							},
+							"description": "500k, 2m, or off",
+							"descriptionL10n": {
+								"zh-TW": "500k、2m 或 off",
+								"zh-CN": "500k、2m 或 off",
+								"ja": "500k、2m、または off",
+								"ko": "500k, 2m 또는 off",
+								"ru": "500k, 2m или off",
+								"es": "500k, 2m u off",
+								"pt-BR": "500k, 2m ou off"
+							}
+						},
+						{
+							"setting": "goal.maxMinutes",
+							"title": "Time limit per run (minutes, 0 for none)",
+							"l10n": {
+								"zh-TW": "每次執行的時間上限（分鐘，0 表示不限）",
+								"zh-CN": "每次运行的时间上限（分钟，0 表示不限）",
+								"ja": "1 回の実行の時間上限（分、0 で無制限）",
+								"ko": "실행당 시간 한도(분, 0은 제한 없음)",
+								"ru": "Лимит времени на запуск (минуты, 0 — без лимита)",
+								"es": "Límite de tiempo por ejecución (minutos, 0 sin límite)",
+								"pt-BR": "Limite de tempo por execução (minutos, 0 sem limite)"
+							}
+						},
+						{
+							"setting": "goal.checkMode",
+							"title": "When the work is checked",
+							"l10n": {
+								"zh-TW": "何時檢查成果",
+								"zh-CN": "何时检查成果",
+								"ja": "成果を確認するタイミング",
+								"ko": "결과 확인 시점",
+								"ru": "Когда проверять работу",
+								"es": "Cuándo se comprueba el trabajo",
+								"pt-BR": "Quando o trabalho é verificado"
 							},
 							"choices": [
 								{
-									"value": "off",
-									"title": "Off",
+									"value": "whenDone",
+									"title": "When the AI says it is done",
 									"l10n": {
-										"zh-TW": "關閉",
-										"zh-CN": "关闭",
-										"ja": "オフ",
-										"ko": "끔",
-										"ru": "Выкл.",
-										"es": "Desactivado",
-										"pt-BR": "Desativado"
+										"zh-TW": "AI 說完成時",
+										"zh-CN": "AI 说完成时",
+										"ja": "AI が完了と言ったとき",
+										"ko": "AI가 완료했다고 할 때",
+										"ru": "Когда ИИ говорит, что готово",
+										"es": "Cuando la IA dice que terminó",
+										"pt-BR": "Quando a IA diz que terminou"
 									}
 								},
 								{
-									"value": "100k",
-									"title": "100k"
+									"value": "everyTurn",
+									"title": "After every turn",
+									"l10n": {
+										"zh-TW": "每一輪之後",
+										"zh-CN": "每一轮之后",
+										"ja": "毎ターンの後",
+										"ko": "매 턴 후",
+										"ru": "После каждого хода",
+										"es": "Después de cada turno",
+										"pt-BR": "Depois de cada turno"
+									}
 								},
 								{
-									"value": "500k",
-									"title": "500k"
-								},
-								{
-									"value": "2m",
-									"title": "2M"
+									"value": "off",
+									"title": "Never (trust the AI)",
+									"l10n": {
+										"zh-TW": "不檢查（相信 AI）",
+										"zh-CN": "不检查（相信 AI）",
+										"ja": "確認しない（AI を信頼）",
+										"ko": "확인 안 함(AI 신뢰)",
+										"ru": "Никогда (доверять ИИ)",
+										"es": "Nunca (confiar en la IA)",
+										"pt-BR": "Nunca (confiar na IA)"
+									}
 								}
 							]
 						},
 						{
-							"setting": "goal.maxMinutes",
-							"title": "Time limit per goal",
+							"setting": "goal.checkModel",
+							"title": "Model that checks the work",
 							"l10n": {
-								"zh-TW": "每個目標的時間上限",
-								"zh-CN": "每个目标的时间上限",
-								"ja": "ゴールごとの時間上限",
-								"ko": "목표당 시간 한도",
-								"ru": "Лимит времени на цель",
-								"es": "Límite de tiempo por objetivo",
-								"pt-BR": "Limite de tempo por objetivo"
+								"zh-TW": "檢查成果用的模型",
+								"zh-CN": "检查成果用的模型",
+								"ja": "成果を確認するモデル",
+								"ko": "결과를 확인할 모델",
+								"ru": "Модель, которая проверяет работу",
+								"es": "Modelo que comprueba el trabajo",
+								"pt-BR": "Modelo que verifica o trabalho"
+							},
+							"description": "provider/model; empty: the chat model",
+							"descriptionL10n": {
+								"zh-TW": "provider/model；留空：對話模型",
+								"zh-CN": "provider/model；留空：对话模型",
+								"ja": "provider/model。空欄：チャットのモデル",
+								"ko": "provider/model, 비우면 채팅 모델",
+								"ru": "provider/model; пусто — модель чата",
+								"es": "provider/model; vacío: el modelo del chat",
+								"pt-BR": "provider/model; vazio: o modelo do chat"
+							}
+						},
+						{
+							"setting": "goal.idleTurns",
+							"title": "Stop after this many turns in a row without any tool",
+							"l10n": {
+								"zh-TW": "連續幾輪沒用工具就停止",
+								"zh-CN": "连续几轮没用工具就停止",
+								"ja": "ツールを使わないターンが続いたら停止する回数",
+								"ko": "도구 없이 연속 몇 턴이면 멈춤",
+								"ru": "Остановиться после стольких ходов подряд без инструментов",
+								"es": "Parar tras estos turnos seguidos sin herramientas",
+								"pt-BR": "Parar após estes turnos seguidos sem ferramentas"
+							}
+						},
+						{
+							"setting": "goal.allowSleep",
+							"title": "The AI may sleep while it waits for something outside",
+							"l10n": {
+								"zh-TW": "AI 等待外部事件時可休眠",
+								"zh-CN": "AI 等待外部事件时可休眠",
+								"ja": "外部の出来事を待つ間 AI がスリープできる",
+								"ko": "외부 일을 기다리는 동안 AI가 대기할 수 있음",
+								"ru": "ИИ может спать, пока ждёт внешнего события",
+								"es": "La IA puede esperar en reposo a algo externo",
+								"pt-BR": "A IA pode aguardar em repouso algo externo"
+							}
+						},
+						{
+							"setting": "goal.maxSleepMinutes",
+							"title": "Longest sleep (minutes)",
+							"l10n": {
+								"zh-TW": "最長休眠（分鐘）",
+								"zh-CN": "最长休眠（分钟）",
+								"ja": "最長スリープ（分）",
+								"ko": "최대 대기 시간(분)",
+								"ru": "Самый долгий сон (минуты)",
+								"es": "Espera más larga (minutos)",
+								"pt-BR": "Espera mais longa (minutos)"
+							}
+						},
+						{
+							"setting": "goal.delaySeconds",
+							"title": "Seconds to wait between rounds",
+							"l10n": {
+								"zh-TW": "每輪之間等待的秒數",
+								"zh-CN": "每轮之间等待的秒数",
+								"ja": "ラウンド間の待ち時間（秒）",
+								"ko": "라운드 사이 대기(초)",
+								"ru": "Пауза между раундами (секунды)",
+								"es": "Segundos de espera entre rondas",
+								"pt-BR": "Segundos de espera entre rodadas"
+							}
+						},
+						{
+							"setting": "goal.notify",
+							"title": "Tell me when it ends or needs me",
+							"l10n": {
+								"zh-TW": "結束或需要我時通知我",
+								"zh-CN": "结束或需要我时通知我",
+								"ja": "終了したときや対応が必要なときに知らせる",
+								"ko": "끝나거나 확인이 필요할 때 알림",
+								"ru": "Сообщать, когда закончит или нужен я",
+								"es": "Avisarme cuando termine o me necesite",
+								"pt-BR": "Avisar quando terminar ou precisar de mim"
+							}
+						},
+						{
+							"setting": "goal.afterStop",
+							"title": "After I press Stop",
+							"l10n": {
+								"zh-TW": "我按下停止之後",
+								"zh-CN": "我按下停止之后",
+								"ja": "停止を押した後",
+								"ko": "중지를 누른 후",
+								"ru": "После нажатия «Стоп»",
+								"es": "Después de pulsar Detener",
+								"pt-BR": "Depois de clicar em Parar"
 							},
 							"choices": [
 								{
-									"value": "off",
-									"title": "Off",
+									"value": "resumeWhenYouWrite",
+									"title": "Go on when I write",
 									"l10n": {
-										"zh-TW": "關閉",
-										"zh-CN": "关闭",
-										"ja": "オフ",
-										"ko": "끔",
-										"ru": "Выкл.",
-										"es": "Desactivado",
-										"pt-BR": "Desativado"
+										"zh-TW": "我傳訊息就繼續",
+										"zh-CN": "我发消息就继续",
+										"ja": "メッセージを送ると再開",
+										"ko": "메시지를 보내면 계속",
+										"ru": "Продолжить, когда я напишу",
+										"es": "Seguir cuando escriba",
+										"pt-BR": "Continuar quando eu escrever"
 									}
 								},
 								{
-									"value": "30",
-									"title": "30 min",
+									"value": "wait",
+									"title": "Wait for Keep going",
 									"l10n": {
-										"zh-TW": "30 分鐘",
-										"zh-CN": "30 分钟",
-										"ja": "30 分",
-										"ko": "30분",
-										"ru": "30 мин",
-										"es": "30 min",
-										"pt-BR": "30 min"
+										"zh-TW": "等我按「繼續」",
+										"zh-CN": "等我按“继续”",
+										"ja": "「続ける」を待つ",
+										"ko": "\"계속\"을 기다림",
+										"ru": "Ждать «Продолжить»",
+										"es": "Esperar a Seguir",
+										"pt-BR": "Esperar Continuar"
+									}
+								}
+							]
+						},
+						{
+							"setting": "goal.afterRestart",
+							"title": "After Breezell restarts",
+							"l10n": {
+								"zh-TW": "Breezell 重新啟動之後",
+								"zh-CN": "Breezell 重新启动之后",
+								"ja": "Breezell の再起動後",
+								"ko": "Breezell 재시작 후",
+								"ru": "После перезапуска Breezell",
+								"es": "Después de reiniciar Breezell",
+								"pt-BR": "Depois que o Breezell reiniciar"
+							},
+							"choices": [
+								{
+									"value": "wait",
+									"title": "Wait for me",
+									"l10n": {
+										"zh-TW": "等我",
+										"zh-CN": "等我",
+										"ja": "待つ",
+										"ko": "기다림",
+										"ru": "Ждать меня",
+										"es": "Esperarme",
+										"pt-BR": "Esperar por mim"
 									}
 								},
 								{
-									"value": "60",
-									"title": "1 h",
+									"value": "continue",
+									"title": "Go on by itself",
 									"l10n": {
-										"zh-TW": "1 小時",
-										"zh-CN": "1 小时",
-										"ja": "1 時間",
-										"ko": "1시간",
-										"ru": "1 ч",
-										"es": "1 h",
-										"pt-BR": "1 h"
-									}
-								},
-								{
-									"value": "240",
-									"title": "4 h",
-									"l10n": {
-										"zh-TW": "4 小時",
-										"zh-CN": "4 小时",
-										"ja": "4 時間",
-										"ko": "4시간",
-										"ru": "4 ч",
-										"es": "4 h",
-										"pt-BR": "4 h"
+										"zh-TW": "自己繼續",
+										"zh-CN": "自己继续",
+										"ja": "自動で再開",
+										"ko": "저절로 계속",
+										"ru": "Продолжить самому",
+										"es": "Seguir solo",
+										"pt-BR": "Continuar sozinho"
 									}
 								}
 							]
@@ -362,6 +614,95 @@
 					]
 				},
 				"slashCommands": [
+					{
+						"name": "persistent",
+						"icon": "sync",
+						"description": "Persistent mode: the AI keeps working until it is done",
+						"l10n": {
+							"zh-TW": "Persistent：AI 會一直做到完成",
+							"zh-CN": "Persistent：AI 会一直做到完成",
+							"ja": "Persistent：完了するまで AI が作業を続けます",
+							"ko": "Persistent: 완료될 때까지 AI가 계속 작업합니다",
+							"ru": "Persistent: ИИ работает, пока не закончит",
+							"es": "Persistent: la IA sigue hasta terminar",
+							"pt-BR": "Persistent: a IA continua até concluir"
+						}
+					},
+					{
+						"name": "persistent status",
+						"icon": "info",
+						"command": "goal.status",
+						"description": "How persistent mode stands",
+						"l10n": {
+							"zh-TW": "查看 Persistent 狀況",
+							"zh-CN": "查看 Persistent 状况",
+							"ja": "Persistent の状況を表示",
+							"ko": "Persistent 상태 보기",
+							"ru": "Как обстоит дело с Persistent",
+							"es": "Cómo va Persistent",
+							"pt-BR": "Como está o Persistent"
+						}
+					},
+					{
+						"name": "persistent pause",
+						"icon": "debug-pause",
+						"command": "goal.pause",
+						"description": "Pause persistent mode",
+						"l10n": {
+							"zh-TW": "暫停 Persistent",
+							"zh-CN": "暂停 Persistent",
+							"ja": "Persistent を一時停止",
+							"ko": "Persistent 일시 중지",
+							"ru": "Поставить Persistent на паузу",
+							"es": "Pausar Persistent",
+							"pt-BR": "Pausar o Persistent"
+						}
+					},
+					{
+						"name": "persistent resume",
+						"icon": "debug-continue",
+						"command": "goal.resume",
+						"description": "Keep going",
+						"l10n": {
+							"zh-TW": "繼續",
+							"zh-CN": "继续",
+							"ja": "続ける",
+							"ko": "계속",
+							"ru": "Продолжить",
+							"es": "Seguir",
+							"pt-BR": "Continuar"
+						}
+					},
+					{
+						"name": "persistent off",
+						"icon": "close",
+						"command": "goal.clear",
+						"description": "Turn persistent mode off",
+						"l10n": {
+							"zh-TW": "關閉 Persistent",
+							"zh-CN": "关闭 Persistent",
+							"ja": "Persistent をオフにする",
+							"ko": "Persistent 끄기",
+							"ru": "Выключить Persistent",
+							"es": "Desactivar Persistent",
+							"pt-BR": "Desativar o Persistent"
+						}
+					},
+					{
+						"name": "persistent limits",
+						"icon": "settings",
+						"command": "goal.limits",
+						"description": "Limits for this conversation",
+						"l10n": {
+							"zh-TW": "這個對話的上限",
+							"zh-CN": "这个对话的上限",
+							"ja": "この会話の上限",
+							"ko": "이 대화의 한도",
+							"ru": "Лимиты этого разговора",
+							"es": "Límites de esta conversación",
+							"pt-BR": "Limites desta conversa"
+						}
+					},
 					{
 						"name": "goal",
 						"icon": "target",
@@ -375,66 +716,84 @@
 							"es": "Definir un objetivo: la IA sigue hasta cumplirlo",
 							"pt-BR": "Definir um objetivo: a IA continua até cumprir"
 						}
-					},
+					}
+				],
+				"statusLines": [
 					{
-						"name": "goal status",
-						"icon": "info",
-						"command": "goal.status",
-						"description": "How the goal stands",
+						"id": "persistent",
+						"title": "Persistent",
 						"l10n": {
-							"zh-TW": "查看目標狀況",
-							"zh-CN": "查看目标状况",
-							"ja": "ゴールの状況を表示",
-							"ko": "목표 상태 보기",
-							"ru": "Как обстоит дело с целью",
-							"es": "Cómo va el objetivo",
-							"pt-BR": "Como está o objetivo"
-						}
-					},
-					{
-						"name": "goal pause",
-						"icon": "debug-pause",
-						"command": "goal.pause",
-						"description": "Pause the goal",
-						"l10n": {
-							"zh-TW": "暫停目標",
-							"zh-CN": "暂停目标",
-							"ja": "ゴールを一時停止",
-							"ko": "목표 일시 중지",
-							"ru": "Поставить цель на паузу",
-							"es": "Pausar el objetivo",
-							"pt-BR": "Pausar o objetivo"
-						}
-					},
-					{
-						"name": "goal resume",
-						"icon": "debug-continue",
-						"command": "goal.resume",
-						"description": "Go on with the goal",
-						"l10n": {
-							"zh-TW": "繼續目標",
-							"zh-CN": "继续目标",
-							"ja": "ゴールを再開",
-							"ko": "목표 재개",
-							"ru": "Продолжить работу над целью",
-							"es": "Reanudar el objetivo",
-							"pt-BR": "Retomar o objetivo"
-						}
-					},
-					{
-						"name": "goal clear",
-						"icon": "close",
-						"command": "goal.clear",
-						"description": "Remove the goal",
-						"l10n": {
-							"zh-TW": "清除目標",
-							"zh-CN": "清除目标",
-							"ja": "ゴールをクリア",
-							"ko": "목표 지우기",
-							"ru": "Убрать цель",
-							"es": "Quitar el objetivo",
-							"pt-BR": "Remover o objetivo"
-						}
+							"zh-TW": "Persistent",
+							"zh-CN": "Persistent",
+							"ja": "Persistent",
+							"ko": "Persistent",
+							"ru": "Persistent",
+							"es": "Persistent",
+							"pt-BR": "Persistent"
+						},
+						"icon": "sync",
+						"actions": [
+							{
+								"id": "pause",
+								"title": "Pause",
+								"l10n": {
+									"zh-TW": "暫停",
+									"zh-CN": "暂停",
+									"ja": "一時停止",
+									"ko": "일시 중지",
+									"ru": "Пауза",
+									"es": "Pausar",
+									"pt-BR": "Pausar"
+								},
+								"command": "goal.pause",
+								"icon": "debug-pause"
+							},
+							{
+								"id": "go",
+								"title": "Keep going",
+								"l10n": {
+									"zh-TW": "繼續",
+									"zh-CN": "继续",
+									"ja": "続ける",
+									"ko": "계속",
+									"ru": "Продолжить",
+									"es": "Seguir",
+									"pt-BR": "Continuar"
+								},
+								"command": "goal.resume",
+								"icon": "debug-continue"
+							},
+							{
+								"id": "wake",
+								"title": "Wake now",
+								"l10n": {
+									"zh-TW": "立即喚醒",
+									"zh-CN": "立即唤醒",
+									"ja": "今すぐ起こす",
+									"ko": "지금 깨우기",
+									"ru": "Разбудить",
+									"es": "Despertar ya",
+									"pt-BR": "Acordar agora"
+								},
+								"command": "goal.wake",
+								"icon": "bell"
+							},
+							{
+								"id": "off",
+								"title": "Turn off",
+								"l10n": {
+									"zh-TW": "關閉",
+									"zh-CN": "关闭",
+									"ja": "オフにする",
+									"ko": "끄기",
+									"ru": "Выключить",
+									"es": "Desactivar",
+									"pt-BR": "Desativar"
+								},
+								"command": "goal.clear",
+								"icon": "close"
+							}
+						]
 					}
 				]
 			}

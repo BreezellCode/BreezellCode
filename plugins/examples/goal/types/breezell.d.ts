@@ -183,6 +183,12 @@ declare module 'vscode' {
 			 * Super Memory) are refused.
 			 */
 			readonly attachments?: readonly string[];
+			/**
+			 * Text the AI reads with this message (at most 20,000 characters), as a send handler's `context`:
+			 * the user does not see it, and the AI is told it came from this plugin. Breezell 1.4.755 and
+			 * newer; an older one ignores it.
+			 */
+			readonly context?: string;
 		}
 		export type SendHandler = (input: SendInput) => SendAnswer | Thenable<SendAnswer>;
 
@@ -224,6 +230,26 @@ declare module 'vscode' {
 			 * extension host stops. Breezell newer than 1.4.691.
 			 */
 			export function setState(spaceId: string, values: { readonly [name: string]: SpaceState | null }): Thenable<void>;
+			/**
+			 * `ui.contribute`: one of the plugin's lines in `contributes.breezell.ui.statusLines`, above the
+			 * chat box of one conversation (on the phone too). `undefined` takes it away. Its actions run their
+			 * commands with `{ slot: 'chat.statusLine', conversationId }`. What was set goes when the extension
+			 * host stops. Breezell 1.4.755 and newer: check that it exists before calling.
+			 */
+			export function setStatusLine(lineId: string, conversationId: string, status: StatusLine | undefined): Thenable<void>;
+		}
+
+		/** How a status line stands now. */
+		export interface StatusLine {
+			/** One plain line, at most 120 characters. */
+			readonly text: string;
+			/** A second line, at most 300 characters. */
+			readonly detail?: string;
+			readonly tone?: 'neutral' | 'working' | 'waiting' | 'success' | 'warning' | 'error';
+			/** From 0 to 1: a thin bar under the line. */
+			readonly progress?: number;
+			/** The ids of the line's declared actions to show now, in the declared order. */
+			readonly actions?: readonly string[];
 		}
 
 		/**
@@ -697,7 +723,7 @@ declare module 'vscode' {
 
 		/** What the command of a button in `contributes.breezell.ui.buttons` receives: where it was pressed. */
 		export interface ButtonContext {
-			readonly slot: 'chat.input.toolbar' | 'chat.message.actions' | 'code.block.actions' | 'chat.input.slash';
+			readonly slot: 'chat.input.toolbar' | 'chat.message.actions' | 'code.block.actions' | 'chat.input.slash' | 'chat.statusLine';
 			readonly conversationId?: string;
 			/** `chat.message.actions`: the index of the message the turn starts at. */
 			readonly messageIndex?: number;

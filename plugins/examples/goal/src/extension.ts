@@ -1,96 +1,141 @@
 import * as vscode from 'vscode';
-import { GoalEngine, GoalView } from './engine';
-import { GoalCommand, goalCommandOf, GoalLimits, GOAL_LIMITS, limitsFromSettings, parseGoalCommand } from './logic';
-import { fill, goalStrings } from './strings';
+import { ActionId, PersistentEngine, SessionView } from './engine';
+import { CheckMode, Command, commandOf, LIMITS, Limits, limitsOf, Overrides, parseCommand, parseTokenCount, Settings, settingsFrom, shortCount } from './logic';
+import { fill, persistentStrings, PersistentStrings } from './strings';
 
 /*
- * Goal in the editor: the /goal command in the chat box, the button beside it, the strip above it, the
- * tools the agent reports through, and the settings. What a goal does is engine.ts.
+ * Persistent in the editor: /persistent (and /goal) in the chat box, the button beside it, the status line
+ * above it (the strip on a Breezell older than 1.4.755), the tools the AI reports through, and the settings.
+ * What a session does is engine.ts.
+ *
+ * The plugin keeps its id (breezell.goal), its command ids and its `goal.` settings: installed copies update
+ * in place and nothing the user set is lost.
  */
 
-const STORE_KEY = 'goal.goals';
+const STORE_KEY = 'persistent.sessions';
+/** Where Goal 1.x kept its goals: they become sessions once, then the key is emptied. */
+const LEGACY_KEY = 'goal.goals';
 const STRIP = 'strip';
-const STRIP_CLOCK_MS = 30_000;
+const STATUS_LINE = 'persistent';
+const CLOCK_MS = 30_000;
+const SETTING_KEYS = ['maxRounds', 'maxTokens', 'maxMinutes', 'checkMode', 'checkModel', 'idleTurns', 'allowSleep', 'maxSleepMinutes', 'delaySeconds', 'notify', 'afterStop', 'afterRestart'] as const;
+/** Settings Goal 1.x kept as strings of an enum ("20", "off") that are numbers now. */
+const NUMBER_SETTINGS = ['maxRounds', 'maxMinutes'] as const;
 
 interface OpenStrip {
 	readonly surface: vscode.breezell.PluginSurface;
 	readonly conversationId: string;
 }
 
-export function activate(context: vscode.ExtensionContext): { engine?: GoalEngine } {
+type ToolInput = { readonly [name: string]: unknown };
+
+export function activate(context: vscode.ExtensionContext): { engine?: PersistentEngine } {
 	const breezell = vscode.breezell;
-	const t = () => goalStrings(breezell?.language);
+	const t = (): PersistentStrings => persistentStrings(breezell?.language);
 	const tell = (text: string, warn = false) => { void (warn ? vscode.window.showWarningMessage(text) : vscode.window.showInformationMessage(text)); };
 
 	if (!breezell?.chat?.holdDoneNotice) {
-		for (const command of ['goal.open', 'goal.status', 'goal.pause', 'goal.resume', 'goal.clear']) {
+		for (const command of ['goal.open', 'goal.status', 'goal.pause', 'goal.resume', 'goal.clear', 'goal.wake', 'goal.limits', 'goal.pickCheckModel']) {
 			context.subscriptions.push(vscode.commands.registerCommand(command, () => tell(t().needsNewer, true)));
 		}
 		return {};
 	}
 
-	const settings = (): GoalLimits => {
-		const config = vscode.workspace.getConfiguration('goal');
-		return limitsFromSettings({ maxRounds: config.get('maxRounds'), maxTokens: config.get('maxTokens'), maxMinutes: config.get('maxMinutes') });
-	};
-	const engine = new GoalEngine({
-		api: breezell,
-		load: () => context.workspaceState.get(STORE_KEY),
-		save: goals => { void context.workspaceState.update(STORE_KEY, goals); },
-		cancellation: () => new vscode.CancellationTokenSource(),
-		defaults: settings,
-		tell,
-	});
+	/** Breezell 1.4.755 and newer: status lines, and hidden context with chat.send. */
+	const newer = typeof breezell.ui.setStatusLine === 'function';
 
-	// --- the agent's tools ---------------------------------------------------------------------------
+	void migrateSettings();
+	const settings = (): Settings => {
+		const config = vscode.workspace.getConfiguration('goal');
+		return settingsFrom(Object.fromEntries(SETTING_KEYS.map(key => [key, config.get(key)])));
+	};
 
 	let toolsRegistered = false;
+	const engine = new PersistentEngine({
+		api: breezell,
+		load: () => ({ sessions: context.workspaceState.get(STORE_KEY), legacy: context.workspaceState.get(LEGACY_KEY) }),
+		save: sessions => {
+			void context.workspaceState.update(STORE_KEY, sessions);
+			if (context.workspaceState.get(LEGACY_KEY) !== undefined) {
+				void context.workspaceState.update(LEGACY_KEY, undefined);
+			}
+		},
+		cancellation: () => new vscode.CancellationTokenSource(),
+		settings,
+		tell,
+		sendsContext: () => newer,
+		hasTools: () => toolsRegistered,
+	});
+
+	// --- the AI's tools ------------------------------------------------------------------------------
+
+	const hasPermission = (permission: string) => breezell.permissions.includes(permission);
 	const registerTools = () => {
 		if (toolsRegistered || !hasPermission('agent.tools')) {
 			return;
 		}
 		toolsRegistered = true;
 		context.subscriptions.push(
-			breezell.tools.register('goal_get', { invoke: input => engine.toolGet(input) }),
-			breezell.tools.register('goal_update', { invoke: input => engine.toolUpdate(input) }),
+			breezell.tools.register('persistent_status', { invoke: (input: ToolInput) => engine.toolStatus(input) }),
+			breezell.tools.register('persistent_report', { invoke: (input: ToolInput) => engine.toolReport(input) }),
+			breezell.tools.register('persistent_sleep', { invoke: (input: ToolInput) => engine.toolSleep(input) }),
 		);
 	};
-	const hasPermission = (permission: string) => breezell.permissions.includes(permission);
 
-	// --- the chat box ----------------------------------------------------------------------------------
+	// --- words for the user --------------------------------------------------------------------------
 
-	const summaryOfLimits = (limits: GoalLimits): string => {
+	const limitsText = (limits: Limits): string => {
 		const strings = t();
 		return [
 			fill(strings.round, { n: 0, max: limits.rounds }),
-			...(limits.tokens ? [fill(strings.tokensOf, { n: 0, max: limits.tokens })] : []),
+			...(limits.tokens ? [fill(strings.tokensOf, { n: 0, max: shortCount(limits.tokens) })] : []),
 			...(limits.minutes ? [fill(strings.minutesOf, { n: 0, max: limits.minutes })] : []),
 		].join(' · ');
 	};
+	const limitsOfConversation = (conversationId: string): Limits => limitsOf(settings(), engine.get(conversationId)?.overrides ?? {});
+	const whyInvalid = (command: Command & { kind: 'invalid' }): string => command.problem === 'tooLong'
+		? fill(t().tooLong, { max: LIMITS.objectiveChars })
+		: fill(t().badFlag, { detail: command.detail ?? '' });
 
-	const whyInvalid = (command: GoalCommand & { kind: 'invalid' }): string => command.problem === 'tooLong'
-		? fill(t().tooLong, { max: GOAL_LIMITS.conditionChars })
-		: fill(t().badLimit, { detail: command.detail ?? '' });
-	const pauseNow = (conversationId: string): string => engine.pause(conversationId) ? t().pausedToast : t().noGoal;
-	const clearNow = (conversationId: string): string => engine.clear(conversationId) ? t().clearedToast : t().noGoal;
-
-	const handleResume = async (conversationId: string, asked: Partial<GoalLimits>) => {
-		const strings = t();
-		const result = await engine.resume(conversationId, asked);
-		if (result === 'none') {
-			tell(strings.noGoal);
-		} else if (result === 'resumed' || result === 'running') {
-			tell(strings.resumedToast);
-		} else if (result !== 'refused') {
-			tell(fill(strings.stillAtLimit, { flag: `--${result.blockedBy} …` }), true);
+	const pauseNow = (conversationId: string): string => engine.pause(conversationId) ? t().pausedToast : engine.describe(conversationId);
+	const offNow = (conversationId: string): string => engine.turnOff(conversationId) ? t().turnedOff : t().noSession;
+	const wakeNow = async (conversationId: string) => {
+		if (!await engine.wake(conversationId)) {
+			tell(t().notSleeping);
 		}
 	};
+	const resumeNow = async (conversationId: string, overrides: Overrides = {}) => {
+		const strings = t();
+		switch (await engine.resume(conversationId, overrides)) {
+			case 'none': tell(strings.noSession); break;
+			case 'idle': tell(strings.idle); break;
+			case 'resumed': case 'running': tell(strings.resumedToast); break;
+			case 'later': tell(strings.resumesLater); break;
+		}
+	};
+	/** Persistent mode does not run in a subagent's conversation: it says so, and does nothing there. */
+	const refusedInSubagent = async (conversationId: string): Promise<boolean> => {
+		if (await engine.isSubagentConversation(conversationId)) {
+			tell(t().inSubagent, true);
+			return true;
+		}
+		return false;
+	};
+	const turnOn = (conversationId: string, overrides: Overrides) => {
+		registerTools();
+		engine.turnOn(conversationId, overrides);
+		tell(fill(t().turnedOn, { limits: limitsText(limitsOfConversation(conversationId)) }));
+	};
+
+	// --- the chat box ----------------------------------------------------------------------------------
 
 	let handler: vscode.Disposable | undefined;
 	const handleSend: vscode.breezell.SendHandler = async input => {
-		const command = goalCommandOf(input);
+		const command = commandOf(input);
 		if (!command) {
-			return undefined;
+			// The user's own message: it goes as written, with what the AI should know of persistent mode beside it.
+			const hidden = engine.userMessage(input.conversationId, input.text);
+			return hidden ? { context: hidden } : undefined;
 		}
 		const strings = t();
 		const handled = (reason?: string) => {
@@ -106,23 +151,44 @@ export function activate(context: vscode.ExtensionContext): { engine?: GoalEngin
 			case 'help':
 				return handled(strings.help);
 			case 'status':
-				return handled(engine.statusLine(input.conversationId));
+				return handled(engine.describe(input.conversationId));
 			case 'pause':
 				return handled(pauseNow(input.conversationId));
-			case 'clear':
-				return handled(clearNow(input.conversationId));
+			case 'off':
+				return handled(offNow(input.conversationId));
 			case 'resume':
-				void handleResume(input.conversationId, command.limits);
+				void resumeNow(input.conversationId, command.overrides);
 				return handled();
+			case 'toggle':
+			case 'on':
 			case 'set': {
+				if (await refusedInSubagent(input.conversationId)) {
+					return handled();
+				}
+				if (command.kind === 'set') {
+					registerTools();
+					engine.setOverrides(input.conversationId, command.overrides);
+					return handled(fill(strings.overridesSet, { limits: limitsText(limitsOfConversation(input.conversationId)) }));
+				}
+				if (command.kind === 'toggle' && engine.get(input.conversationId)) {
+					return handled(offNow(input.conversationId));
+				}
+				turnOn(input.conversationId, {});
+				return handled();
+			}
+			case 'start': {
+				if (await refusedInSubagent(input.conversationId)) {
+					return handled();
+				}
 				registerTools();
 				const missing = await engine.missingPermissions().catch(() => ['?']);
 				if (missing.length) {
-					// Asking takes longer than a message may be held: the box clears, and the goal goes out once allowed.
-					void engine.start(input.conversationId, command.condition, command.limits);
+					// Asking takes longer than a message may be held: the box clears, and the task goes out once allowed.
+					void engine.start(input.conversationId, command.text, command.asGoal, command.overrides);
 					return handled();
 				}
-				return { text: engine.beginFromMessage(input.conversationId, command.condition, command.limits) };
+				const first = engine.startFromMessage(input.conversationId, command.text, command.asGoal, command.overrides);
+				return { text: first.text, context: first.context };
 			}
 		}
 	};
@@ -176,12 +242,18 @@ export function activate(context: vscode.ExtensionContext): { engine?: GoalEngin
 			void engine.permissionsChanged();
 			syncWithPermissions();
 		}),
+		vscode.workspace.onDidChangeConfiguration(event => {
+			if (event.affectsConfiguration('goal')) {
+				engine.settingsChanged();
+			}
+		}),
 	);
 	if (breezell.account.isSignedIn) {
 		syncWithPermissions();
+		void engine.resumeAfterRestart().catch(() => 0);
 	}
 
-	// --- the button ----------------------------------------------------------------------------------
+	// --- the button, its menu, and the commands ----------------------------------------------------------
 
 	const conversationOf = async (button?: vscode.breezell.ButtonContext): Promise<string | undefined> => {
 		if (button?.conversationId) {
@@ -189,25 +261,6 @@ export function activate(context: vscode.ExtensionContext): { engine?: GoalEngin
 		}
 		const conversations = await breezell.chat.listConversations();
 		return conversations.find(conversation => conversation.current)?.id;
-	};
-
-	const askForGoal = async (conversationId: string, value?: string) => {
-		const strings = t();
-		const condition = await vscode.window.showInputBox({ title: strings.title, prompt: strings.inputPrompt, placeHolder: strings.inputPlaceholder, value });
-		if (condition?.trim()) {
-			const parsed = parseGoalCommand(`/goal ${condition}`);
-			if (parsed?.kind === 'invalid') {
-				tell(whyInvalid(parsed), true);
-				return;
-			}
-			registerTools();
-			const words = parsed?.kind === 'set' ? parsed : { condition: condition.trim(), limits: {} };
-			await engine.start(conversationId, words.condition, words.limits);
-			const goal = engine.get(conversationId);
-			if (goal?.status === 'active' && !goal.pendingStart) {
-				tell(fill(strings.started, { limits: summaryOfLimits(goal.limits) }));
-			}
-		}
 	};
 
 	/** A command run for a conversation: the one it was pressed or picked in, else the one open. */
@@ -226,52 +279,203 @@ export function activate(context: vscode.ExtensionContext): { engine?: GoalEngin
 		}
 	};
 
-	context.subscriptions.push(
-		vscode.commands.registerCommand('goal.status', onConversation(conversationId => tell(engine.statusLine(conversationId)))),
-		vscode.commands.registerCommand('goal.pause', onConversation(conversationId => tell(pauseNow(conversationId)))),
-		vscode.commands.registerCommand('goal.resume', onConversation(conversationId => handleResume(conversationId, {}))),
-		vscode.commands.registerCommand('goal.clear', onConversation(conversationId => tell(clearNow(conversationId)))),
-		vscode.commands.registerCommand('goal.open', onConversation(async conversationId => {
-			const strings = t();
-			const goal = engine.get(conversationId);
-			if (!goal || goal.status === 'complete') {
-				await askForGoal(conversationId);
+	const askForTask = async (conversationId: string, value?: string) => {
+		const strings = t();
+		const text = await vscode.window.showInputBox({ title: strings.title, prompt: strings.inputPrompt, placeHolder: strings.inputPlaceholder, value });
+		if (!text?.trim() || await refusedInSubagent(conversationId)) {
+			return;
+		}
+		const parsed = parseCommand(`/persistent ${text}`);
+		if (parsed?.kind === 'invalid') {
+			tell(whyInvalid(parsed), true);
+			return;
+		}
+		registerTools();
+		const task = parsed?.kind === 'start' ? parsed : { text: text.trim(), overrides: {} };
+		await engine.start(conversationId, task.text, false, task.overrides);
+		const session = engine.get(conversationId);
+		if (session?.status === 'working' && !session.pendingStart) {
+			tell(fill(strings.turnedOnWithTask, { limits: limitsText(limitsOfConversation(conversationId)) }));
+		}
+	};
+
+	/** This conversation's limits, over the settings, one at a time. */
+	const editLimits = async (conversationId: string) => {
+		if (await refusedInSubagent(conversationId)) {
+			return;
+		}
+		const strings = t();
+		const all = settings();
+		const own = engine.get(conversationId)?.overrides ?? {};
+		const limits = limitsOf(all, own);
+		const mark = (set: boolean, value: string) => set ? value : `${value} (${strings.fromSettings})`;
+		const checkMode = own.checkMode ?? all.checkMode;
+		const picked = await vscode.window.showQuickPick([
+			{ id: 'rounds', label: fill(strings.limitRounds, { value: mark(own.rounds !== undefined, String(limits.rounds)) }) },
+			{ id: 'tokens', label: fill(strings.limitTokens, { value: mark(own.tokens !== undefined, limits.tokens ? shortCount(limits.tokens) : strings.noLimit) }) },
+			{ id: 'minutes', label: fill(strings.limitMinutes, { value: mark(own.minutes !== undefined, limits.minutes ? String(limits.minutes) : strings.noLimit) }) },
+			{ id: 'check', label: fill(strings.limitCheck, { value: mark(own.checkMode !== undefined, strings.checkModes[checkMode]) }) },
+		], { title: `${strings.title} · ${strings.menuLimits.replace(/…$/, '')}` });
+		let overrides: Overrides | undefined;
+		switch (picked?.id) {
+			case 'rounds': {
+				const value = await vscode.window.showInputBox({ title: strings.title, prompt: strings.enterRounds, value: String(limits.rounds), validateInput: v => /^\d+$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= LIMITS.maxRounds ? undefined : strings.enterRounds });
+				overrides = value === undefined ? undefined : { rounds: Number(value.trim()) };
+				break;
+			}
+			case 'tokens': {
+				const value = await vscode.window.showInputBox({ title: strings.title, prompt: strings.enterTokens, value: limits.tokens ? shortCount(limits.tokens) : 'off', validateInput: v => parseTokenCount(v) === undefined ? strings.enterTokens : undefined });
+				overrides = value === undefined ? undefined : { tokens: parseTokenCount(value) ?? 0 };
+				break;
+			}
+			case 'minutes': {
+				const value = await vscode.window.showInputBox({ title: strings.title, prompt: strings.enterMinutes, value: String(limits.minutes), validateInput: v => /^\d+$/.test(v.trim()) && Number(v) <= LIMITS.maxMinutes ? undefined : strings.enterMinutes });
+				overrides = value === undefined ? undefined : { minutes: Number(value.trim()) };
+				break;
+			}
+			case 'check': {
+				const mode = await vscode.window.showQuickPick((['whenDone', 'everyTurn', 'off'] as const).map(id => ({ id, label: strings.checkModes[id], picked: id === checkMode })), { title: strings.title });
+				overrides = mode ? { checkMode: mode.id as CheckMode } : undefined;
+				break;
+			}
+		}
+		if (overrides) {
+			registerTools();
+			engine.setOverrides(conversationId, overrides);
+			tell(fill(strings.overridesSet, { limits: limitsText(limitsOfConversation(conversationId)) }));
+		}
+	};
+
+	/** Which model checks the work: one of the picker's, or the chat model. */
+	const pickCheckModel = async () => {
+		const strings = t();
+		let choices: vscode.breezell.ModelChoice[];
+		try {
+			if (!await breezell.requestPermission('models.select')) {
+				tell(strings.needsPermission, true);
 				return;
 			}
-			const choices = [
-				goal.status === 'active' ? { label: strings.pause, id: 'pause' } : { label: strings.resume, id: 'resume' },
-				{ label: strings.edit, id: 'edit' },
-				{ label: strings.clear, id: 'clear' },
-			];
-			const picked = await vscode.window.showQuickPick(choices, { title: engine.statusLine(conversationId).split('\n')[1], placeHolder: fill(strings.pickPlaceholder, { condition: goal.condition.slice(0, 120) }) });
-			switch (picked?.id) {
-				case 'pause': tell(pauseNow(conversationId)); break;
-				case 'resume': await handleResume(conversationId, {}); break;
-				case 'clear': tell(clearNow(conversationId)); break;
-				case 'edit': await askForGoal(conversationId, goal.condition); break;
+			choices = await breezell.models.list();
+		} catch {
+			tell(strings.needsPermission, true);
+			return;
+		}
+		const current = settings().checkModel;
+		const picked = await vscode.window.showQuickPick([
+			{ label: strings.chatModel, value: '', picked: !current },
+			...choices.map(choice => ({ label: choice.name, description: `${choice.provider}/${choice.model}`, value: `${choice.provider}/${choice.model}`, picked: current === `${choice.provider}/${choice.model}` })),
+		], { title: strings.pickCheckModel });
+		if (picked) {
+			await vscode.workspace.getConfiguration('goal').update('checkModel', picked.value, vscode.ConfigurationTarget.Global);
+		}
+	};
+
+	const openMenu = async (conversationId: string) => {
+		const strings = t();
+		const session = engine.get(conversationId);
+		const view = engine.viewOf(conversationId);
+		const items: { label: string; id: string }[] = [];
+		if (!session) {
+			items.push({ label: strings.menuTask, id: 'task' }, { label: strings.idle.split(' · ')[0], id: 'on' });
+		} else if (session.status === 'working') {
+			if (session.sleepUntil !== undefined) {
+				items.push({ label: strings.wake, id: 'wake' });
 			}
-		})),
+			items.push({ label: strings.pause, id: 'pause' });
+		} else {
+			if (session.status !== 'idle') {
+				items.push({ label: strings.go, id: 'go' });
+			}
+			items.push({ label: strings.menuTask, id: 'task' });
+		}
+		items.push({ label: strings.menuLimits, id: 'limits' }, { label: strings.menuCheckModel, id: 'model' });
+		if (session) {
+			items.push({ label: strings.off, id: 'off' });
+		}
+		const picked = await vscode.window.showQuickPick(items, { title: view ? `${strings.title} · ${view.statusText}` : strings.title, placeHolder: view?.progress || undefined });
+		switch (picked?.id) {
+			case 'task': await askForTask(conversationId); break;
+			case 'on': if (!await refusedInSubagent(conversationId)) { turnOn(conversationId, {}); } break;
+			case 'wake': await wakeNow(conversationId); break;
+			case 'pause': tell(pauseNow(conversationId)); break;
+			case 'go': await resumeNow(conversationId); break;
+			case 'limits': await editLimits(conversationId); break;
+			case 'model': await pickCheckModel(); break;
+			case 'off': tell(offNow(conversationId)); break;
+		}
+	};
+
+	context.subscriptions.push(
+		vscode.commands.registerCommand('goal.open', onConversation(openMenu)),
+		vscode.commands.registerCommand('goal.status', onConversation(conversationId => tell(engine.describe(conversationId)))),
+		vscode.commands.registerCommand('goal.pause', onConversation(conversationId => tell(pauseNow(conversationId)))),
+		vscode.commands.registerCommand('goal.resume', onConversation(conversationId => resumeNow(conversationId))),
+		vscode.commands.registerCommand('goal.clear', onConversation(conversationId => tell(offNow(conversationId)))),
+		vscode.commands.registerCommand('goal.wake', onConversation(wakeNow)),
+		vscode.commands.registerCommand('goal.limits', onConversation(editLimits)),
+		vscode.commands.registerCommand('goal.pickCheckModel', pickCheckModel),
 	);
 
-	// --- the strip above the chat box ------------------------------------------------------------------
+	// --- how it stands, above the chat box -----------------------------------------------------------------
 
+	const ACTIONS: Readonly<Record<ActionId, (conversationId: string) => unknown>> = {
+		pause: conversationId => tell(pauseNow(conversationId)),
+		go: conversationId => resumeNow(conversationId),
+		wake: wakeNow,
+		off: conversationId => tell(offNow(conversationId)),
+	};
+	const clip = (text: string, chars: number) => text.length > chars ? `${text.slice(0, chars - 1)}…` : text;
+	const statusOf = (view: SessionView): vscode.breezell.StatusLine => ({
+		text: clip([view.statusText, view.progress].filter(Boolean).join(' · '), 120),
+		...(view.detail ? { detail: clip(view.detail, 300) } : {}),
+		tone: view.tone,
+		...(view.fraction !== undefined ? { progress: view.fraction } : {}),
+		actions: view.actions.map(action => action.id),
+	});
+	/** The conversations a status line is shown in now, so one whose session went is taken away. */
+	const shownLines = new Set<string>();
+	const updateStatusLine = (conversationId: string) => {
+		if (!newer) {
+			return;
+		}
+		const view = engine.viewOf(conversationId);
+		if (!view && !shownLines.has(conversationId)) {
+			return;
+		}
+		if (view) {
+			shownLines.add(conversationId);
+		} else {
+			shownLines.delete(conversationId);
+		}
+		void Promise.resolve(breezell.ui.setStatusLine(STATUS_LINE, conversationId, view ? statusOf(view) : undefined)).catch(() => undefined);
+	};
+
+	// The strip, on an older Breezell; a newer one is sent nothing for it, and it takes no room.
 	const strips = new Set<OpenStrip>();
-	const stateFor = (conversationId: string): { type: 'state'; view: GoalView | undefined } => ({ type: 'state', view: engine.viewOf(conversationId) });
-	const updateStrips = (wanted: (conversationId: string) => boolean = () => true) => {
+	const stateFor = (conversationId: string): { type: 'state'; view: SessionView | undefined } => ({ type: 'state', view: newer ? undefined : engine.viewOf(conversationId) });
+	const updateStrips = (wanted: (conversationId: string) => boolean) => {
 		for (const strip of strips) {
 			if (wanted(strip.conversationId)) {
 				void strip.surface.postMessage(stateFor(strip.conversationId));
 			}
 		}
 	};
-	// The time on the strip moves on by itself, and so do the tokens of a long turn (its subagents included).
+	const updateAll = (wanted: (conversationId: string) => boolean = () => true) => {
+		for (const conversationId of new Set([...engine.sessions.map(session => session.conversationId), ...shownLines])) {
+			if (wanted(conversationId)) {
+				updateStatusLine(conversationId);
+			}
+		}
+		updateStrips(wanted);
+	};
+	// The time moves on by itself, and so do the tokens of a long turn (its subagents included).
 	const clock = setInterval(() => {
-		updateStrips(conversationId => engine.get(conversationId)?.status === 'active');
+		updateAll(conversationId => engine.get(conversationId)?.status === 'working');
 		void engine.refreshUsage();
-	}, STRIP_CLOCK_MS);
+	}, CLOCK_MS);
 	context.subscriptions.push(
-		engine.onDidChange(changed => updateStrips(conversationId => conversationId === changed)),
-		breezell.onDidChangeLanguage(() => updateStrips()),
+		engine.onDidChange(changed => updateAll(conversationId => conversationId === changed)),
+		breezell.onDidChangeLanguage(() => updateAll()),
 		breezell.ui.onDidOpenSurface(surface => {
 			const conversationId = surface.context.conversationId;
 			if (surface.surfaceId !== STRIP || typeof conversationId !== 'string') {
@@ -283,12 +487,8 @@ export function activate(context: vscode.ExtensionContext): { engine?: GoalEngin
 				const m = (message ?? {}) as { hello?: unknown; action?: unknown };
 				if (m.hello) {
 					void surface.postMessage(stateFor(conversationId));
-				} else if (m.action === 'pause') {
-					engine.pause(conversationId);
-				} else if (m.action === 'resume') {
-					void handleResume(conversationId, {});
-				} else if (m.action === 'clear' || m.action === 'dismiss') {
-					engine.clear(conversationId);
+				} else if (typeof m.action === 'string' && Object.prototype.hasOwnProperty.call(ACTIONS, m.action)) {
+					void ACTIONS[m.action as ActionId](conversationId);
 				}
 			});
 			surface.onDidClose(() => {
@@ -305,6 +505,26 @@ export function activate(context: vscode.ExtensionContext): { engine?: GoalEngin
 			},
 		},
 	);
+	updateAll();
 
 	return { engine };
+}
+
+/** Goal 1.x kept rounds and minutes as strings ("20", "off"): they are numbers now, with the same meaning. */
+async function migrateSettings(): Promise<void> {
+	const config = vscode.workspace.getConfiguration('goal');
+	for (const key of NUMBER_SETTINGS) {
+		const inspected = config.inspect<unknown>(key);
+		for (const [value, target] of [[inspected?.globalValue, vscode.ConfigurationTarget.Global], [inspected?.workspaceValue, vscode.ConfigurationTarget.Workspace]] as const) {
+			if (typeof value !== 'string') {
+				continue;
+			}
+			const number = /^\s*\d+\s*$/.test(value) ? Number(value) : /^\s*off\s*$/i.test(value) ? 0 : undefined;
+			try {
+				await config.update(key, number, target);
+			} catch {
+				// Read as a number all the same (settingsFrom): only the card shows the default meanwhile.
+			}
+		}
+	}
 }
