@@ -443,7 +443,8 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	const ownTools = turn.compact ? undefined : new Set(host.names.filter(name => !mcpViews.has(`mcp_${BREEZELL_MCP_SERVER}_${name}`)));
 	// Its program kept between this conversation's turns: the kept one, when it was started just so (its session aside).
 	const keep = controls?.keepAlive?.pool.enabled ? controls.keepAlive : undefined;
-	const key = JSON.stringify({ args: withoutArg(args, '--conversation'), cwd: turn.cwd ?? '', tools: host.listTools(), eager });
+	// A kept program started with other variables of Breezell's (Turn.env) is not this turn's.
+	const key = JSON.stringify({ args: withoutArg(args, '--conversation'), cwd: turn.cwd ?? '', tools: host.listTools(), eager, ...(turn.env ? { env: turn.env } : {}) });
 	const taken = keep ? await keep.pool.take(keep.conversation, key, turn.session, turn.session ? keep.recordOf?.(turn.session) : undefined) : undefined;
 	const started = !taken?.kept;
 	// Breezell's MCP server for it, for as long as its program runs (agy connects to it once): answered by the turn under
@@ -684,7 +685,8 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 		agent = kept.agent;
 	} else {
 		try {
-			agent = new AgentChild(target.start(args, turn.cwd));
+			// With Breezell's variables (Turn.env), which what it starts (its hooks, its own MCP servers) inherits.
+			agent = new AgentChild(target.start(args, turn.cwd, turn.env));
 		} catch (error) {
 			route.answer = undefined;
 			served?.dispose();

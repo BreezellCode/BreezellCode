@@ -1,12 +1,12 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-15T11:20:08.175Z",
+	"updatedAt": "2026-12-15T11:22:19.079Z",
 	"plugins": [
 		{
 			"id": "breezell.agent-bridge",
 			"displayName": "Agent Bridge",
 			"description": "Connects Breezell to the Claude Code and the Antigravity CLI you installed and signed in to yourself, and lets you chat with them in Breezell. Shows on Box › Models › Sign in.",
-			"version": "1.2.8",
+			"version": "1.2.9",
 			"apiVersion": 1,
 			"categories": [
 				"AI",
@@ -49,11 +49,11 @@
 				}
 			},
 			"package": {
-				"path": "packages/breezell.agent-bridge/1.2.8/breezell.agent-bridge-1.2.8.vsix",
-				"sha256": "5732318c3a8a48b81ed1857886a4e7c80b1a98f1697ca11f581e639093540acc",
-				"size": 532888
+				"path": "packages/breezell.agent-bridge/1.2.9/breezell.agent-bridge-1.2.9.vsix",
+				"sha256": "719d13f4b58cbef889ed42efe00ffac4ac7b827ae998b880341af3d22a92653e",
+				"size": 536047
 			},
-			"updatedAt": "2026-12-11T07:10:54.665Z",
+			"updatedAt": "2026-12-15T11:22:19.079Z",
 			"breezellVersions": [
 				">=1.4.65"
 			]

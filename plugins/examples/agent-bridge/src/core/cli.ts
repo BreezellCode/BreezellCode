@@ -7,7 +7,7 @@
 import { ChildProcess, execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { firstLine } from './turn';
+import { firstLine, type ProcessEnv } from './turn';
 
 /** A program's output. `code` is null when it was stopped (a timeout). */
 export interface RunResult {
@@ -31,8 +31,8 @@ export interface Target {
 	/** The WSL distribution it is in. */
 	readonly distro?: string;
 	readonly ask: (args: readonly string[]) => Promise<RunResult>;
-	/** Starts it with its input and output open, in `cwd` (a path where it runs: inside WSL for a WSL one); `env`: variables of its own besides. */
-	readonly start: (args: readonly string[], cwd: string | undefined, env?: Readonly<Record<string, string>>) => ChildProcess;
+	/** Starts it with its input and output open, in `cwd` (a path where it runs: inside WSL for a WSL one); `env`: variables of its own besides (null: unset). */
+	readonly start: (args: readonly string[], cwd: string | undefined, env?: ProcessEnv) => ChildProcess;
 	/** Its config folder (where its sessions are), as this computer reaches it; undefined when it cannot be told. */
 	readonly configDir: () => Promise<string | undefined>;
 }
@@ -41,7 +41,7 @@ export interface Target {
 export const wslUncPath = (distro: string, linuxPath: string): string => `\\\\wsl$\\${distro}${linuxPath.replace(/\//g, '\\')}`;
 
 /** Starts a program with pipes, as createRunner runs one: no window, its own folder first on PATH, a .cmd through cmd.exe. */
-export type Starter = (file: string, args: readonly string[], options: { readonly cwd?: string; readonly batch?: boolean; readonly env?: Readonly<Record<string, string>> }) => ChildProcess;
+export type Starter = (file: string, args: readonly string[], options: { readonly cwd?: string; readonly batch?: boolean; readonly env?: ProcessEnv }) => ChildProcess;
 
 export function createStarter(env: NodeJS.ProcessEnv = process.env, platform: string = process.platform): Starter {
 	return (file, args, options) => {
@@ -51,7 +51,7 @@ export function createStarter(env: NodeJS.ProcessEnv = process.env, platform: st
 		const commandArgs = batch ? ['/d', '/s', '/c', `"${[`"${file}"`, ...args].join(' ')}"`] : [...args];
 		return spawn(command, commandArgs, {
 			cwd: options.cwd || undefined,
-			env: withFolderOnPath(options.env ? { ...env, ...options.env } : env, (win ? path.win32 : path.posix).dirname(file), win),
+			env: withFolderOnPath(options.env ? withVariables(env, options.env, win) : env, (win ? path.win32 : path.posix).dirname(file), win),
 			windowsHide: true,
 			windowsVerbatimArguments: batch,
 			stdio: ['pipe', 'pipe', 'pipe'],
@@ -202,10 +202,12 @@ export function wslFindScript(spec: Pick<ProgramSpec, 'names' | 'wslHomeFolders'
 /** A word for `sh`, in single quotes. */
 export const shQuote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 
-/** Runs the program at `file` inside WSL with its own folder first on PATH (npm puts node beside it); `env`: variables of its own besides. */
-export function wslRunScript(file: string, args: readonly string[], env?: Readonly<Record<string, string>>): string {
-	const own = Object.entries(env ?? {}).filter(([name]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)).map(([name, value]) => `${name}=${shQuote(value)} `).join('');
-	return `${own}PATH=${shQuote(path.posix.dirname(file))}:$PATH exec ${[file, ...args].map(shQuote).join(' ')}`;
+/** Runs the program at `file` inside WSL with its own folder first on PATH (npm puts node beside it); `env`: variables of its own besides (null: unset). */
+export function wslRunScript(file: string, args: readonly string[], env?: ProcessEnv): string {
+	const named = Object.entries(env ?? {}).filter(([name]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
+	const unset = named.filter(([, value]) => value === null).map(([name]) => name);
+	const own = named.flatMap(([name, value]) => value === null ? [] : [`${name}=${shQuote(value)} `]).join('');
+	return `${unset.length ? `unset ${unset.join(' ')}; ` : ''}${own}PATH=${shQuote(path.posix.dirname(file))}:$PATH exec ${[file, ...args].map(shQuote).join(' ')}`;
 }
 
 /** The arguments of wsl.exe that run `script` in the distribution (the default one when none is named), in `cwd` (the home folder by default). */
@@ -346,6 +348,23 @@ export function createRunner(home: string, env: NodeJS.ProcessEnv = process.env,
 			resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: decodeOutput(stdout), stderr: decodeOutput(stderr) });
 		});
 	});
+}
+
+/**
+ * The environment with `vars` set over it, a null one unset; on Windows a name replaces the one of any case (names are
+ * case-insensitive there), so the program sees the value given.
+ */
+export function withVariables(env: NodeJS.ProcessEnv, vars: ProcessEnv, win: boolean): NodeJS.ProcessEnv {
+	const out: NodeJS.ProcessEnv = { ...env };
+	for (const [name, value] of Object.entries(vars)) {
+		for (const key of win ? Object.keys(out).filter(k => k.toLowerCase() === name.toLowerCase()) : [name]) {
+			delete out[key];
+		}
+		if (value !== null) {
+			out[name] = value;
+		}
+	}
+	return out;
 }
 
 /** The environment with `folder` first on PATH, under the name PATH already has (Path on Windows). */

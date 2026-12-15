@@ -59,6 +59,19 @@ export const NATIVE_BREEZELL_TOOLS = ['delete_file_or_folder', 'rename_file_or_f
  */
 export const UNASKED_BREEZELL_TOOLS: ReadonlySet<string> = new Set(['memories_recall', 'await', ...LANGUAGE_TOOLS, ...REUSE_TOOLS, ...NATIVE_BREEZELL_TOOLS]);
 
+/**
+ * A tool of Breezell's that Breezell describes itself (BreezellTool.description) and this plugin does not: one newer than
+ * the plugin (Myth mode's memory), offered as Breezell tells of it. Breezell describes only tools it runs as its own
+ * model's, asking the user itself where its settings say so, so none of them is asked about here either. Not a tool of
+ * the user's MCP servers, which carries its server's description.
+ */
+export const describedByBreezell = (tool: { readonly name: string; readonly description?: string; readonly mcpServer?: string }): boolean =>
+	!BREEZELL_TOOL_DESCRIPTIONS[tool.name] && !tool.mcpServer && !!tool.description?.trim();
+
+/** One of Breezell's tools offered that runs without asking, whatever its input: UNASKED_BREEZELL_TOOLS, and those Breezell describes itself. */
+export const unaskedBreezellTool = (tool: { readonly name: string; readonly description?: string; readonly mcpServer?: string }): boolean =>
+	UNASKED_BREEZELL_TOOLS.has(tool.name) || describedByBreezell(tool);
+
 /** Loaded at the agent's start: one of EAGER_BREEZELL_TOOLS, or one Breezell asks for there (its rules ask the agent to use it: memory boost). */
 export const loadsAtStart = (tool: BreezellTool): boolean => EAGER_BREEZELL_TOOLS.has(tool.name) || tool.loadAtStart === true;
 
@@ -98,7 +111,8 @@ export function descriptionOf(tool: { readonly name: string; readonly shell?: st
 		case 'browser': case 'db':
 			return [commandsOf(tool)?.lead, text].filter(Boolean).join(' ');
 		default:
-			return text;
+			// one Breezell describes itself (describedByBreezell)
+			return text ?? tool.description?.trim() ?? '';
 	}
 }
 
@@ -285,7 +299,7 @@ export const NOT_ALLOWED = 'The user did not allow this in Breezell.';
 /** Breezell's tools of a turn, as the MCP server this plugin hosts for the agent. */
 export function createBreezellToolHost(controls: TurnControls | undefined, options: ToolHostOptions): BreezellToolHost {
 	const listed = controls?.callBreezellTool ? controls.breezellTools ?? [] : [];
-	const offered = listed.filter(tool => BREEZELL_TOOL_DESCRIPTIONS[tool.name]);
+	const offered = listed.filter(tool => BREEZELL_TOOL_DESCRIPTIONS[tool.name] || describedByBreezell(tool));
 	// The tools of the user's MCP servers in Breezell, under this plugin's server: Breezell runs them with its own
 	// connections. Not loaded at the start: the agent finds them as its own servers' tools.
 	const mcpOffered = new Map(listed.filter(tool => tool.mcpServer && tool.mcpTool).map(tool => [mcpToolNameOf(tool.mcpServer!, tool.mcpTool!), tool] as const));
@@ -309,7 +323,7 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 		if ((!breezellTool && !mcpTool) || !controls?.callBreezellTool) {
 			return result({ text: `No tool named ${name}.`, isError: true });
 		}
-		if (options.approve && (mcpTool || !breezellToolUnasked(name, input))) {
+		if (options.approve && (mcpTool || !(breezellToolUnasked(name, input) || (breezellTool && unaskedBreezellTool(breezellTool))))) {
 			const allowed = await Promise.resolve(options.approve({ name, input, ...(callId ? { callId } : {}), kind: mcpTool ? 'other' : breezellToolKind(name), ...(mcpTool ? { mcp: { server: mcpTool.mcpServer!, tool: mcpTool.mcpTool! } } : {}) })).then(ok => ok, () => false);
 			if (!allowed) {
 				return result({ text: NOT_ALLOWED, isError: true });

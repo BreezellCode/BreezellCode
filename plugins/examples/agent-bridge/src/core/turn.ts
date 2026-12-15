@@ -82,9 +82,17 @@ export interface Turn {
 	 * kept. `textOnly`: it is answered from `text` alone.
 	 */
 	readonly once?: TurnOnce;
+	/**
+	 * Breezell's variables for the agent's program and what it starts, its commands, hooks and MCP servers among them
+	 * (vscode.breezell.AgentTurn.processEnv, those of the system the program runs on; none from a Breezell up to 1.4.754):
+	 * null unsets one. Without them the program has the environment it always had.
+	 */
+	readonly env?: ProcessEnv;
 }
 
 export type TurnOnce = { readonly textOnly?: true };
+/** Variables to start a program with: a value, or null to unset it. */
+export type ProcessEnv = Readonly<Record<string, string | null>>;
 /** Whether a turn is one request of Breezell's own: it says so (vscode.breezell.AgentTurn.once), or (a Breezell up to 1.4.6991) its conversation's name does. */
 export const onceOf = (turn: { readonly conversationId: string; readonly once?: unknown }): TurnOnce | undefined =>
 	turn.once && typeof turn.once === 'object' ? ((turn.once as TurnOnce).textOnly === true ? { textOnly: true } : {}) : turn.conversationId.startsWith('answer:') ? {} : undefined;
@@ -288,6 +296,29 @@ export function pluginModeOf(value: unknown): PluginMode | undefined {
 	return mode && typeof mode === 'object' && typeof mode.id === 'string' && typeof mode.title === 'string' && typeof mode.instructions === 'string' && mode.instructions.trim()
 		? { id: mode.id, plugin: typeof mode.plugin === 'string' ? mode.plugin : '', title: mode.title, instructions: mode.instructions }
 		: undefined;
+}
+
+/** A system Breezell's processEnv names: the one the agent's program runs on (inside WSL, `linux`). */
+export type ProcessSystem = 'windows' | 'osx' | 'linux';
+export const processSystemOf = (where: 'native' | 'wsl', platform: string): ProcessSystem =>
+	where === 'wsl' ? 'linux' : platform === 'win32' ? 'windows' : platform === 'darwin' ? 'osx' : 'linux';
+
+/**
+ * The variables Breezell gave for the program on `system` (vscode.breezell.AgentTurn.processEnv), checked: names a shell
+ * takes, each with a text or null; none: nothing given (an older Breezell), and the program starts as it always did.
+ */
+export function processEnvOf(value: unknown, system: ProcessSystem): ProcessEnv | undefined {
+	const given = value && typeof value === 'object' ? (value as Record<string, unknown>)[system] : undefined;
+	if (!given || typeof given !== 'object' || Array.isArray(given)) {
+		return undefined;
+	}
+	const env: Record<string, string | null> = {};
+	for (const [name, text] of Object.entries(given)) {
+		if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && (text === null || (typeof text === 'string' && !text.includes('\0')))) {
+			env[name] = text;
+		}
+	}
+	return Object.keys(env).length ? env : undefined;
 }
 
 /** What a session is told of a plugin mode, in short ('' for none): told again only when this changes. */

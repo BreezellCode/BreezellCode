@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.9
+
+- Claude Code's weekly limits show again in the plugin's page: Claude Code 2.1.347 writes how far into the week it is (`day 3 of 7`) between the share used and the reset, and that line was being skipped, so only the per-model week was shown.
+- What Claude Code and Antigravity CLI start themselves (their hooks and their own MCP servers) gets the settings Breezell gives its agents' commands: HyperFrames opens no browser, installs none of its skills into other agents' folders, checks for no updates and sends no telemetry, and a variable you set in `terminal.integrated.env` keeps your value. Needs Breezell 1.4.755 or later.
+
+## 1.2.8
+
+- Myth mode with Claude Code and Antigravity CLI: they now have Myth mode's memory, where they keep what they learn of a project for later conversations, as Breezell's own model does. It runs without asking, and with Breezell 1.4.750 or later it is there from the start of a Myth reply.
+- A tool Breezell adds after this version of the plugin reaches Claude Code and Antigravity CLI as Breezell describes it, instead of being left out.
+
 ## 1.2.7
 
 - Built with the current plugin kit (its typings and packing tool). Nothing else changes.

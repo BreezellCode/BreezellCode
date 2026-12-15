@@ -39,6 +39,22 @@
 	},
 	"versions": [
 		{
+			"version": "1.2.9",
+			"path": "packages/breezell.agent-bridge/1.2.9/breezell.agent-bridge-1.2.9.vsix",
+			"sha256": "719d13f4b58cbef889ed42efe00ffac4ac7b827ae998b880341af3d22a92653e",
+			"size": 536047,
+			"apiVersion": 1,
+			"permissions": [
+				"ui.contribute",
+				"chat.agent",
+				"chat.events"
+			],
+			"breezellVersions": [
+				">=1.4.65"
+			],
+			"publishedAt": "2026-12-15T11:22:19.079Z"
+		},
+		{
 			"version": "1.2.8",
 			"path": "packages/breezell.agent-bridge/1.2.8/breezell.agent-bridge-1.2.8.vsix",
 			"sha256": "5732318c3a8a48b81ed1857886a4e7c80b1a98f1697ca11f581e639093540acc",

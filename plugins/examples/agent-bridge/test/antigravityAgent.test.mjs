@@ -69,7 +69,7 @@ function setup({ turn = {}, approve, tools = TOOLS, stallMs, toolPathOf, told, t
 	const children = [child];
 	const childAt = i => children[i] ??= fakeChild();
 	const started = [];
-	const target = { where: 'native', path: '/home/u/.local/bin/agy', configDir: async () => undefined, ask: async () => ({ code: 0, stdout: '', stderr: '' }), start: (args, cwd) => { started.push({ args, cwd }); return childAt(started.length - 1); } };
+	const target = { where: 'native', path: '/home/u/.local/bin/agy', configDir: async () => undefined, ask: async () => ({ code: 0, stdout: '', stderr: '' }), start: (args, cwd, env) => { started.push({ args, cwd, env }); return childAt(started.length - 1); } };
 	const ran = [];
 	const served = { answer: undefined, disposed: false };
 	const run = {
@@ -178,6 +178,18 @@ test('a new conversation: its arguments, the rules of the run, Breezell\'s MCP s
 	]);
 	assert.ok(s.served.disposed, 'its MCP server closes with the turn');
 	rmSync(s.dir, { recursive: true, force: true });
+});
+
+test('Breezell\'s variables for the program (Turn.env): agy started with them, so its hooks and its own MCP servers have them; none: as before', async () => {
+	for (const env of [{ HF_NO_BROWSER: '1', HYPERFRAMES_SKIP_SKILLS: null }, undefined]) {
+		const s = setup({ turn: env ? { env } : {} });
+		await startedOf(s);
+		assert.deepEqual(s.started[0].env, env);
+		s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+		s.child.end(0);
+		await s.done;
+		rmSync(s.dir, { recursive: true, force: true });
+	}
 });
 
 test('Breezell\'s tools as agy calls them: an edit asked about on its row then run, a refused one not run, a lookup and a question run without asking', async () => {

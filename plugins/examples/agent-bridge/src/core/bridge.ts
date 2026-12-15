@@ -22,7 +22,7 @@ import { KEEP_ALIVE_SETTING, KeptProcesses, keepAliveMs } from './keepAlive';
 import type { UsageLine } from './limits';
 import { localPathOf, wslWindowOf } from './paths';
 import { keepAliveRow, languageKey, type LanguageKey, type SignInStatus } from './texts';
-import { onceOf, pluginModeOf, pluginModeToldOf, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from './turn';
+import { onceOf, pluginModeOf, pluginModeToldOf, processEnvOf, processSystemOf, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from './turn';
 import { folderFor, SameMachineHosts, textNow, uriOfPath } from './workspace';
 
 export const SECTION = 'agentBridge';
@@ -519,6 +519,8 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		// Breezell's plugin mode for the conversation, and what its session was told of it (told again only when it changed)
 		const pluginMode = pluginModeOf((turn as { pluginMode?: unknown }).pluginMode);
 		const pluginModeTold = turn.session ? this.deps.memento?.get<string>(this.pluginModeToldKey(turn.session)) : undefined;
+		// Breezell's variables for the agent's program and what it starts, those of the system it runs on (none from an older Breezell).
+		const env = processEnvOf(turn.processEnv, processSystemOf(target.where, this.deps.platform));
 		const controls: TurnControls = {
 			...this.controlsOf(),
 			...(typeof pluginModeTold === 'string' ? { pluginModeTold } : {}),
@@ -528,7 +530,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		};
 		this.turns.set(turn.conversationId, controls);
 		try {
-			const result = await this.runOn(target, { model: turn.model, text: turn.text, attachments: turn.attachments, cwd, session: turn.session, history: turn.history, effort: turn.effort, addDirs, memories: turn.memories, continuing: turn.continuing, notices: turn.notices, rules: turn.rules, mode: turn.mode, ...(pluginMode ? { pluginMode } : {}), ...(turn.compact ? { compact: true } : {}), ...(turn.autoApprove ? { autoApprove: { mcp: turn.autoApprove.mcp === true } } : {}), ...(turn.teammate === true ? { teammate: true } : {}), ...(turn.keepSubagentsOnStop === true ? { keepSubagentsOnStop: true } : {}), ...(once ? { once } : {}) }, reply, token,
+			const result = await this.runOn(target, { model: turn.model, text: turn.text, attachments: turn.attachments, cwd, session: turn.session, history: turn.history, effort: turn.effort, addDirs, memories: turn.memories, continuing: turn.continuing, notices: turn.notices, rules: turn.rules, mode: turn.mode, ...(pluginMode ? { pluginMode } : {}), ...(turn.compact ? { compact: true } : {}), ...(turn.autoApprove ? { autoApprove: { mcp: turn.autoApprove.mcp === true } } : {}), ...(turn.teammate === true ? { teammate: true } : {}), ...(turn.keepSubagentsOnStop === true ? { keepSubagentsOnStop: true } : {}), ...(once ? { once } : {}), ...(env ? { env } : {}) }, reply, token,
 				path => target.where === 'wsl' ? wslPathOf(path) : path, files, controls, turn.conversationId);
 			// The session heard the mode with this message (a turn that failed is told it again with the next one)
 			const session = result.session ?? turn.session;

@@ -1374,6 +1374,27 @@ test('its subagents on the conversation\'s model when the switch says so: Claude
 	}
 });
 
+test('Breezell\'s variables for the program (Turn.env): Claude Code started with them, the plugin\'s own for Claude Code over them; none: as before', async () => {
+	const forced = { CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1', CLAUDE_CODE_DISABLE_EXPLORE_INHERIT_CAP: '1' };
+	const given = { HF_NO_BROWSER: '1', HYPERFRAMES_NO_TELEMETRY: null };
+	const cases = [
+		[{ env: given }, {}, given],
+		[{ env: { ...given, CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '0' } }, { subagentsFollowModel: true }, { ...given, ...forced }],
+		[{ env: given, mode: 'chat', once: { textOnly: true } }, {}, { ...given, CLAUDE_CODE_SAFE_MODE: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', DISABLE_PROMPT_CACHING: '1' }],
+		[{}, {}, undefined],
+		[{}, { subagentsFollowModel: true }, forced],
+	];
+	for (const [turn, controls, expected] of cases) {
+		const child = fakeChild();
+		const running = agent.runTurn(target(child), { model: 'opus', text: 'go', attachments: [], cwd: '/w', ...turn }, { ...replyLog().reply, usage() { } }, token(), p => p, undefined, controls);
+		await tick();
+		assert.deepEqual(child.env, expected, JSON.stringify([turn, controls]));
+		child.say({ type: 'result', subtype: 'success', session_id: 's-1' });
+		child.end(0);
+		await running;
+	}
+});
+
 test('a teammate in Breezell\'s Teams: its own subagents, its questions to the user and its notebook edits off, beside the tools Breezell\'s take over; a conversation of the user\'s keeps them', async () => {
 	const schema = { type: 'object', properties: {}, required: [] };
 	const controls = { breezellTools: ['run_terminal_cmd', 'edit_file', 'write_to_file'].map(name => ({ name, inputSchema: schema })), callBreezellTool: async () => ({ text: 'ok' }) };
@@ -1450,4 +1471,39 @@ test('Breezell\'s Myth lookups (reuse check): listed with what they do, loaded a
 	assert.deepEqual(listed.map(t => [t.name, t._meta?.['anthropic/alwaysLoad'] === true]), names.map(name => [name, true]));
 	assert.ok(listed.every(t => t.description.includes('reuse') || t.description.includes('module')));
 	assert.deepEqual(calls, [['search_reuse_docs', { query: 'notification' }, 't1']]);
+});
+
+// Myth mode's memory (myth_memory, 2026-12-10): newer than this plugin's descriptions, so Breezell sends its own. It was left
+// out of the list while the Myth rules Breezell gives the agent ask it to keep its notes there.
+test('a tool of Breezell\'s that Breezell describes itself: listed with that description, run without asking (Breezell asks itself)', async () => {
+	const child = fakeChild();
+	const calls = [];
+	const schema = { type: 'object', properties: { action: { type: 'string' } }, required: [] };
+	const controls = {
+		breezellTools: [
+			{ name: 'myth_memory', inputSchema: schema, description: 'Keep, read or retire Myth mode\'s notes for this project.' },
+			{ name: 'edit_file', inputSchema: schema },
+			{ name: 'tool_breezell_does_not_describe', inputSchema: schema },
+			{ name: 'mcp:docs/search', mcpServer: 'docs', mcpTool: 'search', inputSchema: schema, description: 'Search the docs.' },
+		],
+		callBreezellTool: async (name, input, toolUseId) => { calls.push([name, input, toolUseId]); return { text: 'kept' }; },
+	};
+	const answers = [];
+	child.onSent = message => { if (message.type === 'control_response') answers.push(message.response); };
+	const running = agent.runTurn(target(child), { model: 'opus', text: 'remember it', attachments: [], cwd: '/w' }, replyLog().reply, token(), p => p, undefined, controls);
+	await tick();
+	const arg = flag => child.args[child.args.indexOf(flag) + 1];
+	assert.deepEqual(arg('--allowedTools').split(','), ['mcp__breezell__myth_memory'], 'no asking for it; edits and the MCP server\'s tool are asked about');
+	const mcp = (id, message) => child.say({ type: 'control_request', request_id: id, request: { subtype: 'mcp_message', server_name: 'breezell', message } });
+	mcp('r1', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+	mcp('r2', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'myth_memory', arguments: { action: 'list' }, _meta: { 'claudecode/toolUseId': 't1' } } });
+	await new Promise(resolve => setTimeout(resolve, 20));
+	child.say({ type: 'result', subtype: 'success', session_id: 's-1' });
+	child.end(0);
+	await running;
+	const response = id => answers.find(r => r.request_id === id).response;
+	const listed = response('r1').mcp_response.result.tools;
+	assert.deepEqual(listed.map(t => t.name).sort(), ['docs__search', 'edit_file', 'myth_memory'], 'one it knows nothing of and Breezell does not describe stays out');
+	assert.equal(listed.find(t => t.name === 'myth_memory').description, 'Keep, read or retire Myth mode\'s notes for this project.');
+	assert.deepEqual(calls, [['myth_memory', { action: 'list' }, 't1']]);
 });

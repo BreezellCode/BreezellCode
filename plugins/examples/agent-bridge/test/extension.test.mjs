@@ -155,7 +155,7 @@ const startTurn = (file, args, options) => {
 			setImmediate(() => child.end(1));
 		}
 	}
-	started.push({ file, args, cwd: options.cwd, child });
+	started.push({ file, args, cwd: options.cwd, env: options.env, child });
 	return child;
 };
 const turnsStarted = () => started.filter(s => s.args.includes('--permission-prompt-tool=stdio'));
@@ -392,6 +392,34 @@ test('a turn: Claude Code in the conversation\'s folder, with its model and sess
 	turn.child.end(0);
 	assert.deepEqual(await running, { session: 's-1' });
 	assert.deepEqual(log, [['session', 's-1']]);
+	bridge.dispose();
+});
+
+test('Breezell\'s variables for the program reach the Claude Code it starts, those of the system it runs on; none given, it starts as before', async () => {
+	const { vs, bridge } = await start({ enabled: true, agents: true });
+	await settle();
+	const agent = vs.agentLog.agents.get('claudeCode');
+	const envOf = async extra => {
+		started.length = 0;
+		const running = agent.runTurn({ conversationId: 'c', model: 'opus', text: 'hi', attachments: [], folders: ['file:///w/p'], mode: 'agent', ...extra }, replySink().reply, noToken);
+		await settle();
+		const [turn] = turnsStarted();
+		turn.child.say({ type: 'result', subtype: 'success', session_id: 's-1', result: 'ok' });
+		turn.child.end(0);
+		await running;
+		return turn.env;
+	};
+	const before = await envOf({});
+	assert.ok(!Object.keys(before ?? {}).some(name => /^(HF_|HYPERFRAMES_)/.test(name)), 'an older Breezell gives none');
+	const processEnv = {
+		windows: { HF_NO_BROWSER: 'W' },
+		osx: { HF_NO_BROWSER: 'M' },
+		linux: { HF_NO_BROWSER: '1', HYPERFRAMES_NO_TELEMETRY: '1', HYPERFRAMES_SKIP_SKILLS: null, 'BAD NAME': 'x' },
+	};
+	const env = await envOf({ processEnv });
+	// this computer runs Linux and Claude Code runs on it: the linux entry, a null kept to unset, a bad name left out
+	assert.deepEqual(env, { ...before, HF_NO_BROWSER: '1', HYPERFRAMES_NO_TELEMETRY: '1', HYPERFRAMES_SKIP_SKILLS: null });
+	assert.deepEqual(await envOf({ processEnv: { windows: { HF_NO_BROWSER: 'W' } } }), before, 'nothing for this system: as before');
 	bridge.dispose();
 });
 

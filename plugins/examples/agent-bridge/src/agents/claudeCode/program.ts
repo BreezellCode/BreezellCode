@@ -102,15 +102,19 @@ export function parsePlan(loginMethod: string | undefined, subscriptionType?: st
 
 /**
  * The limits in what `claude -p /usage` prints for a subscription: `Current session: 12% used · resets
- * Nov 22, 12:49am (America/Los_Angeles)`. An API key's printout has none.
+ * Nov 22, 12:49am (America/Los_Angeles)`. Claude Code adds other parts between them as it goes on (2.1.347: `46% used
+ * · day 3 of 7 · resets …` for a week), so the parts after `used` are read one by one: the one that says when it resets
+ * is kept, any other is passed over and never drops the limit. An API key's printout has none.
  */
 export function parseUsage(stdout: string): UsageLine[] {
 	const out: UsageLine[] = [];
 	for (const line of stdout.split(/\r?\n/)) {
-		const m = /^\s*(Current\s[^:]+?):\s*(\d+(?:\.\d+)?)%\s+used(?:\s*[·•|-]\s*resets\s+(.+?))?\s*$/i.exec(line);
-		if (m) {
-			out.push({ name: m[1], percent: Number(m[2]), ...(m[3] ? { resets: m[3] } : {}) });
+		const m = /^\s*(Current\s[^:]+?):\s*(\d+(?:\.\d+)?)%\s+used\b(.*)$/i.exec(line);
+		if (!m) {
+			continue;
 		}
+		const resets = m[3].split(/\s*[·•|]\s*|\s+-\s+/).map(part => /^resets\s+(.+?)\s*$/i.exec(part)?.[1]).find(Boolean);
+		out.push({ name: m[1], percent: Number(m[2]), ...(resets ? { resets } : {}) });
 	}
 	return out;
 }

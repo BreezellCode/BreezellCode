@@ -403,6 +403,14 @@ declare module 'vscode' {
 			 * from `text` alone; turn the agent's tools, project instructions, hooks and MCP servers off where it can.
 			 */
 			readonly once?: { readonly textOnly?: true };
+			/**
+			 * Environment variables for the agent's own program and whatever it starts (its shell commands, hooks and MCP
+			 * servers), for each system the program may run on: `windows`, `osx`, `linux` (a program inside WSL runs on
+			 * `linux`). Breezell's agent variables but AI_AGENT (the agent marks its own commands), under the user's
+			 * terminal.integrated.env setting of that system; null: unset the variable. Start the agent's program with those
+			 * of the system it runs on (Breezell 1.4.755 and later; absent before).
+			 */
+			readonly processEnv?: { readonly [system in 'windows' | 'osx' | 'linux']?: Readonly<Record<string, string | null>> };
 		}
 
 		/** A Breezell plugin's mode a turn is in (AgentTurn.pluginMode). */

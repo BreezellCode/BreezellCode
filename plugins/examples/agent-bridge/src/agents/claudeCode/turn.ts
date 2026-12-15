@@ -11,7 +11,7 @@ import * as path from 'node:path';
 import type { Target } from '../../core/cli';
 import { withoutArg, type KeptProcess } from '../../core/keepAlive';
 import { AgentChild, AgentProcess, type ChildListener } from '../../core/process';
-import { BREEZELL_MCP_SERVER, UNASKED_BREEZELL_TOOLS, breezellToolUnasked, createBreezellToolHost, mcpToolViews } from '../../core/tools';
+import { BREEZELL_MCP_SERVER, breezellToolUnasked, createBreezellToolHost, mcpToolViews, unaskedBreezellTool } from '../../core/tools';
 import { attachedOutside, EFFORTS, firstLine, planCardOf, PLAN_SHOWN, promptOf, rulesTextOf, sentWithMessage, type Cancel, type ContextParts, type ModelUsage, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
 import { addUsage, hasTokens, tokenCount } from '../../core/usage';
 import { memoriesViewOf, withUri, type ToolView } from '../../core/views';
@@ -294,7 +294,7 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 	// Breezell's tools it is offered: a lookup or a wait runs without asking; a command or a change is asked about
 	// as Breezell's own are, and Claude Code's own tools for those are off, so every command and change goes there.
 	const offered = host.offered;
-	const allowed = [...offered.filter(tool => UNASKED_BREEZELL_TOOLS.has(tool.name)).map(tool => `mcp__${BREEZELL_MCP_SERVER}__${tool.name}`), ...attachedReadRules(turn, pathFor)];
+	const allowed = [...offered.filter(unaskedBreezellTool).map(tool => `mcp__${BREEZELL_MCP_SERVER}__${tool.name}`), ...attachedReadRules(turn, pathFor)];
 	const replaced = [...new Set([...offered.flatMap(tool => OWN_TOOLS_REPLACED[tool.name] ?? []), ...toolsOffIn(turn.mode), ...(turn.teammate ? TEAMMATE_TOOLS_OFF : [])])];
 	const args = [
 		...turnArgs(turn, !refusedThinkingDisplay.has(installKey(target))),
@@ -305,7 +305,9 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 	// Only Breezell's MCP servers (and this plugin's): Claude Code's own are left out when the user said so.
 	const strict = controls?.ownMcpServers === false && !args.includes('--strict-mcp-config') ? ['--strict-mcp-config'] : [];
 	const following = controls?.subagentsFollowModel ? followingSubagentsEnv(turn) : undefined;
-	const env = turn.once?.textOnly ? { ...following, ...TEXT_ONLY_ENV } : following;
+	const own = turn.once?.textOnly ? { ...following, ...TEXT_ONLY_ENV } : following;
+	// Breezell's variables for the program and what it starts (Turn.env), under the plugin's own for Claude Code.
+	const env = turn.env ? { ...turn.env, ...own } : own;
 	// Its program kept between this conversation's turns: the kept one, when it was started just so (its session aside).
 	const keep = controls?.keepAlive?.pool.enabled ? controls.keepAlive : undefined;
 	const key = JSON.stringify({ args: [...withoutArg(args, '--resume'), ...strict], cwd: turn.cwd ?? '', env: env ?? {}, tools: host.listTools() });

@@ -275,6 +275,18 @@ test('the limits /usage prints for a subscription, and none in what an API key g
 		{ name: 'Current week (Fable)', percent: 55, resets: 'Nov 27, 11:59pm (America/Los_Angeles)' },
 	], 'the tips below the limits are not limits');
 	assert.deepEqual(cc.parseUsage('Current session: 100% used'), [{ name: 'Current session', percent: 100 }]);
+	// Claude Code 2.1.347 tells how far into the week it is between the share and the reset.
+	assert.deepEqual(cc.parseUsage([
+		'You are currently using your subscription to power your Claude Code usage',
+		'',
+		'Current week (all models): 46% used · day 3 of 7 · resets Dec 19, 12am (America/Los_Angeles)',
+		'Current week (Fable): 0% used · resets Dec 19, 12am (America/Los_Angeles)',
+		'Current session: 3% used · day 1 of 1',
+	].join('\n')), [
+		{ name: 'Current week (all models)', percent: 46, resets: 'Dec 19, 12am (America/Los_Angeles)' },
+		{ name: 'Current week (Fable)', percent: 0, resets: 'Dec 19, 12am (America/Los_Angeles)' },
+		{ name: 'Current session', percent: 3 },
+	], 'a part Claude Code adds between them does not drop the limit');
 	assert.deepEqual(cc.parseUsage('Estimated cost:        $0.0000\nUsage:                 0 input, 0 output'), []);
 });
 
