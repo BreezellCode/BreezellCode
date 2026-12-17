@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-15T12:35:57.421Z",
+	"updatedAt": "2026-12-17T17:24:17.253Z",
 	"plugins": [
 		{
 			"id": "breezell.agent-bridge",
@@ -62,7 +62,7 @@
 			"id": "breezell.breezell-model-gateway",
 			"displayName": "Breezell Model Gateway",
 			"description": "Puts the account pool on your desktop as an app that runs without Breezell: the gateway for Claude Code, Codex and other agents, its keys and usage. It uses Breezell's setup, and only one of the two runs the gateway at a time.",
-			"version": "1.1.1",
+			"version": "1.1.2",
 			"apiVersion": 1,
 			"categories": [],
 			"tags": [
@@ -101,11 +101,11 @@
 				}
 			},
 			"package": {
-				"path": "packages/breezell.breezell-model-gateway/1.1.1/breezell.breezell-model-gateway-1.1.1.vsix",
-				"sha256": "1cbde643ca15b158fd75450579dbb5fc956575ebcb6f5f38b457cc03d9cdaa30",
-				"size": 851260
+				"path": "packages/breezell.breezell-model-gateway/1.1.2/breezell.breezell-model-gateway-1.1.2.vsix",
+				"sha256": "ec418e521582deb9379fe5687f5be60e3bab7e16a5c3e177f0408df88698246a",
+				"size": 1134296
 			},
-			"updatedAt": "2026-12-15T12:35:57.421Z",
+			"updatedAt": "2026-12-17T17:24:17.253Z",
 			"breezellVersions": [
 				">=1.4.755"
 			]
