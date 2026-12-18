@@ -10,15 +10,16 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { AgentBridge, asReply, SECTION, type BridgeDeps } from '../../core/bridge';
-import { versionAtLeast, wslPathOf, type Target } from '../../core/cli';
+import { askVersion, programStamp, versionAtLeast, wslPathOf, type Env, type Target } from '../../core/cli';
 import type { UsageLine } from '../../core/limits';
 import { MCP_RELAY_SCRIPT, McpHttpServer, type McpAnswer } from '../../core/mcpHttp';
 import { languageKey } from '../../core/texts';
-import type { Turn, TurnControls, TurnFiles, TurnResult } from '../../core/turn';
+import { processSystemOf, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
 import { AGY_HOOK_SCRIPT, agyHookCommand } from './approvals';
 import { deleteAgyConversations } from './conversations';
 import { agyDatabasePath, agyLiveSteps } from './liveSteps';
-import { AGY_COMPACT_SINCE, AGY_PROGRAM, agyConfigDir, agyModelId, agyNotInstalled, fetchAgyUsage, forgetAgyConversation, groupAgyModels, inspectAgy, type AgyCheck, type AgyModel } from './program';
+import { AGY_COMPACT_SINCE, AGY_PROGRAM, agyConfigDir, agyModelId, agyNetworkError, agyNotInstalled, fetchAgyUsage, forgetAgyConversation, groupAgyModels, inspectAgy, type AgyCheck, type AgyModel } from './program';
+import { discoverProxies } from './proxySources';
 import { AGY_TEXTS, agyStatusOf } from './texts';
 import { agyTranscriptPath } from './transcript';
 import { runAgyTurn, type AgyFolders, type AgyRun } from './turn';
@@ -28,6 +29,11 @@ export const AGY_ENABLED_KEY = 'antigravity.enabled';
 export const AGY_RECHECK_COMMAND = 'agentBridge.antigravity.recheck';
 /** On: a conversation deleted in Breezell is deleted in agy too (conversations.ts). */
 export const AGY_DELETE_KEY = 'antigravity.deleteConversations';
+export const AGY_RUNTIME_KEY = 'antigravity.editorTools';
+const supportsRuntime = (version?: string): boolean => !!version && versionAtLeast(version, '1.5.31');
+export const AGY_AUTO_PROXY_KEY = 'antigravity.autoProxy';
+/** Only a quiet focus check can reuse a recent, verified fallback. Manual checks start over. */
+const PROXY_FRESH_MS = 3 * 60_000;
 /** What an agy session was last told of its own MCP servers, kept with the plugin (turn.ts AgyRun.ownMcpTold). */
 const OWN_MCP_TOLD_PREFIX = 'antigravity.ownMcpTold.';
 
@@ -42,6 +48,7 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 	private readonly configDirs = new WeakMap<Target, Promise<string | undefined>>();
 	/** Installs whose `/usage` printed no limits: not asked again this run (Breezell sends it nothing it could take for a message). */
 	private readonly noUsage = new Set<string>();
+	private verifiedAt?: number;
 
 	constructor(deps: BridgeDeps) {
 		super(deps, AGY_TILE, AGY_ENABLED_KEY, 'antigravity');
@@ -49,6 +56,16 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 		if (typeof deleted === 'function') {
 			this.listeners.push(deleted(e => { void this.deleteConversations(e); }));
 		}
+		this.listeners.push(vscode.workspace.onDidChangeConfiguration(e => {
+			if (!this.enabled() || e.affectsConfiguration(`${SECTION}.${AGY_ENABLED_KEY}`)) return;
+			if (e.affectsConfiguration(`${SECTION}.${AGY_RUNTIME_KEY}`) || e.affectsConfiguration(`${SECTION}.${AGY_AUTO_PROXY_KEY}`) ||
+				(this.autoProxy && (e.affectsConfiguration('http.proxy') || e.affectsConfiguration('terminal.integrated.env')))) {
+				this.invalidateCheck();
+				this.verifiedAt = undefined;
+				void this.kept.closeAll('connection settings changed', true);
+				void this.check(true);
+			}
+		}));
 		this.start();
 	}
 
@@ -78,8 +95,43 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 		return agyConfigDir(this.deps.home, this.deps.platform);
 	}
 
-	protected inspect(target: Target, known: { readonly version?: string }): Promise<AgyCheck> {
-		return inspectAgy(target, known);
+	private get autoProxy(): boolean {
+		return vscode.workspace.getConfiguration(SECTION).get<boolean>(AGY_AUTO_PROXY_KEY, false) === true;
+	}
+
+	protected get shareSignIn(): boolean { return !this.autoProxy; }
+
+	protected shouldRelocate(check: AgyCheck): boolean {
+		return this.autoProxy ? check.kind === 'failed' : super.shouldRelocate(check);
+	}
+
+	protected dropAgent(): void {
+		this.verifiedAt = undefined;
+		super.dropAgent(!this.disposed && this.enabled());
+	}
+
+	protected async inspect(target: Target, known: { readonly version?: string }, signal: AbortSignal): Promise<AgyCheck> {
+		if (!this.autoProxy) return inspectAgy(target, known, { signal });
+		const previous = this.lastCheck;
+		if (target === this.target && previous?.kind === 'signedIn' && previous.connection?.apply &&
+			this.verifiedAt !== undefined && this.now() - this.verifiedAt < PROXY_FRESH_MS && (!known.version || known.version === previous.version)) {
+			return previous;
+		}
+		const check = await inspectAgy(target, known, {
+			signal,
+			proxies: () => {
+				// Read user settings lazily. Workspace settings must not be able to redirect account traffic.
+				const config = vscode.workspace.getConfiguration();
+				const systems = new Set([processSystemOf(target.where, this.deps.platform), processSystemOf('native', this.deps.platform)]);
+				return discoverProxies({
+					...this.deps,
+					editorProxy: config.inspect?.<string>('http.proxy')?.globalValue,
+					terminalEnvs: Array.from(systems, system => config.inspect?.<Env>(`terminal.integrated.env.${system}`)?.globalValue ?? {}),
+				}, target, signal);
+			},
+		});
+		if (!signal.aborted) this.verifiedAt = check.kind === 'signedIn' && check.connection?.apply ? this.now() : undefined;
+		return check;
 	}
 
 	protected notInstalled(): AgyCheck {
@@ -90,15 +142,20 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 		return check.kind === 'signedIn';
 	}
 
+	private get usesRuntime(): boolean {
+		return vscode.workspace.getConfiguration(SECTION).get<boolean>(AGY_RUNTIME_KEY, true) !== false;
+	}
+
 	protected modelsKey(check: AgyCheck): string {
-		return check.kind === 'signedIn' ? `${check.version ?? ''}:${check.models.map(m => m.id).join(',')}` : '';
+		return check.kind === 'signedIn' ? `${this.usesRuntime}:${check.version ?? ''}:${check.models.map(m => m.id).join(',')}` : '';
 	}
 
 	/** Its models, as `agy models` listed them when it was checked (signed in): one a model, its effort levels in Breezell's menu. */
 	protected async listModels(_target: Target, check: AgyCheck): Promise<readonly vscode.breezell.AgentModel[]> {
 		this.models = check.kind === 'signedIn' ? groupAgyModels(check.models) : [];
 		const compacts = check.kind === 'signedIn' && (!check.version || versionAtLeast(check.version, AGY_COMPACT_SINCE));
-		return this.models.map(({ variants: _variants, ...model }) => ({ ...model, ...(compacts ? { compacts: true } : {}) }) as vscode.breezell.AgentModel);
+		const managed = this.usesRuntime && check.kind === 'signedIn' && supportsRuntime(check.version);
+		return this.models.map(({ variants: _variants, ...model }) => ({ ...model, ...(managed && /^gemini-/i.test(model.id) ? { breezellRuntime: 1 } : {}), ...(compacts ? { compacts: true } : {}) }) as vscode.breezell.AgentModel);
 	}
 
 	protected statusOf(check: AgyCheck) {
@@ -106,12 +163,13 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 	}
 
 	/** Its plan's limits, through its own `/usage`. */
-	protected async fetchLimits(target: Target, check: AgyCheck): Promise<UsageLine[] | undefined> {
+	protected async fetchLimits(target: Target, check: AgyCheck, signal?: AbortSignal): Promise<UsageLine[] | undefined> {
 		const key = `${target.where}:${target.distro ?? ''}:${target.path}:${check.kind === 'signedIn' ? check.version ?? '' : ''}`;
 		if (check.kind !== 'signedIn' || this.noUsage.has(key)) {
 			return undefined;
 		}
-		const limits = await fetchAgyUsage(target, check.version);
+		const limits = await fetchAgyUsage(target, check.version, { signal, env: check.connection?.apply?.() });
+		if (signal?.aborted) return undefined;
 		if (limits && !limits.length) {
 			this.noUsage.add(key);
 		}
@@ -122,14 +180,47 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 		return AGY_TEXTS[languageKey(vscode.breezell?.language || vscode.env.language)];
 	}
 
+	/** The picker can outlive a CLI update, a sign-out or a model being removed.
+	 * Reuse the install stamp when available. No extra model or account call. */
+	private async runtimeAvailable(target: Target, turn: Turn, token: vscode.CancellationToken): Promise<boolean> {
+		const install = this.located;
+		if (turn.once || turn.breezellRuntime?.version !== 1 || !/^gemini-/i.test(turn.model) || !this.usesRuntime ||
+			!install?.signedIn || install.target !== target || !supportsRuntime(install.version) || !this.models.some(m => m.id === turn.model)) return false;
+		const stamp = await programStamp(target);
+		if (install.stamp !== undefined && install.stamp !== stamp) return false;
+		if (install.stamp === undefined) {
+			if (token.isCancellationRequested) return false;
+			const abort = new AbortController();
+			const stopped = token.onCancellationRequested(() => abort.abort());
+			try {
+				const actual = await askVersion(target, abort.signal);
+				if (!('version' in actual) || actual.version !== install.version) return false;
+			} finally {
+				stopped.dispose();
+			}
+		}
+		return !token.isCancellationRequested && !this.disposed && this.enabled() && this.usesRuntime && this.target === target &&
+			this.located === install && this.lastCheck?.kind === 'signedIn' && this.lastCheck.version === install.version &&
+			this.lastCheck.models.some(m => m.id === agyModelId(this.models, turn.model, turn.effort));
+	}
+
 	protected async runOn(target: Target, turn: Turn, reply: vscode.breezell.AgentReply, token: vscode.CancellationToken, pathFor: (path: string) => string, files: TurnFiles, controls: TurnControls, conversationId: string): Promise<TurnResult> {
 		const configDir = await this.configDirOf(target);
 		// Its own MCP calls asked about at each call (approvals.ts); without the hook they run as its permissions allow.
-		const hook = await this.hookOf(target).catch(error => { console.warn(`[Agent Bridge] Antigravity CLI's MCP approvals are not asked at each call: ${error?.message ?? error}`); return undefined; });
+		const managed = !!turn.breezellRuntime;
+		if (managed && !await this.runtimeAvailable(target, turn, token)) {
+			return { error: 'The Gemini settings changed. Refresh the model list and try again.' };
+		}
+		const hook = managed ? undefined : await this.hookOf(target).catch(error => { console.warn(`[Agent Bridge] Antigravity CLI's MCP approvals are not asked at each call: ${error?.message ?? error}`); return undefined; });
 		const run: AgyRun = {
-			folders: this.foldersOf(conversationId, target),
+			folders: this.foldersOf(conversationId, target, managed),
+			...(managed ? { runtime: {
+				executable: this.deps.execPath ?? process.execPath,
+				wsl: target.where === 'wsl',
+				shell: target.where === 'native' && this.deps.platform === 'win32' ? 'cmd' as const : 'sh' as const,
+			} } : {}),
 			model: agyModelId(this.models, turn.model, turn.effort),
-			serve: answer => this.serve(answer, target),
+			serve: answer => this.serve(answer, target, managed),
 			...(hook ? { hook } : {}),
 			texts: this.texts(),
 			...(configDir ? {
@@ -148,8 +239,21 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 			},
 			modelIdOf: agyModel => this.models.find(m => m.id === agyModel || Object.values(m.variants ?? {}).includes(agyModel))?.id,
 		};
+		const check = this.lastCheck;
+		const automatic = this.autoProxy;
+		const apply = automatic && check?.kind === 'signedIn' && this.verifiedAt !== undefined ? check.connection?.apply : undefined;
+		if (apply) turn = { ...turn, env: apply(turn.env) };
+		// Repair the route for the next request. Never replay a user's message to try a different connection.
+		const finished = (result: TurnResult): TurnResult => {
+			if (automatic && result.error && agyNetworkError(result.error) && !token.isCancellationRequested &&
+				this.lastCheck === check && this.autoProxy && this.enabled() && !this.disposed) {
+				this.verifiedAt = undefined;
+				void this.check(false);
+			}
+			return result;
+		};
 		if (!turn.once) {
-			return runAgyTurn(target, turn, asReply(reply), token, pathFor, run, files, controls);
+			return finished(await runAgyTurn(target, turn, asReply(reply), token, pathFor, run, files, controls));
 		}
 		// A request of Breezell's own is no conversation of the user's: nothing of it stays in agy or here.
 		let session: string | undefined;
@@ -162,14 +266,14 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 			const key = `${target.where}\0${target.path}`;
 			const light = turn.once.textOnly === true && !this.noAnswerAgent.has(key);
 			let result = await answer(light);
-			if (light && result.error && !session && !result.session && !token.isCancellationRequested) {
+			if (light && result.error && !(automatic && agyNetworkError(result.error)) && !session && !result.session && !token.isCancellationRequested) {
 				result = await answer(false);
 				if (!result.error) {
 					this.noAnswerAgent.add(key);
 				}
 			}
 			session = result.session ?? session;
-			return result;
+			return finished(result);
 		} finally {
 			if (session) {
 				void this.deps.memento?.update(`${OWN_MCP_TOLD_PREFIX}${session}`, undefined);
@@ -198,11 +302,11 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 	}
 
 	/** A conversation's own folders for agy: the same each turn, so what its session was given stays where it was. */
-	private foldersOf(conversationId: string, target: Target): AgyFolders {
+	private foldersOf(conversationId: string, target: Target, managed = false): AgyFolders {
 		const key = createHash('sha1').update(conversationId).digest('hex').slice(0, 16);
 		const base = path.join(this.storageRoot(), 'antigravity', 'conversations', key);
 		const agentPath = (local: string) => target.where === 'wsl' ? wslPathOf(local) : local;
-		const tools = path.join(base, 'tools');
+		const tools = path.join(base, managed ? 'runtime' : 'tools');
 		const attachments = path.join(base, 'attachments');
 		return { tools: { local: tools, agent: agentPath(tools) }, attachments: { local: attachments, agent: agentPath(attachments) } };
 	}
@@ -211,10 +315,10 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 	 * This turn's MCP server for agy: its address on this computer; for an agy in WSL (whose loopback is not this
 	 * computer's), the relay, which Breezell's own program runs as Node on this side and agy starts through WSL.
 	 */
-	private async serve(answer: McpAnswer, target: Target): Promise<Awaited<ReturnType<AgyRun['serve']>>> {
+	private async serve(answer: McpAnswer, target: Target, managed = false): Promise<Awaited<ReturnType<AgyRun['serve']>>> {
 		const endpoint = await this.mcp.open(answer);
 		const address = { url: endpoint.url, token: endpoint.token };
-		if (target.where !== 'wsl') {
+		if (managed || target.where !== 'wsl') {
 			return { entry: { serverUrl: endpoint.url, headers: { Authorization: `Bearer ${endpoint.token}` } }, endpoint: address, dispose: () => endpoint.dispose() };
 		}
 		try {

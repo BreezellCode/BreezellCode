@@ -68,15 +68,31 @@ Google 的 Antigravity CLI（`agy`）也可以連接，它有自己的磚：Box 
 2. 在終端機執行 `agy`，用你的 Google 帳號登入。
 3. 在 Breezell 中選擇 Antigravity CLI 磚，開啟「連接 Antigravity CLI」，並閱讀開啟時顯示的內容。
 
-它的模型會出現在對話的模型選單「帳號登入 › Antigravity CLI」底下，和 `agy models` 列出的一樣；同一個模型有多個思考強度時（例如 Gemini 4 Hydrogen）只會出現一次，強度在模型選單中選擇。agy 在對話的專案中工作，並會接著上次的進度。在 Breezell 的對話中，它自己修改檔案和執行命令的工具會關閉：它用 Breezell 的編輯工具修改檔案、在 Breezell 的終端機執行命令，所以每個修改和命令都由 Breezell 的自動核准設定（或你）決定，顯示在對話中，並像 Breezell 自己的修改一樣審查、保留或復原。讀取和搜尋檔案用它自己的工具。它向你提問時使用 Breezell 的問題卡片；在「規劃」模式下，它的計畫會顯示為 Breezell 的計畫卡片。你在 Breezell 設定的 MCP 伺服器、Breezell 的記憶和語言工具，它都能像 Claude Code 一樣使用。你附加的圖片和 PDF 會存放在插件的資料夾中，讓 agy 開啟（它的串流只接受文字）。
+「帳號登入 › Antigravity CLI」會列出 `agy models` 提供的模型。同一個模型有多種思考強度時，只會列出一次，強度可以從模型選單選擇。
 
 它的磚頁面會顯示你方案的用量限額，內容和 agy 自己的 `/usage` 一樣（Gemini 模型、Claude 與 GPT 模型，各有 5 小時和每週限額）：已用多少、什麼時候重設。`/usage` 由 agy 自己回答，不會呼叫模型，也不會加進它的紀錄。模型思考時，對話會顯示「Thinking」和經過的時間；它的思考摘要會在寫出的同時出現在這個區塊裡（「Thought」），跟著 agy 寫下的進度（每隔幾秒一段），步驟完成時補齊。agy 的串流只說明思考用了多少，所以摘要是從 agy 自己的對話紀錄（在 `~/.gemini/antigravity-cli` 中）讀取的。顯示思考需要比 1.4.68 新的 Breezell；較舊的版本只會顯示回覆。agy 不會說明模型的上下文有多大，所以上下文圈使用 Breezell 的預設大小。
 
+### Gemini 使用編輯器工具
+
+在「Box › 模型 › 帳號登入 › Antigravity CLI」中，**Gemini 使用編輯器工具**（`agentBridge.antigravity.editorTools`）預設開啟。需要 agy 1.5.31 以上版本和支援此功能的 Breezell。Gemini 對話會採用 Breezell 的系統提示詞、規則、技能、工具權限與審批卡片。Breezell 依目前模式執行工具，包括該模式可用的 MCP 伺服器。自訂主代理不繼承 agy 自己的 MCP 伺服器與自訂設定。登入、模型清單和用量查詢仍由 agy 負責。
+
+工具先提供簡介和參數，Gemini 可用 `tool_help` 取得完整說明，或用 `use_skill` 載入技能。查詢單一明確選項可直接用 `find_setting`，有多個相關選項時可載入 `breezell-settings`。圖片和 PDF 文字透過當輪有效的附件連結讀取，橋接程式不另外儲存附件檔案。掃描頁面需要另做文字辨識。
+
+每次啟動 agy 程序時，外掛會先送出簡短的 `[Breezell]` 檢查。連線或任一道攔截規則未通過驗證時，不會送出你的訊息。檢查標記可能保留在對話中，異常時也可能消耗用量。agy 1.5.31 仍會向 Gemini 顯示 `list_resources`、`read_resource` 和 `manage_task`。兩道規則都會攔截這三項工具及沒有 Breezell 前綴的 `call_mcp_tool`。
+
+設定相容時會沿用會話。切換開關、模型、模式，或變更固定提示詞、技能清單、工具與工作區時，Breezell 會將對話歷史帶入新的 agy 會話。單純載入清單內的技能或更新工作區動態內容不需要重建會話。快取是否命中仍取決於請求內容和服務供應商。
+
+### 其他 Antigravity 對話
+
+其他 agy 模型、舊版環境或關閉上述開關的 Gemini 沿用原有橋接方式。agy 使用自己的工具讀取和搜尋檔案，編輯與終端機命令由 Breezell 執行並依設定審批。問題和計畫顯示在 Breezell 的卡片中。外掛會把圖片和 PDF 存在對話資料夾供 agy 開啟。
+
 agy 把工作交給子代理時，子代理會像 Breezell 自己的子代理一樣顯示：它有自己的一列，在背景工作；也有自己的頁面，每個步驟完成後會顯示它的思考、文字和工具呼叫。那一列會寫出它正在做什麼，並在它回傳報告後結束。它修改檔案和執行命令也透過 Breezell 的工具，顯示在它自己的頁面上，和 agy 本身一樣。agy 不會把子代理的步驟放進串流，所以子代理的頁面是跟著 agy 為子代理對話留下的紀錄更新的。除非你要求 agy 用別的模型，子代理都使用這個對話的模型（這是 agy 自己的規則；你自訂、而且在定義中寫明模型的子代理會用那個模型），所以磚上不需要這個開關；子代理列會顯示它實際使用的模型。
 
-Breezell 的工具以 MCP 伺服器的方式交給 agy，設定寫在插件自己的資料夾中（每個對話一個）：不會寫入 agy 的設定，你自己在終端機執行的 agy 也不受影響。這個伺服器只在 127.0.0.1 上回應，每個回合使用各自的金鑰；WSL 中的 agy 由 Breezell 自己的程式轉送訊息。你在 Breezell 設定的 MCP 伺服器一律會提供給 agy，由 Breezell 執行。agy 自己設定的 MCP 伺服器（`agy mcp list`）只在 Breezell 的「MCP 工具」自動核准開啟時才會執行：agy 在 Breezell 中無法詢問你，Breezell 也看不到它們執行前的呼叫。關閉時 agy 會拒絕這些呼叫，並會在對話開始時（以及你更改設定後）告訴它的模型這些伺服器已關閉。
+### 連線與記錄
 
-磚上的「刪除對話時，一併刪除 Antigravity CLI 中的對話」（預設關閉）：在 Breezell 刪除對話時，agy 中的這段對話和它的子代理對話也會一併刪除，也就是 agy 資料夾（`~/.gemini/antigravity-cli`）中的紀錄和筆記。agy 的歷史清單可能仍會列出它的標題，但已經打不開。目前還不支援：同步你在 Breezell 以外與 agy 的對話，以及手動壓縮。
+Breezell 透過本機 127.0.0.1 的 MCP 伺服器提供工具，使用專用金鑰，WSL 的訊息由本機程式轉送。外掛不會修改 agy 的全域設定，也不會影響你在終端機執行的 agy。沿用原有橋接方式時，agy 自己的 MCP 工具呼叫也可能需要 Breezell 核准。
+
+磚上的「刪除對話時，一併刪除 Antigravity CLI 中的對話」（預設關閉）：在 Breezell 刪除對話時，agy 中的這段對話和它的子代理對話也會一併刪除，也就是 agy 資料夾（`~/.gemini/antigravity-cli`）中的紀錄和筆記。agy 的歷史清單可能仍會列出它的標題，但已經打不開。支援的版本可透過 agy 的 `/compact` 手動壓縮。尚未支援匯入在 Breezell 以外啟動的 agy 對話。
 
 ## 插件的頁面
 

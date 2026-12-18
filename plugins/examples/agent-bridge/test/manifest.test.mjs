@@ -126,3 +126,37 @@ test('the note and the consent say what the user asked them to say, in every lan
 		assert.deepEqual(Object.keys(read(nls)).sort(), Object.keys(en).sort(), nls);
 	}
 });
+
+test('Only the Antigravity tile offers the default-on Gemini runtime with matching translations', () => {
+	const key = 'agentBridge.antigravity.editorTools';
+	const option = agy.options.find(o => o.setting === key);
+	assert.ok(option && !tile.options.some(o => o.setting === key));
+	assert.deepEqual(pkg.contributes.configuration.properties[key], {
+		type: 'boolean', default: true, scope: 'application', description: '%config.antigravityBreezellRuntime%',
+	});
+	for (const [lang, file] of [['en', 'package.nls.json'], ['zh-TW', 'i18n/package.nls.zh-tw.json'], ['zh-CN', 'i18n/package.nls.zh-cn.json']]) {
+		const label = lang === 'en' ? option.title : option.l10n[lang];
+		assert.match(label, /Gemini/);
+		assert.doesNotMatch(key + label, /breezell/i, 'the editor reserves its own name in sign-in option keys and labels');
+		const note = lang === 'en' ? option.description : option.descriptionL10n[lang];
+		assert.match(note, /agy 1\.5\.31/);
+		assert.equal(note, read(file)['config.antigravityBreezellRuntime']);
+	}
+});
+
+test('Gemini automatic proxy is opt-in, application scoped and on the Antigravity CLI tile alone', () => {
+	const key = 'agentBridge.antigravity.autoProxy';
+	const option = agy.options.find(o => o.setting === key);
+	assert.ok(option && agy.options.length <= 3);
+	assert.ok(!tile.options.some(o => o.setting === key));
+	assert.deepEqual(pkg.contributes.configuration.properties[key], {
+		type: 'boolean', default: false, scope: 'application', description: '%config.antigravityAutoProxy%',
+	});
+	for (const [lang, file] of [['en', 'package.nls.json'], ['zh-TW', 'i18n/package.nls.zh-tw.json'], ['zh-CN', 'i18n/package.nls.zh-cn.json']]) {
+		const title = option.l10n[lang] ?? option.title;
+		const note = option.descriptionL10n[lang] ?? option.description;
+		assert.ok(title.includes('Gemini') && title.length <= 40);
+		assert.ok(note.length <= 600 && note.includes('agy') && note.includes('TUN'));
+		assert.equal(note, read(file)['config.antigravityAutoProxy']);
+	}
+});

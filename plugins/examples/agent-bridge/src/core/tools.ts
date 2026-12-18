@@ -259,6 +259,8 @@ export interface OwnTool {
 }
 
 export interface ToolHostOptions {
+	/** The editor supplies the exact tools, validates calls and owns the approval cards. */
+	readonly nativeRuntime?: boolean;
 	/** A path the agent names, as Breezell's tools take it (TurnFiles.toolPathOf): their `uri` is the agent's spelling otherwise. */
 	readonly toolPathOf?: (path: string) => string | undefined;
 	/** Tools of this plugin's own for this agent, listed after Breezell's. */
@@ -299,10 +301,10 @@ export const NOT_ALLOWED = 'The user did not allow this in Breezell.';
 /** Breezell's tools of a turn, as the MCP server this plugin hosts for the agent. */
 export function createBreezellToolHost(controls: TurnControls | undefined, options: ToolHostOptions): BreezellToolHost {
 	const listed = controls?.callBreezellTool ? controls.breezellTools ?? [] : [];
-	const offered = listed.filter(tool => BREEZELL_TOOL_DESCRIPTIONS[tool.name] || describedByBreezell(tool));
+	const offered = options.nativeRuntime ? listed : listed.filter(tool => BREEZELL_TOOL_DESCRIPTIONS[tool.name] || describedByBreezell(tool));
 	// The tools of the user's MCP servers in Breezell, under this plugin's server: Breezell runs them with its own
 	// connections. Not loaded at the start: the agent finds them as its own servers' tools.
-	const mcpOffered = new Map(listed.filter(tool => tool.mcpServer && tool.mcpTool).map(tool => [mcpToolNameOf(tool.mcpServer!, tool.mcpTool!), tool] as const));
+	const mcpOffered = new Map(listed.filter(tool => !options.nativeRuntime && tool.mcpServer && tool.mcpTool).map(tool => [mcpToolNameOf(tool.mcpServer!, tool.mcpTool!), tool] as const));
 	const own = options.own ?? [];
 	const recalled = new Map<string, { resultType?: string; count?: number }>();
 	/** The servers it started in Breezell's terminal this turn, by task id (awaitInputOf). */
@@ -323,7 +325,7 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 		if ((!breezellTool && !mcpTool) || !controls?.callBreezellTool) {
 			return result({ text: `No tool named ${name}.`, isError: true });
 		}
-		if (options.approve && (mcpTool || !(breezellToolUnasked(name, input) || (breezellTool && unaskedBreezellTool(breezellTool))))) {
+		if (!options.nativeRuntime && options.approve && (mcpTool || !(breezellToolUnasked(name, input) || (breezellTool && unaskedBreezellTool(breezellTool))))) {
 			const allowed = await Promise.resolve(options.approve({ name, input, ...(callId ? { callId } : {}), kind: mcpTool ? 'other' : breezellToolKind(name), ...(mcpTool ? { mcp: { server: mcpTool.mcpServer!, tool: mcpTool.mcpTool! } } : {}) })).then(ok => ok, () => false);
 			if (!allowed) {
 				return result({ text: NOT_ALLOWED, isError: true });
@@ -333,7 +335,7 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 			return result(await Promise.resolve(controls.callBreezellTool(mcpTool.name, input, callId)).then(r => r, failed));
 		}
 		const named = withToolPaths(input, options.toolPathOf);
-		const sent = name === 'run_terminal_cmd' ? terminalInputOf(named) : name === 'await' ? awaitInputOf(named, servers) : named;
+		const sent = options.nativeRuntime ? named : name === 'run_terminal_cmd' ? terminalInputOf(named) : name === 'await' ? awaitInputOf(named, servers) : named;
 		const ran = await Promise.resolve(controls.callBreezellTool(name, sent, callId)).then(r => r, failed);
 		// A memory lookup's row says what it came to; no other call's input is kept (an edit's or a new file's is large).
 		if (name === 'memories_recall') {
@@ -347,7 +349,9 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 		return result(ran);
 	};
 	const listTools = () => [
-		...offered.map(tool => ({ name: tool.name, description: descriptionOf(tool, offered.map(other => other.name), options.toolPathOf), inputSchema: schemaOf(tool), ...options.listed?.(tool.name, loadsAtStart(tool)) })),
+		...offered.map(tool => options.nativeRuntime
+			? { name: tool.name, description: tool.description || tool.name, inputSchema: tool.inputSchema }
+			: ({ name: tool.name, description: descriptionOf(tool, offered.map(other => other.name), options.toolPathOf), inputSchema: schemaOf(tool), ...options.listed?.(tool.name, loadsAtStart(tool)) })),
 		...[...mcpOffered].map(([name, tool]) => ({ name, description: `${tool.description?.trim() || tool.mcpTool}\n\n(Tool "${tool.mcpTool}" of the user's MCP server "${tool.mcpServer}" in Breezell.)`, inputSchema: tool.inputSchema })),
 		...own.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema, ...options.listed?.(tool.name, true) })),
 	];

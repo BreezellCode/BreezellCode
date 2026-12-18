@@ -23,7 +23,7 @@ export interface SignInStatus {
 	readonly busy?: boolean;
 	readonly detail?: string;
 	readonly account?: readonly { readonly label: string; readonly value: string }[];
-	readonly usage?: readonly { readonly label: string; readonly percent: number; readonly detail?: string }[];
+	readonly usage?: readonly UsageMeter[];
 }
 
 /** A text with its `{name}`s filled in; one left empty takes the space and brackets around it along. */
@@ -38,15 +38,24 @@ export interface ResetTexts {
 }
 
 /** When a limit resets, in this computer's time; as the agent wrote it when it cannot be read. */
-export function resetText(raw: string, texts: ResetTexts, now: Date): string {
-	const at = resetInstant(raw, now);
+export function resetText(raw: string, texts: ResetTexts, now: Date, at = resetInstant(raw, now)): string {
 	const time = at ? at.toLocaleString(texts.locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : raw;
 	return texts.resets.replace('{time}', time);
 }
 
 /** A limit's bar: its name in the page's language, how much is used, and when it resets. */
-export function usageMeter(line: UsageLine, label: string, texts: ResetTexts, now: Date): { label: string; percent: number; detail?: string } {
-	return { label: label.slice(0, 40), percent: line.percent, ...(line.resets ? { detail: resetText(line.resets, texts, now).slice(0, 120) } : {}) };
+type UsageCaption = { label: string; windowMinutes?: number; families?: readonly string[]; modelScope?: string; shortLabel?: string };
+type UsageMeter = UsageCaption & { percent: number; detail?: string; resetsAt?: number };
+
+/** Only windows with a known scope go into the composer; the tile still shows every limit. */
+export function usageMeter(line: UsageLine, caption: string | UsageCaption, texts: ResetTexts, now: Date): UsageMeter {
+	const { label, ...scope } = typeof caption === 'string' ? { label: caption } : caption;
+	const at = line.resets ? resetInstant(line.resets, now) : undefined;
+	return {
+		label: label.slice(0, 40), percent: line.percent, ...scope,
+		...(at ? { resetsAt: at.getTime() } : {}),
+		...(line.resets ? { detail: resetText(line.resets, texts, now, at).slice(0, 120) } : {}),
+	};
 }
 
 /**

@@ -3,7 +3,7 @@
 	"publisher": "breezell",
 	"displayName": "%displayName%",
 	"description": "%description%",
-	"version": "1.2.9",
+	"version": "1.2.13",
 	"license": "MIT",
 	"author": {
 		"name": "DreamfallSerena"
@@ -249,6 +249,32 @@
 										"zh-CN": "开启"
 									}
 								}
+							},
+							{
+								"setting": "agentBridge.antigravity.editorTools",
+								"title": "Use editor tools for Gemini",
+								"l10n": {
+									"zh-TW": "Gemini 使用編輯器工具",
+									"zh-CN": "Gemini 使用编辑器工具"
+								},
+								"description": "Use Breezell’s instructions, skills, tools and approvals in Gemini conversations with agy 1.5.31 or later and a compatible Breezell. Older versions keep the previous bridge. Changing this setting starts a new agy session with the conversation history.",
+								"descriptionL10n": {
+									"zh-TW": "搭配 agy 1.5.31 以上版本和支援此功能的 Breezell，在 Gemini 對話中使用 Breezell 的提示詞、技能、工具與審批。舊版維持原有橋接方式。切換時會將對話歷史帶入新的 agy 會話。",
+									"zh-CN": "搭配 agy 1.5.31 以上版本和支持此功能的 Breezell，在 Gemini 对话中使用 Breezell 的提示词、技能、工具和审批。旧版维持原有桥接方式。切换时会将对话历史带入新的 agy 会话。"
+								}
+							},
+							{
+								"setting": "agentBridge.antigravity.autoProxy",
+								"title": "Find a proxy for Gemini automatically",
+								"l10n": {
+									"zh-TW": "自動尋找 Gemini 代理",
+									"zh-CN": "自动查找 Gemini 代理"
+								},
+								"description": "Try agy with its current connection first. If a network error occurs, look for a proxy on this computer and use it only if agy can list models through it. This applies to agy and its child processes. System settings and TUN stay unchanged.",
+								"descriptionL10n": {
+									"zh-TW": "先讓 agy 使用原本的連線。遇到網路錯誤時，才在這台電腦尋找代理。只有透過代理成功取得模型清單，才會讓 agy 和子程序使用它。不會更改系統設定或 TUN。",
+									"zh-CN": "先让 agy 使用原有连接。遇到网络错误时，才在这台电脑上查找代理。只有通过代理成功获取模型列表，才会让 agy 和子进程使用它。不会更改系统设置或 TUN。"
+								}
 							}
 						],
 						"command": "agentBridge.antigravity.recheck",
@@ -311,6 +337,18 @@
 					"default": false,
 					"description": "%config.antigravityEnabled%",
 					"scope": "application"
+				},
+				"agentBridge.antigravity.editorTools": {
+					"type": "boolean",
+					"default": true,
+					"scope": "application",
+					"description": "%config.antigravityBreezellRuntime%"
+				},
+				"agentBridge.antigravity.autoProxy": {
+					"type": "boolean",
+					"default": false,
+					"scope": "application",
+					"description": "%config.antigravityAutoProxy%"
 				},
 				"agentBridge.antigravity.deleteConversations": {
 					"type": "boolean",

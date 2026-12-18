@@ -142,8 +142,17 @@ test('the limits on agy\'s page: each named in the page\'s language, how much is
 	assert.deepEqual(tx.agyStatusOf(check, tx.AGY_TEXTS['en'], lines, now).usage.map(u => [u.label, u.percent]), [['5-hour limit (Gemini models)', 4], ['Weekly limit (Gemini models)', 3], ['5-hour limit (Claude and GPT models)', 0], ['Weekly limit (Claude and GPT models)', 0]]);
 	assert.deepEqual(tx.agyStatusOf(check, tx.AGY_TEXTS['zh-cn'], lines, now).usage.map(u => u.label), ['5 小时限额（Gemini 模型）', '每周限额（Gemini 模型）', '5 小时限额（Claude 与 GPT 模型）', '每周限额（Claude 与 GPT 模型）']);
 	const [first] = tx.agyStatusOf(check, tx.AGY_TEXTS['zh-tw'], lines, now).usage;
+	assert.equal(first.resetsAt, Date.parse('2026-11-25T14:56:31Z'));
+	assert.deepEqual(tx.agyStatusOf(check, tx.AGY_TEXTS.en, lines, now).usage.map(u => [u.windowMinutes, u.families]), [
+		[300, ['gemini']], [10080, ['gemini']], [300, ['claude', 'openai']], [10080, ['claude', 'openai']],
+	]);
 	assert.equal(first.detail, `重設時間：${new Date('2026-11-25T14:56:31Z').toLocaleString('zh-TW', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`);
 	assert.equal(tx.agyLimitLabel({ name: 'Monthly Quota', group: 'Pro Models', percent: 1 }, tx.AGY_TEXTS['zh-tw']), 'Monthly Quota（Pro Models）');
+	const extra = agy.parseAgyUsage('Gemini Models\tDaily Limit Remaining\t0%\nPro Models\tMonthly Quota Remaining\t100%');
+	assert.deepEqual(tx.agyStatusOf(check, tx.AGY_TEXTS.en, extra, now).usage, [
+		{ label: 'Daily Limit (Gemini models)', percent: 100, families: ['gemini'], windowMinutes: 1440 },
+		{ label: 'Monthly Quota (Pro Models)', percent: 0, modelScope: 'Pro', shortLabel: 'Monthly' },
+	]);
 	assert.equal(tx.agyStatusOf(check, tx.AGY_TEXTS['en'], [], now).usage, undefined, 'none read: no bars');
 	assert.equal(tx.agyStatusOf({ kind: 'notSignedIn', where: 'native', location: '/u/agy' }, tx.AGY_TEXTS['en'], lines, now).usage, undefined, 'only while connected');
 });

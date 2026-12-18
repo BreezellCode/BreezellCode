@@ -323,3 +323,17 @@ test('a program\'s arguments without its session, for what it was started with',
 	assert.equal(ka.keepAliveMs(10), 600_000);
 	assert.equal(ka.keepAliveMs(100_000), ka.KEEP_ALIVE_MAX_MINUTES * 60_000, 'at most the longest it takes');
 });
+
+test('a connection change retires idle processes immediately and lets a busy turn finish once', async () => {
+	const progs = programs();
+	const pool = poolOf();
+	const idle = await turn(pool, progs, 'idle');
+	await idle.end();
+	const active = await turn(pool, progs, 'active');
+	await pool.closeAll('settings changed', true);
+	assert.equal(idle.agent.exited, true);
+	assert.ok(active.agent.alive);
+	await active.end();
+	assert.equal(active.agent.exited, true);
+	assert.equal(pool.size, 0);
+});

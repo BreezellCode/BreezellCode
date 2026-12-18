@@ -55,6 +55,7 @@ type Slot = {
 	stamp?: string;
 	timer?: ReturnType<typeof setTimeout>;
 	idleSince?: number;
+	closeOnRelease?: string;
 };
 
 export interface KeptProcessesOptions {
@@ -194,6 +195,10 @@ export class KeptProcesses {
 		if (this.slots.get(conversation) !== slot) {
 			return;
 		}
+		if (slot.closeOnRelease) {
+			await this.retireSlot(conversation, slot, slot.closeOnRelease);
+			return;
+		}
 		slot.stamp = stamp;
 		slot.state = 'idle';
 		slot.idleSince = this.now();
@@ -231,9 +236,15 @@ export class KeptProcesses {
 		}
 	}
 
-	/** Every program closed (the tile turned off, another install of the agent, the plugin going): resolves once all are gone. */
-	async closeAll(why: string): Promise<void> {
-		await Promise.all([...this.slots].map(([conversation, slot]) => this.retireSlot(conversation, slot, why)));
+	/** Close every program, optionally leaving busy ones to retire on release after a connection change. */
+	async closeAll(why: string, finishTurns = false): Promise<void> {
+		await Promise.all([...this.slots].map(([conversation, slot]) => {
+			if (finishTurns && slot.state === 'busy') {
+				slot.closeOnRelease = why;
+				return;
+			}
+			return this.retireSlot(conversation, slot, why);
+		}));
 		await Promise.all([...this.closing].map(agent => agent.whenExited()));
 	}
 

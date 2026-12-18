@@ -17,6 +17,7 @@ export type Attachment = { readonly name: string; readonly kind: string; readonl
 
 /** What Breezell gives a turn and takes back (vscode.breezell.AgentTurn / AgentReply, kept plain here for tests). */
 export interface Turn {
+	readonly breezellRuntime?: { readonly version: 1; readonly systemPrompt: string; readonly context?: string };
 	readonly model: string;
 	readonly text: string;
 	/**

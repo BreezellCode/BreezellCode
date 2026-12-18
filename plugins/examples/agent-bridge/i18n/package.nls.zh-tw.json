@@ -9,6 +9,8 @@
 	"config.subagentsFollowModel": "開啟時，Claude Code 開的每個子代理都使用對話選的模型和思考強度。關閉時，由 Claude Code 自己為子代理選模型。",
 	"command.recheckAntigravity": "重新檢查 Antigravity CLI",
 	"config.antigravityEnabled": "連接這台電腦上安裝的 Antigravity CLI（agy）。請在 Box › 模型 › 帳號登入 中開啟，並同意開啟時顯示的內容。",
+	"config.antigravityBreezellRuntime": "搭配 agy 1.5.31 以上版本和支援此功能的 Breezell，在 Gemini 對話中使用 Breezell 的提示詞、技能、工具與審批。舊版維持原有橋接方式。切換時會將對話歷史帶入新的 agy 會話。",
+	"config.antigravityAutoProxy": "先讓 agy 使用原本的連線。遇到網路錯誤時，才在這台電腦尋找代理。只有透過代理成功取得模型清單，才會讓 agy 和子程序使用它。不會更改系統設定或 TUN。",
 	"config.antigravityDeleteConversations": "在 Breezell 刪除對話時，一併刪除 Antigravity CLI 中的對話和它的子代理對話。關閉時只刪除 Breezell 這邊。",
 	"command.keepAlive": "訊息之間保持代理程式執行",
 	"config.keepAlive": "對話的代理程式（Claude Code、Antigravity CLI）回覆後保持執行多少分鐘，讓下一則訊息直接交給它：回覆開始得比較快，但每個保持中的對話在這段時間會佔用約 200–300 MB 記憶體。0：關閉（預設），每則訊息都重新啟動代理程式。"

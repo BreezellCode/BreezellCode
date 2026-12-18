@@ -16,7 +16,7 @@ export { FOCUS_RECHECK_MS, SECTION, type BridgeDeps, type BridgeTexts } from './
 export { folderName, localPathOf, wslWindowOf } from './core/paths';
 export { SameMachineHosts, folderFor, uriOfPath } from './core/workspace';
 export { ENABLED_KEY, ENABLED_SETTING, TILE, RECHECK_COMMAND, SYNC_COMMAND, DELETE_SESSIONS_KEY, OWN_MCP_SERVERS_KEY, SUBAGENTS_FOLLOW_KEY, AUTO_SYNC_MS, ClaudeCodeBridge } from './agents/claudeCode/bridge';
-export { AGY_TILE, AGY_ENABLED_KEY, AGY_RECHECK_COMMAND, AGY_DELETE_KEY, AntigravityBridge } from './agents/antigravity/bridge';
+export { AGY_TILE, AGY_ENABLED_KEY, AGY_RECHECK_COMMAND, AGY_DELETE_KEY, AGY_AUTO_PROXY_KEY, AntigravityBridge } from './agents/antigravity/bridge';
 export { CheckCache } from './core/checks';
 export { KeptProcesses, KEEP_ALIVE_SETTING } from './core/keepAlive';
 export { KEEP_ALIVE_COMMAND, minutesOf } from './core/keepAlivePicker';

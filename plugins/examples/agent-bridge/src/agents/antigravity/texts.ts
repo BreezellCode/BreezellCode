@@ -4,7 +4,7 @@
  */
 import { fill, locationText, usageMeter, type LanguageKey, type SignInStatus } from '../../core/texts';
 import type { UsageLine } from '../../core/limits';
-import type { AgyCheck } from './program';
+import type { AgyCheck, AgyConnection } from './program';
 
 /** What Antigravity CLI's tile says (its page and its conversations), in Breezell's display language. */
 export interface AgyTexts {
@@ -17,6 +17,10 @@ export interface AgyTexts {
 	/** What agy said, quoted: {said}. */
 	readonly saidAs: string;
 	readonly failed: string;
+	readonly network: string;
+	readonly connections: Readonly<Record<AgyConnection['source'], string>>;
+	readonly noProxy: string;
+	readonly unreachable: string;
 	readonly signedInWith: string;
 	readonly googleAccount: string;
 	readonly version: string;
@@ -60,6 +64,10 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		notSignedIn: 'Antigravity CLI {version} is installed but not signed in. Run agy in a terminal and sign in with your Google account, then check again. {said}',
 		saidAs: '(agy: {said})',
 		failed: 'Could not read the status of Antigravity CLI: {message}',
+		network: 'Gemini connection',
+		connections: { original: 'Existing connection', editor: 'Editor proxy', environment: 'Environment proxy', system: 'System proxy', winhttp: 'WinHTTP proxy', wsl: 'WSL proxy', client: 'Local proxy app' },
+		noProxy: 'agy could not reach Google. No supported proxy was found. Start your proxy app or set a proxy in your user settings, then check again.',
+		unreachable: 'agy could not list models through the existing connection or any of the {count} proxies tested. Check your proxy app and try again.',
 		signedInWith: 'Signed in with',
 		googleAccount: 'Google account',
 		version: 'Antigravity CLI version',
@@ -90,6 +98,10 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		notSignedIn: '已找到 Antigravity CLI {version}，但尚未登入。請在終端機執行 agy，用 Google 帳號登入，再重新檢查。{said}',
 		saidAs: '（agy：{said}）',
 		failed: '無法讀取 Antigravity CLI 的狀態：{message}',
+		network: 'Gemini 連線',
+		connections: { original: '原本的連線', editor: '編輯器代理', environment: '環境變數代理', system: '系統代理', winhttp: 'WinHTTP 代理', wsl: 'WSL 代理', client: '本機代理程式' },
+		noProxy: 'agy 無法連到 Google，這台電腦上也找不到支援的代理。請啟動代理程式，或在使用者設定中指定代理，再重新檢查。',
+		unreachable: 'agy 使用原本的連線和測試過的 {count} 個代理都無法取得模型清單。請確認代理程式能連到 Google，再重新檢查。',
 		signedInWith: '登入方式',
 		googleAccount: 'Google 帳號',
 		version: 'Antigravity CLI 版本',
@@ -120,6 +132,10 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 		notSignedIn: '已找到 Antigravity CLI {version}，但尚未登录。请在终端执行 agy，用 Google 账号登录，再重新检查。{said}',
 		saidAs: '（agy：{said}）',
 		failed: '无法读取 Antigravity CLI 的状态：{message}',
+		network: 'Gemini 连接',
+		connections: { original: '原有连接', editor: '编辑器代理', environment: '环境变量代理', system: '系统代理', winhttp: 'WinHTTP 代理', wsl: 'WSL 代理', client: '本机代理程序' },
+		noProxy: 'agy 无法连接 Google，这台电脑上也找不到支持的代理。请启动代理程序，或在用户设置中指定代理，然后重新检查。',
+		unreachable: 'agy 使用原有连接和测试过的 {count} 个代理都无法获取模型列表。请确认代理程序能连接 Google，然后重新检查。',
 		signedInWith: '登录方式',
 		googleAccount: 'Google 账号',
 		version: 'Antigravity CLI 版本',
@@ -147,9 +163,27 @@ export const AGY_TEXTS: Readonly<Record<LanguageKey, AgyTexts>> = {
 
 /** A limit agy's `/usage` names, in the page's language: `5-hour limit (Gemini models)`; one it names otherwise as it is. */
 export function agyLimitLabel(line: UsageLine, texts: AgyTexts): string {
-	const limit = /^five[\s-]?hour limit$|^5[\s-]?hour limit$/i.test(line.name) ? texts.fiveHourLimit : /^weekly limit$/i.test(line.name) ? texts.weeklyLimit : line.name;
-	const group = !line.group ? undefined : /^gemini models$/i.test(line.group) ? texts.geminiModels : /^claude and gpt models$/i.test(line.group) ? texts.claudeGptModels : line.group;
-	return group ? fill(texts.limitOf, { limit, group }) : limit;
+	return agyLimit(line, texts).label;
+}
+
+function agyLimit(line: UsageLine, texts: AgyTexts) {
+	const fiveHour = /^(?:five|5)[\s-]?hour limit$/i.test(line.name);
+	const weekly = /^weekly limit$/i.test(line.name);
+	const limit = fiveHour ? texts.fiveHourLimit : weekly ? texts.weeklyLimit : line.name;
+	const scope = /^gemini models$/i.test(line.group ?? '') ? { group: texts.geminiModels, families: ['gemini'] }
+		: /^claude and gpt models$/i.test(line.group ?? '') ? { group: texts.claudeGptModels, families: ['claude', 'openai'] } : undefined;
+	const group = scope?.group ?? line.group;
+	const label = group ? fill(texts.limitOf, { limit, group }) : limit;
+	// Keep the CLI's scope separate from its translated label. A named subgroup (e.g. Gemini Pro)
+	// must never be mistaken for the general Gemini quota.
+	const restriction = scope ? { families: scope.families }
+		: line.group && !/^all models$/i.test(line.group) ? { modelScope: line.group.replace(/\s+models?$/i, '') } : {};
+	const windowMinutes = fiveHour ? 300 : weekly ? 10080 : /^daily limit$/i.test(line.name) ? 1440 : undefined;
+	if (windowMinutes) {
+		return { label, windowMinutes, ...restriction };
+	}
+	const shortLabel = line.name.replace(/\s+(limit|quota)$/i, '').trim();
+	return { label, shortLabel, ...restriction };
 }
 
 /** What Antigravity CLI's tile page shows of a check, and of its limits (agy's `/usage`) while connected. */
@@ -159,6 +193,8 @@ export function agyStatusOf(check: AgyCheck, texts: AgyTexts, usage?: readonly U
 			return { connected: false, detail: check.lookedInWsl ? texts.notInstalledWindows : texts.notInstalled };
 		case 'notSignedIn':
 			return { connected: false, detail: fill(texts.notSignedIn, { version: check.version, said: check.message ? texts.saidAs.replace('{said}', check.message) : '' }).slice(0, 300) };
+		case 'networkError':
+			return { connected: false, detail: check.attempted ? fill(texts.unreachable, { count: String(check.attempted) }) : texts.noProxy };
 		case 'failed':
 			return { connected: false, detail: fill(texts.failed, { message: check.message }).slice(0, 300) };
 		case 'signedIn':
@@ -169,8 +205,9 @@ export function agyStatusOf(check: AgyCheck, texts: AgyTexts, usage?: readonly U
 					...(check.version ? [{ label: texts.version, value: check.version }] : []),
 					{ label: texts.location, value: locationText(check, texts.wslLocation) },
 					{ label: texts.models, value: fill(texts.modelCount, { count: String(check.models.length) }) },
+					...(check.connection ? [{ label: texts.network, value: texts.connections[check.connection.source] }] : []),
 				],
-				...(usage?.length ? { usage: usage.slice(0, 6).map(line => usageMeter(line, agyLimitLabel(line, texts), texts, now)) } : {}),
+				...(usage?.length ? { usage: usage.slice(0, 6).map(line => usageMeter(line, agyLimit(line, texts), texts, now)) } : {}),
 			};
 	}
 }

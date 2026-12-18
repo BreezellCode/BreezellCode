@@ -295,6 +295,8 @@ declare module 'vscode' {
 			readonly efforts?: readonly ('low' | 'medium' | 'high' | 'xhigh' | 'max')[];
 			/** Its agent compresses its context when asked (AgentTurn.compact): Manual compress asks it, not Breezell's own summary (Breezell newer than 1.4.65). */
 			readonly compacts?: boolean;
+			/** This Gemini bridge can run Breezell's conversation prompt and use its native tool dispatcher. */
+			readonly breezellRuntime?: 1;
 		}
 
 		export interface AgentAttachment {
@@ -316,6 +318,8 @@ declare module 'vscode' {
 
 		/** A turn of a conversation whose model is one of the plugin's. */
 		export interface AgentTurn {
+			/** Present only for a negotiated Gemini conversation. The host owns approvals and tool rows. */
+			readonly breezellRuntime?: { readonly version: 1; readonly systemPrompt: string; readonly context?: string };
 			readonly conversationId: string;
 			/** The id of the model picked, one of those listed. */
 			readonly model: string;
@@ -700,7 +704,21 @@ declare module 'vscode' {
 			 * How much of a limit is used, while connected: at most 6 bars of a label (40 characters), a
 			 * percent from 0 to 100, and a line under it (120 characters), such as when it resets.
 			 */
-			readonly usage?: readonly { readonly label: string; readonly percent: number; readonly detail?: string }[];
+			readonly usage?: readonly {
+				readonly label: string;
+				readonly percent: number;
+				readonly detail?: string;
+				/** A timed quota for the agent's composer, in minutes. Omit for detail-only meters. */
+				readonly windowMinutes?: number;
+				/** Applicable agent model families; omit for an account-wide quota. */
+				readonly families?: readonly string[];
+				/** Model name or alias within the family, such as Fable. */
+				readonly modelScope?: string;
+				/** Short period label for a limit without a fixed duration (e.g. a calendar month). */
+				readonly shortLabel?: string;
+				/** Reset instant in Unix milliseconds. */
+				readonly resetsAt?: number;
+			}[];
 		}
 
 		/** What the command of a button in `contributes.breezell.ui.buttons` receives: where it was pressed. */

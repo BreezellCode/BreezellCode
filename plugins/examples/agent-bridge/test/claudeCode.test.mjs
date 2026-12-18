@@ -319,6 +319,8 @@ test('the usage bars: names in the page\'s language, the reset in this computer\
 	const status = tx.statusOf({ kind: 'signedIn', where: 'wsl', distro: 'Ubuntu', location: '/home/u/.local/bin/claude', plan: 'Ultra' }, tw, cc.parseUsage(USAGE), now);
 	assert.deepEqual(status.usage.map(m => [m.label, m.percent]), [['目前工作階段', 12], ['本週（所有模型）', 57], ['本週（Fable）', 55]]);
 	assert.match(status.usage[0].detail, /^重設時間：11月22日 下午4:49$/);
+	assert.deepEqual(status.usage.map(m => [m.windowMinutes, m.modelScope]), [[300, undefined], [10080, undefined], [10080, 'Fable']]);
+	assert.equal(status.usage[0].resetsAt, Date.parse('2026-11-22T08:49:00Z'));
 	assert.match(status.usage[1].detail, /^重設時間：11月28日 下午3:59$/);
 	assert.equal(tx.statusOf({ kind: 'signedIn', where: 'native', location: 'x' }, tx.TEXTS.en, [{ name: 'Current session', percent: 5, resets: 'whenever' }], now).usage[0].detail, 'Resets whenever');
 	assert.equal(tx.usageLabel('Weekly Opus', tw), 'Weekly Opus', 'a limit Claude Code names otherwise is shown as it is');

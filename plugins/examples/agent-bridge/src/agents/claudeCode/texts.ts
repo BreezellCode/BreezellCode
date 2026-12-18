@@ -177,15 +177,21 @@ export const TEXTS: Readonly<Record<LanguageKey, Texts>> = {
 
 /** A limit's name in the page's language; one Claude Code names otherwise stays as it is. */
 export function usageLabel(name: string, texts: Texts): string {
+	return claudeLimit(name, texts).label;
+}
+
+function claudeLimit(name: string, texts: Texts) {
 	const n = name.trim();
 	if (/^current session$/i.test(n)) {
-		return texts.currentSession;
+		return { label: texts.currentSession, windowMinutes: 300 };
 	}
-	if (/^current week \(all models\)$/i.test(n)) {
-		return texts.currentWeekAll;
+	if (/^current week(?: \(all models\))?$/i.test(n)) {
+		return { label: texts.currentWeekAll, windowMinutes: 10080 };
 	}
 	const model = /^current week \((.+)\)$/i.exec(n)?.[1];
-	return model ? fill(texts.currentWeekModel, { model }) : n;
+	return model
+		? { label: fill(texts.currentWeekModel, { model }), windowMinutes: 10080, modelScope: model.replace(/\s+only$/i, '') }
+		: { label: n };
 }
 
 /** The projects a sync covered, as the texts name them; their names unknown, "this project". */
@@ -245,7 +251,7 @@ export function statusOf(check: Check, texts: Texts, usage?: readonly UsageLine[
 			add(texts.version, check.version);
 			add(texts.location, locationText(check, texts.wslLocation));
 			add(texts.conversations, sync ? syncLine(sync, texts) : undefined);
-			const meters = (usage ?? []).slice(0, 6).map(line => usageMeter(line, usageLabel(line.name, texts), texts, now));
+			const meters = (usage ?? []).slice(0, 6).map(line => usageMeter(line, claudeLimit(line.name, texts), texts, now));
 			return { connected: true, account: rows, ...(meters.length ? { usage: meters } : {}) };
 		}
 	}

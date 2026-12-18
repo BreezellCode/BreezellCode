@@ -128,11 +128,13 @@ function fakeClaude() {
 			return { code: 0, stdout: 'Current model: `Opus 5.5` (effort: high)\nUsage: /model <name>. Available: sonnet, opus, default, or a full model ID.\n', stderr: '' };
 		}
 		if (args.join(' ') === '-p /usage --no-session-persistence') {
+			if (claude.holdUsage) await claude.holdUsage;
 			return { code: 0, stdout: 'Current session: 12% used · resets 4pm (Asia/Taipei)\nCurrent week (all models): 57% used\n', stderr: '' };
 		}
 		return { code: 0, stdout: 'Login method: Claude Max account', stderr: '' };
 	};
-	return { run, calls, signOut() { signedIn = false; } };
+	const claude = { run, calls, signOut() { signedIn = false; } };
+	return claude;
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -328,6 +330,39 @@ test('usage: "Check again" always asks again; a quiet check asks at most every 5
 	assert.equal(usageCalls(), 2);
 	await vs.commands.get('agentBridge.claudeCode.recheck')();
 	assert.equal(usageCalls(), 3);
+	bridge.dispose();
+});
+
+test('usage after turns: a slow read is shared, never blocks a reply and cannot revive a disabled tile', async () => {
+	const { vs, bridge, nowRef, claude } = await start({ enabled: true, agents: true });
+	await settle();
+	const agent = vs.agentLog.agents.get('claudeCode');
+	const answer = async (conversationId, extra = {}) => {
+		started.length = 0;
+		const running = agent.runTurn({ conversationId, model: 'opus', text: 'hi', attachments: [], folders: ['file:///w/p'], ...extra }, replySink().reply, noToken);
+		await settle();
+		const [turn] = turnsStarted();
+		turn.child.say({ type: 'result', subtype: 'success', session_id: conversationId, result: 'ok' });
+		turn.child.end(0);
+		await running;
+	};
+	const reads = () => claude.calls.filter(c => c.startsWith('-p /usage')).length;
+	assert.equal(reads(), 1);
+	nowRef.t = 299_999;
+	await answer('first');
+	nowRef.t = 300_000;
+	await answer('worker', { teammate: true });
+	assert.equal(reads(), 1);
+	let finish;
+	claude.holdUsage = new Promise(resolve => { finish = resolve; });
+	await answer('second');
+	assert.equal(reads(), 2);
+	await answer('third');
+	assert.equal(reads(), 2, 'only one pending check');
+	vs.setEnabled(false);
+	finish();
+	await settle();
+	assert.deepEqual(vs.reported.at(-1), ['claudeCode', undefined]);
 	bridge.dispose();
 });
 
@@ -781,4 +816,18 @@ test('another window\'s check of moments ago is taken as it is: a window opening
 	for (const w of [a, b, c]) {
 		w.bridge.dispose();
 	}
+});
+
+test('Gemini network settings do not recheck or reconfigure a connected Claude Code', async t => {
+	const { vs, context, claude } = await start({ enabled: true });
+	t.after(() => context.subscriptions.forEach(d => d.dispose()));
+	const before = [...claude.calls];
+	const count = vs.reported.length;
+	for (const name of ['agentBridge.antigravity.autoProxy', 'http.proxy', 'terminal.integrated.env']) {
+		vs.configChanged.fire({ affectsConfiguration: key => key === name });
+	}
+	await settle();
+	assert.deepEqual(claude.calls, before);
+	assert.equal(vs.reported.length, count);
+	assert.deepEqual(vs.updates, []);
 });

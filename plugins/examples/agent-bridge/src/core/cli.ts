@@ -18,6 +18,9 @@ export interface RunResult {
 
 export interface RunOptions {
 	readonly timeoutMs?: number;
+	/** Overrides for this invocation alone, including null to remove an inherited variable. */
+	readonly env?: ProcessEnv;
+	readonly signal?: AbortSignal;
 }
 
 /** Runs one program with fixed arguments; rejects when it cannot be started or takes too long. */
@@ -30,7 +33,7 @@ export interface Target {
 	readonly path: string;
 	/** The WSL distribution it is in. */
 	readonly distro?: string;
-	readonly ask: (args: readonly string[]) => Promise<RunResult>;
+	readonly ask: (args: readonly string[], options?: RunOptions) => Promise<RunResult>;
 	/** Starts it with its input and output open, in `cwd` (a path where it runs: inside WSL for a WSL one); `env`: variables of its own besides (null: unset). */
 	readonly start: (args: readonly string[], cwd: string | undefined, env?: ProcessEnv) => ChildProcess;
 	/** Its config folder (where its sessions are), as this computer reaches it; undefined when it cannot be told. */
@@ -176,9 +179,20 @@ function defaultListDir(dir: string): string[] {
 	}
 }
 
+export function windowsSystem(env: Env): string {
+	return path.win32.join(envValue(env, 'SystemRoot') || 'C:\\Windows', 'System32');
+}
+
+export function windowsPowerShell(env: Env, command: string): [string, string[]] {
+	return [
+		path.win32.join(windowsSystem(env), 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+		['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
+	];
+}
+
 /** wsl.exe, where Windows keeps it. */
 export function wslExe(env: Env): string {
-	return path.win32.join(envValue(env, 'SystemRoot') ?? 'C:\\Windows', 'System32', 'wsl.exe');
+	return path.win32.join(windowsSystem(env), 'wsl.exe');
 }
 
 /**
@@ -225,10 +239,10 @@ export function wslPathOf(folder: string): string {
 }
 
 /** The program inside WSL, as a target; undefined when WSL or the program in it is not there. */
-export async function findProgramInWsl(spec: ProgramSpec, run: Runner, env: Env, distro?: string, start?: Starter): Promise<Target | undefined> {
+export async function findProgramInWsl(spec: ProgramSpec, run: Runner, env: Env, distro?: string, start?: Starter, signal?: AbortSignal): Promise<Target | undefined> {
 	let result: RunResult;
 	try {
-		result = await run(wslExe(env), wslArgs(distro, wslFindScript(spec), true), { timeoutMs: WSL_TIMEOUT_MS });
+		result = await run(wslExe(env), wslArgs(distro, wslFindScript(spec), true), { timeoutMs: WSL_TIMEOUT_MS, signal });
 	} catch {
 		return undefined;
 	}
@@ -244,6 +258,29 @@ export async function findProgramInWsl(spec: ProgramSpec, run: Runner, env: Env,
 	return wslTarget(spec, file, named && !named.startsWith('/') ? named : distro, run, env, start, distro);
 }
 
+/** Pass proxy values through WSLENV, never in a script visible on the command line.
+ * Private names preserve both cases across Windows' case-insensitive environment. */
+function wslInvocation(file: string, args: readonly string[], base: Env, vars?: ProcessEnv) {
+	const local = { ...vars };
+	const forwarded: Record<string, string> = {};
+	const exports: string[] = [];
+	for (const [name, value] of Object.entries(local)) {
+		if (!value || !/^(?:https?|all|no)_proxy$/i.test(name)) continue;
+		const alias = `BREEZELL_BRIDGE_${exports.length}`;
+		forwarded[alias] = value;
+		exports.push(`${name}=\${${alias}:?}`);
+		delete local[name];
+	}
+	const script = wslRunScript(file, args, local);
+	if (!exports.length) return { script, options: {} };
+	const names = Object.keys(forwarded);
+	const WSLENV = [...names.map(name => name + '/u'), envValue(base, 'WSLENV')].filter(Boolean).join(':');
+	return {
+		script: `export ${exports.join(' ')}; unset ${names.join(' ')}; ${script}`,
+		options: { env: { ...forwarded, WSLENV } },
+	};
+}
+
 /** The program at `file` inside a WSL distribution (`distro`; `runIn`: the one to run it in, when asked for by name). */
 export function wslTarget(spec: Pick<ProgramSpec, 'wslConfigDir'>, file: string, distro: string | undefined, run: Runner, env: Env, start?: Starter, runIn: string | undefined = distro): Target {
 	const exe = wslExe(env);
@@ -253,8 +290,14 @@ export function wslTarget(spec: Pick<ProgramSpec, 'wslConfigDir'>, file: string,
 		where: 'wsl',
 		path: file,
 		distro,
-		ask: args => run(exe, wslArgs(where, wslRunScript(file, args), false), { timeoutMs: WSL_TIMEOUT_MS }),
-		start: (args, cwd, vars) => starter(exe, wslArgs(where, wslRunScript(file, args, vars), false, cwd ? wslPathOf(cwd) : '~'), {}),
+		ask: (args, { env: vars, ...options } = {}) => {
+			const command = wslInvocation(file, args, env, vars);
+			return run(exe, wslArgs(where, command.script, false), { timeoutMs: WSL_TIMEOUT_MS, ...options, ...command.options });
+		},
+		start: (args, cwd, vars) => {
+			const command = wslInvocation(file, args, env, vars);
+			return starter(exe, wslArgs(where, command.script, false, cwd ? wslPathOf(cwd) : '~'), command.options);
+		},
 		// Asked of the distribution itself (no double quotes: see wslRunScript), then reached through \\wsl$.
 		configDir: async () => {
 			if (!spec.wslConfigDir) {
@@ -273,7 +316,7 @@ export function wslTarget(spec: Pick<ProgramSpec, 'wslConfigDir'>, file: string,
 
 export function nativeTarget(file: string, run: Runner, start?: Starter, configDir?: string): Target {
 	const starter = start ?? createStarter();
-	return { where: 'native', path: file, ask: args => run(file, args, { timeoutMs: RUN_TIMEOUT_MS }), start: (args, cwd, env) => starter(file, args, { cwd, ...(env ? { env } : {}) }), configDir: async () => configDir };
+	return { where: 'native', path: file, ask: (args, options) => run(file, args, { timeoutMs: RUN_TIMEOUT_MS, ...options }), start: (args, cwd, env) => starter(file, args, { cwd, ...(env ? { env } : {}) }), configDir: async () => configDir };
 }
 
 export interface LocateOptions {
@@ -281,6 +324,7 @@ export interface LocateOptions {
 	readonly platform: string;
 	readonly home: string;
 	readonly run: Runner;
+	readonly signal?: AbortSignal;
 	readonly isFile?: (file: string) => boolean;
 	readonly listDir?: (dir: string) => string[];
 	/** Windows: the window is in WSL (this distribution, when known), so the program there comes first. */
@@ -295,8 +339,9 @@ export async function locateProgram(spec: ProgramSpec, options: LocateOptions, c
 		const file = programCandidates(spec, options.env, options.platform, options.home, options.listDir).find(options.isFile ?? defaultIsFile);
 		return file ? nativeTarget(file, options.run, options.start, configDir) : undefined;
 	};
-	const wsl = async (): Promise<Target | undefined> => options.platform === 'win32' ? findProgramInWsl(spec, options.run, options.env, options.wslWindow?.distro, options.start) : undefined;
+	const wsl = async (): Promise<Target | undefined> => options.platform === 'win32' ? findProgramInWsl(spec, options.run, options.env, options.wslWindow?.distro, options.start, options.signal) : undefined;
 	for (const find of options.platform === 'win32' && options.wslWindow ? [wsl, native] : [native, wsl]) {
+		if (options.signal?.aborted) return undefined;
 		const target = await find();
 		if (target) {
 			return target;
@@ -315,7 +360,8 @@ export function decodeOutput(buffer: Buffer | string): string {
 	// UTF-8 from a program never holds a NUL; UTF-16 does for every ASCII character (line ends
 	// included), and Chinese UTF-16 without any is not valid UTF-8 either.
 	const bom = buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe;
-	const utf16 = bom || (buffer.length % 2 === 0 && (buffer.includes(0) || buffer.toString('utf8').includes('\uFFFD')));
+	// A localized Windows utility (reg, netsh) can use an OEM code page. Its CRLF and ASCII fields are still byte strings.
+	const utf16 = bom || (buffer.length % 2 === 0 && (buffer.includes(0) || (!buffer.includes('\r\n') && buffer.toString('utf8').includes('\uFFFD'))));
 	return buffer.toString(utf16 ? 'utf16le' : 'utf8').replace(/^\uFEFF/, '');
 }
 
@@ -330,11 +376,13 @@ export function createRunner(home: string, env: NodeJS.ProcessEnv = process.env,
 		const batch = win && /\.(cmd|bat)$/i.test(file);
 		const command = batch ? (envValue(env, 'ComSpec') || 'cmd.exe') : file;
 		const commandArgs = batch ? ['/d', '/s', '/c', `"${[`"${file}"`, ...args].join(' ')}"`] : [...args];
+		options?.signal?.throwIfAborted();
 		const timeout = options?.timeoutMs ?? RUN_TIMEOUT_MS;
 		execFile(command, commandArgs, {
 			cwd: home || undefined,
-			env: withFolderOnPath(env, (win ? path.win32 : path.posix).dirname(file), win),
+			env: withFolderOnPath(options?.env ? withVariables(env, options.env, win) : env, (win ? path.win32 : path.posix).dirname(file), win),
 			timeout,
+			...(options?.signal ? { signal: options.signal, killSignal: 'SIGKILL' as const } : {}),
 			windowsHide: true,
 			windowsVerbatimArguments: batch,
 			maxBuffer: 1024 * 1024,
@@ -405,9 +453,9 @@ export type Install = { readonly where: 'native' | 'wsl'; readonly location: str
 export const installOf = (target: Pick<Target, 'where' | 'path' | 'distro'>): Install => ({ where: target.where, location: target.path, ...(target.distro ? { distro: target.distro } : {}) });
 
 /** Its version (`--version`), or what it said instead. */
-export async function askVersion(target: Target): Promise<{ readonly version: string } | { readonly message: string }> {
+export async function askVersion(target: Target, signal?: AbortSignal): Promise<{ readonly version: string } | { readonly message: string }> {
 	try {
-		const result = await target.ask(['--version']);
+		const result = await target.ask(['--version'], signal ? { signal } : undefined);
 		const version = parseVersion(result.stdout);
 		return version ? { version } : { message: firstLine(result.stderr, 200) ?? firstLine(result.stdout, 200) ?? `exit code ${result.code}` };
 	} catch (error) {

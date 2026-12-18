@@ -442,6 +442,12 @@ await vscode.breezell.ui.setSignInStatus('myService', {
 - `account`: up to 8 rows of a label (40 characters) and a value (160), while connected.
 - `usage`: up to 6 bars of a label (40 characters), a percent from 0 to 100 and a line under it (120),
   such as when it resets. Breezell colours a bar from 70% and from 90%.
+- An agent's limits can also show at its chat box, for the model picked there (Breezell 1.4.760 and newer;
+  an older one shows the bars on the page only). Say more about a bar: `windowMinutes`, how long its limit
+  runs (300 for five hours), or `shortLabel` for one without a fixed length (a calendar month); `resetsAt`,
+  when it resets, in Unix milliseconds; `families`, the model families it counts for (left out: the whole
+  account); `modelScope`, the model in that family it is for. A bar without `windowMinutes` and `shortLabel`
+  stays on the page only.
 - Every text is shown as one plain line. Say nothing, and run nothing, while the switch is off.
 - `"launcher": { "signIn": "myService" }` gives the plugin a page in Box: its tile's page (see
   [Opening a plugin](manifest.md#opening-a-plugin)).

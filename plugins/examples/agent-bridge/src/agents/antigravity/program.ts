@@ -9,9 +9,10 @@
  * WSL is asked through wsl.exe, and comes first in a window that is itself in WSL.
  */
 import * as path from 'node:path';
-import { askVersion, installOf, locateProgram, messageOf, versionAtLeast, type Install, type LocateOptions, type ProgramSpec, type Target } from '../../core/cli';
+import { askVersion, installOf, locateProgram, messageOf, versionAtLeast, type Install, type LocateOptions, type ProgramSpec, type RunOptions, type Target } from '../../core/cli';
 import type { UsageLine } from '../../core/limits';
-import { EFFORTS, type Effort } from '../../core/turn';
+import { EFFORTS, type Effort, type ProcessEnv } from '../../core/turn';
+import { proxyEnv, type ProxyCandidate, type ProxySource } from './proxySources';
 
 /** Antigravity CLI's program: agy (agy.exe on Windows); its own folder (its conversations) is ~/.gemini/antigravity-cli. */
 export const AGY_PROGRAM: ProgramSpec = { windowsNames: ['agy.exe', 'agy.cmd'], names: ['agy'], wslConfigDir: '$HOME/.gemini/antigravity-cli' };
@@ -19,11 +20,24 @@ export const AGY_PROGRAM: ProgramSpec = { windowsNames: ['agy.exe', 'agy.cmd'], 
 /** agy's own folder on this computer (it names no variable that moves it). */
 export const agyConfigDir = (home: string, platform: string): string => (platform === 'win32' ? path.win32 : path.posix).join(home, '.gemini', 'antigravity-cli');
 
+/** Only the source can be serialized. The selected proxy stays in the window that verified it. */
+export interface AgyConnection {
+	readonly source: 'original' | ProxySource;
+	readonly apply?: (env?: ProcessEnv) => ProcessEnv;
+}
+
+export interface AgyInspection {
+	readonly signal?: AbortSignal;
+	/** Omitted when the user has left automatic proxy discovery off. */
+	readonly proxies?: () => Promise<readonly ProxyCandidate[]>;
+}
+
 /** What was found out, before it is put into words. */
 export type AgyCheck =
 	| { readonly kind: 'notInstalled'; readonly lookedInWsl: boolean }
 	| (Install & { readonly kind: 'notSignedIn'; readonly version?: string; readonly message?: string })
-	| (Install & { readonly kind: 'signedIn'; readonly version?: string; readonly models: readonly AgyModelLine[] })
+	| (Install & { readonly kind: 'signedIn'; readonly version?: string; readonly models: readonly AgyModelLine[]; readonly connection?: AgyConnection })
+	| (Install & { readonly kind: 'networkError'; readonly version: string; readonly attempted: number })
 	| ({ readonly kind: 'failed'; readonly message: string } & Partial<Install>);
 
 /** One line of `agy models`: the id `--model` takes, and its name (`gemini-4-hydrogen-high	Gemini 4 Hydrogen (High)`). */
@@ -34,7 +48,7 @@ export function parseAgyModels(stdout: string): AgyModelLine[] {
 	const out: AgyModelLine[] = [];
 	for (const line of stdout.split(/\r?\n/)) {
 		const m = /^\s*([A-Za-z0-9][A-Za-z0-9._:@+\-[\]]*)\t+(.+?)\s*$/.exec(line);
-		if (m && !out.some(model => model.id === m[1])) {
+		if (m && m[2].trim() && !/^(?:id|error|warning|info|debug)$/i.test(m[1]) && !out.some(model => model.id === m[1])) {
 			out.push({ id: m[1], title: m[2].slice(0, 60) });
 		}
 	}
@@ -143,41 +157,89 @@ export async function forgetAgyConversation(target: Target, version: string | un
 }
 
 /** The limits of a signed-in agy, through its own `/usage`; undefined when it could not be asked, or is too old to be. */
-export async function fetchAgyUsage(target: Target, version: string | undefined): Promise<UsageLine[] | undefined> {
+export async function fetchAgyUsage(target: Target, version: string | undefined, options?: RunOptions): Promise<UsageLine[] | undefined> {
 	if (!version || !versionAtLeast(version, AGY_USAGE_SINCE)) {
 		return undefined;
 	}
 	try {
-		const result = await target.ask(['-p', '/usage']);
+		const result = await target.ask(['-p', '/usage'], options);
 		return result.code === 0 ? parseAgyUsage(result.stdout) : undefined;
 	} catch {
 		return undefined;
 	}
 }
 
-/**
- * Asks one agy: its version, and (`agy models`, which needs the account) whether it is signed in. `version`: its
- * version when it is known already (its program unchanged since it was asked), so that it is not asked again.
- */
-export async function inspectAgy(target: Target, known?: { readonly version?: string }): Promise<AgyCheck> {
-	const found = installOf(target);
-	const asked = known?.version ? { version: known.version } : await askVersion(target);
-	if (!('version' in asked)) {
-		return { kind: 'failed', ...found, message: asked.message };
-	}
-	const { version } = asked;
+/** agy can report auth failures, service errors and transport errors on the same stream. */
+function accountOrProgramError(text: string): boolean {
+	return /\b(?:401|403|429|unauthenticated|invalid_grant|permission_denied|resource_exhausted|ENOENT|EACCES|ENOEXEC)\b|not (?:signed|logged) in|please (?:sign|log) in|permission denied|invalid (?:token|credentials)|quota|rate.?limit|too many requests|cannot execute/i.test(text);
+}
+
+export function agyNetworkError(text: string): boolean {
+	return !accountOrProgramError(text) &&
+		/dial (?:tcp|udp)|proxyconnect|connectex:|connection[ _](?:refused|reset|closed|aborted|failed|timed_out)|(?:network|host) (?:is )?(?:unreachable|unavailable)|network error|no route to host|no such host|name resolution|DNS (?:lookup|error)|TLS handshake|certificate verify failed|x509:|deadline exceeded|timed? ?out|no answer within|bad gateway|proxy authentication required|socket hang up|failed to (?:connect|dial)|\b(?:EOF|407|502|504|ETIMEDOUT|ECONN\w+|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN)\b/i.test(text);
+}
+
+/** Never echo a proxy URL, embedded credentials or an account address to the tile or shared checks. */
+function diagnostic(text: string): string {
+	return text.replace(/\S+/g, word => word.includes('://') || word.includes('@') ? '…' : word).slice(0, 200);
+}
+
+type Listing = { models: AgyModelLine[] } | { failed: boolean; message: string };
+
+async function listAgy(target: Target, options: RunOptions): Promise<Listing> {
 	try {
-		const listed = await target.ask(['models']);
+		const listed = await target.ask(['models'], options);
 		const models = parseAgyModels(listed.stdout);
-		if (listed.code === 0 && models.length) {
-			return { kind: 'signedIn', ...found, version, models };
-		}
-		// Not signed in (or it could not reach Google): what it said, as it said it.
-		const said = [listed.stderr, listed.stdout].map(text => text.split(/\r?\n/).map(line => line.trim()).filter(line => line && !/^Fetching available models/i.test(line)).join(' ')).find(Boolean);
-		return { kind: 'notSignedIn', ...found, version, ...(said ? { message: said.slice(0, 200) } : {}) };
+		if (listed.code === 0 && models.length) return { models };
+		const said = [listed.stderr, listed.stdout].flatMap(text => text.split(/\r?\n/))
+			.map(line => line.trim()).filter(line => line && !/^Fetching available models/i.test(line)).join(' ');
+		return { failed: false, message: listed.code === null ? 'timed out' : said };
 	} catch (error) {
-		return { kind: 'failed', ...found, message: messageOf(error) };
+		return { failed: true, message: error instanceof Error ? error.message : messageOf(error) };
 	}
+}
+
+/** The existing connection always gets the first chance. A successful listing is both the probe and the sign-in result. */
+export async function inspectAgy(target: Target, known?: { readonly version?: string }, { signal, proxies }: AgyInspection = {}): Promise<AgyCheck> {
+	const found = installOf(target);
+	const stopped = { kind: 'failed', ...found, message: 'Cancelled' } as const;
+	if (signal?.aborted) return stopped;
+	const asked = known?.version ? { version: known.version } : await askVersion(target, signal);
+	if (signal?.aborted) return stopped;
+	if (!('version' in asked)) {
+		return { kind: 'failed', ...found, message: diagnostic(asked.message) };
+	}
+	const install = { ...found, version: asked.version };
+	const failure = (result: Extract<Listing, { message: string }>): AgyCheck => {
+		const message = diagnostic(result.message);
+		return result.failed ? { kind: 'failed', ...found, message }
+			: { kind: 'notSignedIn', ...install, ...(message ? { message } : {}) };
+	};
+	const original = await listAgy(target, { signal, ...(proxies ? { timeoutMs: 18_000 } : {}) });
+	if (signal?.aborted) return stopped;
+	if ('models' in original) {
+		return { kind: 'signedIn', ...install, models: original.models, ...(proxies ? { connection: { source: 'original' as const } } : {}) };
+	}
+	if (!proxies || !agyNetworkError(original.message)) return failure(original);
+
+	// Each agy instance is expensive. Bound both the number of starts and total fallback time, one at a time.
+	const until = Date.now() + 32_000;
+	const candidates = await Promise.resolve().then(proxies).catch(() => []);
+	let attempted = 0;
+	for (const { source, url, bypass } of candidates) {
+		if (signal?.aborted) return stopped;
+		const remaining = until - Date.now();
+		if (attempted >= 5 || remaining <= 0) break;
+		attempted++;
+		const apply = (extra?: ProcessEnv) => proxyEnv(url, bypass, extra);
+		const result = await listAgy(target, { signal, env: apply(), timeoutMs: Math.min(12_000, remaining) });
+		if (signal?.aborted) return stopped;
+		if ('models' in result) {
+			return { kind: 'signedIn', ...install, models: result.models, connection: { source, apply } };
+		}
+		if (accountOrProgramError(result.message)) return failure(result);
+	}
+	return { kind: 'networkError', ...install, attempted };
 }
 
 /** Finds agy and asks it. On Windows, both this computer and WSL are looked at. */

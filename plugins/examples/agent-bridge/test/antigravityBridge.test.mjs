@@ -352,3 +352,333 @@ test('manual compress advertised only when agy supports /compact (1.3.5 and newe
 		rmSync(storage, { recursive: true, force: true });
 	}
 });
+
+/** An isolated installation with a live user proxy setting and an untrusted project setting. */
+async function withProxy(t, { auto = true, list, shared, env = {} } = {}) {
+	const vs = fakeVscode(false);
+	const reads = [], calls = [], started = [];
+	const settings = { 'http.proxy': 'http://127.0.0.1:6100' };
+	vs.config['antigravity.autoProxy'] = auto;
+	const config = vs.api.workspace.getConfiguration;
+	vs.api.workspace.getConfiguration = section => ({
+		...config(section), inspect: key => {
+			reads.push(key);
+			return { globalValue: settings[key], workspaceValue: 'http://project.invalid:9999' };
+		},
+	});
+	globalThis.__vscode = vs.api;
+	const ext = await load();
+	const storage = mkdtempSync(join(tmpdir(), 'agy-auto-check-'));
+	const file = join(storage, 'agy');
+	writeFileSync(file, '');
+	let now = 1_000_000;
+	const run = async (program, args, opts) => {
+		const cmd = args.join(' ');
+		calls.push({ program, cmd, env: opts?.env, signal: opts?.signal });
+		if (program !== file) return { code: 127, stdout: '', stderr: '' };
+		if (cmd === 'models' && list) return list(opts?.env, opts?.signal);
+		return { code: 0, stdout: cmd === '--version' ? '1.5.31' : cmd === '-p /usage' ? USAGE : MODELS, stderr: '' };
+	};
+	const bridge = new ext.AntigravityBridge({
+		platform: 'linux', home: storage, env: { PATH: storage, ...env }, isFile: path => path === file, run, storageDir: storage,
+		shared, now: () => now, start: (program, args, opts) => {
+			const child = fakeChild();
+			started.push({ program, args, env: opts.env, child });
+			return child;
+		},
+	});
+	t.after(() => { bridge.dispose(); rmSync(storage, { recursive: true, force: true }); });
+	vs.config['antigravity.enabled'] = true;
+	const change = (key, value) => {
+		vs.config[key] = value;
+		vs.api.workspace.onDidChangeConfiguration.fire({ affectsConfiguration: name => name === 'agentBridge.' + key });
+	};
+	const show = () => vs.reported.filter(([tile]) => tile === 'antigravity').at(-1)?.[1];
+	const agent = () => vs.agentLog.agents.get('antigravity');
+	const invoke = (extra = {}) => agent().runTurn({
+		conversationId: 'conv', model: 'gemini-4-hydrogen', text: 'test', attachments: [], folders: [],
+		processEnv: { linux: { HF_NO_BROWSER: '1', NO_PROXY: 'intranet.test' } }, ...extra,
+	}, { text() {}, thinking() {}, tool() {}, reasoning() {}, usage() {}, session() {}, approve: async () => true },
+	{ isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) });
+	return { vs, bridge, reads, calls, started, file, change, show, agent, invoke, settings, advance: ms => now += ms };
+}
+
+const goodModels = { code: 0, stdout: MODELS, stderr: '' };
+const offline = { code: 1, stdout: '', stderr: 'dial tcp: network is unreachable' };
+const waitFor = async condition => {
+	for (let i = 0; i < 400; i++) {
+		if (condition()) return;
+		await new Promise(resolve => setTimeout(resolve, 5));
+	}
+	assert.fail('Expected bridge state was not reached');
+};
+
+test('automatic off or an original success starts no discovery, and the switch has no effect while the tile is off', async t => {
+	const p = await withProxy(t, { auto: false, list: () => offline });
+	await p.bridge.check(true);
+	assert.deepEqual(p.reads, []);
+	assert.deepEqual(p.calls.map(c => c.cmd), ['--version', 'models']);
+	assert.equal(p.show().connected, false);
+	p.change('antigravity.enabled', false);
+	p.change('antigravity.autoProxy', true);
+	assert.equal(p.calls.length, 2);
+	const q = await withProxy(t);
+	await q.bridge.check(true);
+	assert.deepEqual(q.reads, []);
+	assert.deepEqual(q.calls.map(c => c.cmd), ['--version', 'models', '-p /usage']);
+	assert.ok(q.calls.every(c => !c.env));
+	assert.equal(q.show().account.find(r => r.label === 'Gemini 連線').value, '原本的連線');
+});
+
+test('the selected proxy covers usage, regular and one-shot replies, ignores workspace settings, and stays out of shared checks', async t => {
+	const sharedCalls = [];
+	const cache = {
+		check() { sharedCalls.push('read'); }, putCheck() { sharedCalls.push('write'); },
+		limits() {}, putLimits(key, lines) { sharedCalls.push(JSON.stringify({ key, lines })); },
+	};
+	const url = 'socks5://localhost:6200';
+	const p = await withProxy(t, { list: env => env?.HTTPS_PROXY === url ? goodModels : offline, shared: () => cache });
+	p.settings['terminal.integrated.env.linux'] = { all_proxy: 'socks5h://localhost:6200' };
+	await p.bridge.check(false);
+	assert.equal(p.show().connected, true);
+	assert.equal(p.show().account.find(r => r.label === 'Gemini 連線').value, '編輯器代理');
+	assert.equal(p.show().usage.length, 4);
+	assert.deepEqual(p.calls.filter(c => c.cmd === 'models').map(c => c.env?.HTTPS_PROXY), [undefined, 'http://127.0.0.1:6100', url]);
+	assert.equal(p.calls.find(c => c.cmd === '-p /usage').env.HTTPS_PROXY, url);
+	assert.ok(sharedCalls.length === 1 && sharedCalls[0].startsWith('{'));
+	assert.doesNotMatch(JSON.stringify([sharedCalls, p.vs.reported, p.vs.agentLog.models]), /6200|6100|http:|socks5:|project\.invalid/);
+	for (const [i, extra] of [{}, { once: { textOnly: true }, conversationId: 'answer:x' }].entries()) {
+		const turn = p.invoke(extra);
+		await waitFor(() => p.started[i]?.child.sent.length);
+		const { child, env, args } = p.started[i];
+		assert.equal(env.HTTPS_PROXY, url);
+		assert.equal(env.HF_NO_BROWSER, '1');
+		assert.match(env.NO_PROXY, /localhost,127\.0\.0\.1,::1,intranet\.test/);
+		assert.doesNotMatch(args.join(' '), /6200|6100/);
+		child.say({ event: 'init', conversation_id: 's' + i, init: {} });
+		child.say({ event: 'result', result: { conversation_id: 's' + i, status: 'SUCCESS' } });
+		child.end(0);
+		await turn;
+	}
+	assert.equal(p.started.length, 2);
+	assert.equal(p.calls.filter(c => c.cmd === '-p /usage').length, 1);
+});
+
+test('quiet checks reuse a fresh fallback, expire it, recover the original and preserve the five-minute usage cache', async t => {
+	let recovered = false;
+	const p = await withProxy(t, { list: env => recovered || env ? goodModels : offline });
+	await p.bridge.check(true);
+	const commands = name => p.calls.filter(c => c.cmd === name).length;
+	assert.equal(commands('models'), 2);
+	p.advance(31_000);
+	await p.bridge.check(false);
+	assert.equal(commands('models'), 2);
+	recovered = true;
+	p.advance(155_000);
+	await p.bridge.check(false);
+	assert.equal(commands('models'), 3);
+	assert.equal(commands('-p /usage'), 1);
+	assert.equal(p.show().account.find(r => r.label === 'Gemini 連線').value, '原本的連線');
+	await p.bridge.check(true);
+	assert.equal(commands('-p /usage'), 2);
+});
+
+test('a failed quiet check tries each candidate only once and reports network failure without a sign-in prompt', async t => {
+	let broken = false;
+	const p = await withProxy(t, { list: () => broken ? offline : goodModels });
+	await p.bridge.check(true);
+	broken = true;
+	await p.bridge.check(false);
+	assert.equal(p.calls.filter(c => c.cmd === 'models').length, 3);
+	assert.equal(p.agent(), undefined);
+	assert.equal(p.show().connected, false);
+	assert.match(p.show().detail, /1 個代理/);
+	assert.doesNotMatch(p.show().detail, /登入|6100/);
+});
+
+test('switching off invalidates a late success, starts clean and drops the network row and previous proxy', async t => {
+	let finish, aborted, direct = false;
+	const p = await withProxy(t, { list: (env, signal) => {
+		if (!env) return direct ? goodModels : offline;
+		aborted = signal;
+		return new Promise(resolve => { finish = resolve; });
+	} });
+	const checking = p.bridge.check(true);
+	await waitFor(() => !!finish);
+	direct = true;
+	p.change('antigravity.autoProxy', false);
+	assert.ok(aborted.aborted);
+	finish(goodModels);
+	await checking;
+	assert.equal(p.show().connected, true);
+	assert.doesNotMatch(JSON.stringify(p.vs.reported), /Gemini 連線|6100/);
+	assert.equal(p.calls.filter(c => c.cmd === '-p /usage').length, 1);
+	assert.equal(p.calls.at(-1).env, undefined);
+	const turn = p.invoke();
+	await waitFor(() => p.started[0]?.child.sent.length);
+	const { child, env } = p.started[0];
+	assert.deepEqual(env, { HF_NO_BROWSER: '1', NO_PROXY: 'intranet.test' });
+	child.say({ event: 'result', result: { status: 'SUCCESS' } });
+	child.end(0);
+	await turn;
+});
+
+test('a failed turn triggers a new listing for the next turn, never a resend of the message', async t => {
+	let live = true;
+	const p = await withProxy(t, { list: env => live || env ? goodModels : offline });
+	await p.bridge.check(true);
+	live = false;
+	const turn = p.invoke({ once: { textOnly: true }, conversationId: 'answer:network' });
+	await waitFor(() => p.started[0]?.child.sent.length);
+	const { child } = p.started[0];
+	child.say({ event: 'result', result: { status: 'ERROR', error: 'connection reset by peer' } });
+	child.end(1);
+	assert.match((await turn).error, /connection reset/);
+	await waitFor(() => p.show().account?.some(a => a.value === '編輯器代理'));
+	assert.equal(p.started.length, 1);
+	assert.equal(p.calls.filter(c => c.cmd === 'models').length, 3);
+});
+
+test('a workspace proxy cannot route account traffic and a manual recheck bypasses a fresh proxy', async t => {
+	const p = await withProxy(t, { list: env => env ? goodModels : offline });
+	delete p.settings['http.proxy'];
+	await p.bridge.check(true);
+	assert.equal(p.show().connected, false);
+	assert.match(p.show().detail, /找不到/);
+	assert.equal(p.calls.filter(c => c.cmd === 'models').length, 1);
+	p.settings['http.proxy'] = 'localhost:11000';
+	await p.bridge.check(true);
+	p.settings['http.proxy'] = 'localhost:22000';
+	await p.bridge.check(true);
+	assert.deepEqual(p.calls.filter(c => c.cmd === 'models').map(c => c.env?.HTTPS_PROXY),
+		[undefined, undefined, 'http://localhost:11000', undefined, 'http://localhost:22000']);
+});
+
+test('turning the tile off cancels the active check and suppresses queued checks and late model publication', async t => {
+	let resolveList, active;
+	const p = await withProxy(t, { list: (env, signal) => {
+		active = signal;
+		return new Promise(resolve => { resolveList = resolve; });
+	} });
+	const check = p.bridge.check(true);
+	await waitFor(() => active);
+	const queued = p.bridge.check(true);
+	p.change('antigravity.enabled', false);
+	assert.ok(active.aborted);
+	resolveList(goodModels);
+	await Promise.all([check, queued]);
+	assert.equal(p.show(), undefined);
+	assert.equal(p.agent(), undefined);
+	assert.deepEqual(p.calls.map(c => c.cmd), ['--version', 'models']);
+	assert.equal(p.vs.agentLog.models.length, 0);
+});
+
+test('Breezell runtime defaults on for supported Gemini only and honors the switch', async () => {
+	for (const [version, enabled, value] of [['1.5.30', true, undefined], ['1.5.31', true, 1], ['1.5.32', false, undefined]]) {
+		const { vs, storage, context } = await start(false, { version });
+		try {
+			if (!enabled) vs.config['antigravity.editorTools'] = false;
+			vs.turnOn();
+			for (let i = 0; i < 200 && !vs.agentLog.models.some(([tile]) => tile === 'antigravity'); i++) {
+				await new Promise(resolve => setTimeout(resolve, 5));
+			}
+			const models = vs.agentLog.models.filter(([tile]) => tile === 'antigravity').at(-1)[1];
+			assert.deepEqual(models.map(m => m.breezellRuntime), [value, undefined]);
+		} finally {
+			context.subscriptions.forEach(s => s.dispose());
+			rmSync(storage, { recursive: true, force: true });
+		}
+	}
+});
+
+test('a title requested while Entanglement starts gets only the answer, including older answer ids', async t => {
+	const p = await withProxy(t);
+	await p.bridge.check(true);
+	const agent = p.agent();
+	p.bridge.runOn = async (_target, _turn, reply) => {
+		reply.text('修正快取');
+		return {};
+	};
+	p.vs.api.breezell.chat.onDidStartTurn.fire({ mode: 'entanglement' });
+	for (const request of [
+		{ conversationId: 'answer:title', once: { textOnly: true } },
+		{ conversationId: 'background', once: {} },
+		{ conversationId: 'answer:legacy' },
+	]) {
+		const chunks = [];
+		await agent.runTurn({
+			model: 'gemini-4-hydrogen', text: 'Name the conversation', attachments: [], folders: [], mode: 'chat', ...request,
+		}, { text: text => chunks.push(text) }, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) });
+		assert.deepEqual(chunks, ['修正快取']);
+	}
+});
+
+test('Entanglement only warns on the legacy path, even after managed Gemini used the same conversation', async t => {
+	const p = await withProxy(t);
+	await p.bridge.check(true);
+	p.bridge.runOn = async () => ({ session: 'stub' });
+	const notes = [];
+	const send = async extra => {
+		p.vs.api.breezell.chat.onDidStartTurn.fire({ mode: 'entanglement' });
+		await p.agent().runTurn({
+			conversationId: 'conv', model: 'gemini-4-hydrogen', text: 'hi', attachments: [], folders: [], mode: 'agent', ...extra,
+		}, { text: text => notes.push(text) }, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) });
+	};
+	await send({ breezellRuntime: { version: 1, systemPrompt: 'fixture' } });
+	assert.deepEqual(notes, []);
+	await send({});
+	await send({});
+	assert.equal(notes.length, 1);
+	assert.match(notes[0], /糾纏/);
+});
+
+test('Managed Gemini rechecks the executable, model and capability without repeating account checks', async t => {
+	const p = await withProxy(t);
+	await p.bridge.check(true);
+	const target = p.bridge.target;
+	const turn = { model: 'gemini-4-hydrogen', effort: 'low', breezellRuntime: { version: 1, systemPrompt: 'fixture' } };
+	const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) };
+	const available = (changes, destination = target) => p.bridge.runtimeAvailable(destination, { ...turn, ...changes }, token);
+	const checked = p.calls.length;
+	assert.ok(await available());
+	assert.equal(p.calls.length, checked);
+	assert.equal(await available({ model: 'gemini-missing' }), false);
+	assert.equal(await available({ model: 'claude-sonnet-4-6' }), false);
+	assert.equal(await available({ breezellRuntime: { version: 2 } }), false);
+	assert.equal(await available({ once: { textOnly: true } }), false);
+	assert.equal(await available({}, { ...target }), false);
+	const current = p.bridge.lastCheck;
+	p.bridge.lastCheck = { ...current, models: current.models.filter(m => !m.id.endsWith('-low')) };
+	assert.equal(await available(), false);
+	p.bridge.lastCheck = current;
+	p.vs.config['antigravity.editorTools'] = false;
+	assert.equal(await available(), false);
+	p.vs.config['antigravity.editorTools'] = true;
+	writeFileSync(p.file, 'changed installation');
+	assert.equal(await available(), false);
+	assert.match((await p.invoke(turn)).error, /Refresh the model list/);
+	assert.deepEqual(p.started, []);
+	assert.equal(p.calls.filter(c => c.cmd === 'models').length, 1);
+});
+
+test('When an install has no readable stamp Gemini verifies its version and honors cancellation', async t => {
+	const p = await withProxy(t);
+	await p.bridge.check(true);
+	const target = p.bridge.target;
+	p.bridge.located = { ...p.bridge.located, stamp: undefined };
+	const turn = { model: 'gemini-4-hydrogen', breezellRuntime: { version: 1 } };
+	const tryVersion = (v, cancel = false) => {
+		let stop;
+		const token = { isCancellationRequested: false, onCancellationRequested(fn) { stop = fn; return { dispose() {} }; } };
+		target.ask = async (args, { signal }) => {
+			assert.deepEqual(args, ['--version']);
+			if (cancel) { token.isCancellationRequested = true; stop(); assert.ok(signal.aborted); }
+			return { stdout: v, stderr: '', code: 0 };
+		};
+		return p.bridge.runtimeAvailable(target, turn, token);
+	};
+	assert.equal(await tryVersion('1.5.31'), true);
+	assert.equal(await tryVersion('1.5.30'), false);
+	assert.equal(await tryVersion('unavailable'), false);
+	assert.equal(await tryVersion('1.5.31', true), false);
+});

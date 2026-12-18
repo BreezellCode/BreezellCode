@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.13
+
+- Fixed a Windows issue that could prevent Gemini conversations from starting when Windows abbreviates the current user’s security identifier. The bridge still requires private folders and rejects grants to other accounts.
+
+## 1.2.12
+
+- Gemini conversations can use Breezell’s system prompt, skills, mode-specific tools, approvals and tool cards. The switch is on by default with compatible Breezell builds and agy 1.5.31 or later. Claude Code and other agy models retain their existing behavior.
+- Added brief tool descriptions, on-demand help and turn-scoped image and PDF text access. Compatible conversations support resume, keep-alive and manual compression.
+- Verify the local connection and both hooks before releasing a message. Two hooks deny the three built-in tools still visible in agy 1.5.31 and the unprefixed `call_mcp_tool`. The bridge leaves agy’s global configuration unchanged.
+
+## 1.2.11
+
+- Added an optional automatic proxy switch to the Antigravity CLI tile. It checks the existing connection first, then verifies each fallback with agy itself. The tile shows the connection source or a network error.
+- Supports HTTP, HTTPS and SOCKS5 proxies on Windows, WSL, macOS and Linux. The selected connection is used for agy conversations and usage checks. Claude Code and system proxy settings stay unchanged.
+
+## 1.2.10
+
+- On Breezell builds with plugin quota support, the chat input shows the limits that apply to the selected Claude Code or Antigravity CLI model. Hover to see usage and reset times. Older builds still show the bars on the plugin page.
+- After a conversation turn, the bridge refreshes limits in the background when the five-minute cache expires. Concurrent replies share a read.
+
 ## 1.2.9
 
 - Claude Code's weekly limits show again in the plugin's page: Claude Code 2.1.347 writes how far into the week it is (`day 3 of 7`) between the share used and the reset, and that line was being skipped, so only the per-model week was shown.

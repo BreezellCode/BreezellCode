@@ -4,12 +4,10 @@
  * they happen (its words as they are written, its tool calls and their results, what each model request used). The
  * conversation goes on with `--conversation`.
  *
- * Breezell's tools are its MCP server "breezell", named in a folder of the conversation's own that agy is given
- * (`--add-dir`; agy reads `.agents/mcp_config.json` there), so nothing is written to agy's own settings. agy's own
- * tools that write files or run commands are turned off for the run (`--settings` deny rules): its changes and
- * commands go through Breezell's edit and terminal tools, which Breezell asks about (its approval card), shows,
- * reviews and keeps as its own. Its own MCP servers' calls are asked about at each call, through a hook of the run's
- * (approvals.ts).
+ * Managed Gemini uses a custom main agent with Breezell's instructions, tool catalog and approval flow.
+ * RuntimeGate verifies the local relay, both hooks and the conversation before releasing a message.
+ * Other models and older installations keep the original bridge. Its per-conversation MCP configuration
+ * is loaded via --add-dir and approvals.ts handles requests from agy's own MCP servers.
  *
  * Its stream says how much its model thought, not what: the text comes from agy's own record of the conversation while
  * it is written (liveSteps.ts), and from its transcript of the conversation, a line a step once the step is done
@@ -30,6 +28,8 @@ import { attachedOutside, firstLine, planCardOf, PLAN_SHOWN, pluginModeToldOf, p
 import { hasTokens, tokenCount, usageRow } from '../../core/usage';
 import { memoriesViewOf, withUri, type ToolView } from '../../core/views';
 import { AGY_HOOK_METHOD, agyGrantedText, agyMcpCallOf, agyRefusalOf, writeAgyHook, type AgyHookDecision } from './approvals';
+import { runtimeCatalog } from './runtimeCatalog';
+import { RUNTIME_ENDED, RUNTIME_FAILURE, RUNTIME_PROBE, RuntimeGate, runtimeAgentName, type RuntimeLauncher } from './runtime';
 import { agyContextPartsOf, type AgyLiveSteps } from './liveSteps';
 import type { AgyTexts } from './texts';
 import { AGY_THOUGHT_WAIT_MS, AgyTranscript, agyThoughtOf, agyTranscriptOutput, type AgyTranscriptStep } from './transcript';
@@ -49,6 +49,7 @@ export type AgyServerEntry =
 	| { readonly command: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> };
 
 export interface AgyRun {
+	readonly runtime?: RuntimeLauncher;
 	readonly folders: AgyFolders;
 	/** Opens this turn's MCP server for these answers, and says how agy reaches it and where it is (its hook asks there). */
 	readonly serve: (answer: McpAnswer) => Promise<{ readonly entry: AgyServerEntry; readonly endpoint?: { readonly url: string; readonly token: string }; dispose(): void }>;
@@ -87,7 +88,7 @@ export interface AgyRun {
  */
 type AgyRoute = { answer: McpAnswer | undefined; idle?: McpAnswer };
 /** What a kept agy program keeps with it: its MCP route, and whether it was given the hook for its own MCP calls. */
-type AgyKept = { readonly route: AgyRoute; readonly hooked: boolean };
+type AgyKept = { readonly gate?: RuntimeGate; readonly route: AgyRoute; readonly hooked: boolean };
 
 /** A call of Breezell's tools with no turn under way to answer it. */
 function noTurnAnswer(rpc: { id?: unknown }): unknown {
@@ -210,7 +211,7 @@ export function agyTurnArgs(turn: Turn, run: Pick<AgyRun, 'folders' | 'model' | 
 		'--settings', JSON.stringify(settings),
 		...(extra?.logFile ? ['--log-file', extra.logFile] : []),
 		...(run.model ? ['--model', run.model] : []),
-		...(run.answerAgent ? ['--agent', AGY_ANSWER_AGENT] : []),
+		...(turn.breezellRuntime ? ['--agent', runtimeAgentName(run.folders.tools.local)] : run.answerAgent ? ['--agent', AGY_ANSWER_AGENT] : []),
 		...(turn.session ? ['--conversation', turn.session] : []),
 	];
 }
@@ -265,7 +266,7 @@ export async function runAgyTurn(target: Target, turn: Turn, reply: Reply, token
 	for (let round = 0; ; round++) {
 		const { refused, ...result } = await runAgyProgram(target, current, reply, token, pathFor, run, files, currentControls, granted);
 		const texts = run.texts;
-		if (!refused || token.isCancellationRequested || result.error || turn.once || !texts) {
+		if (turn.breezellRuntime || !refused || token.isCancellationRequested || result.error || turn.once || !texts) {
 			return result;
 		}
 		const asked = refused.mcp.filter(target => !granted.includes(target));
@@ -326,12 +327,17 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	const listed = controls?.callBreezellTool ? controls.breezellTools ?? [] : [];
 	const call = controls?.callBreezellTool;
 	// Breezell's question card and, in Plan mode, its plan card: agy's model asks and plans with these.
-	const own: OwnTool[] = [];
+	const runtime = turn.breezellRuntime;
+	if (runtime && (runtime.version !== 1 || !run.runtime || !listed.length || !call || turn.once || run.answerAgent)) {
+		return { error: RUNTIME_FAILURE };
+	}
+	const catalog = runtime ? runtimeCatalog(listed) : undefined;
+	const own: OwnTool[] = catalog ? [catalog.help] : [];
 	const asking = listed.find(tool => tool.name === 'ask_question');
-	if (asking && call) {
+	if (!runtime && asking && call) {
 		own.push({ name: 'ask_question', description: ASK_DESCRIPTION, inputSchema: asking.inputSchema, run: (input, callId) => call('ask_question', input, callId) });
 	}
-	if (turn.mode === 'plan' && call && listed.some(tool => tool.name === 'update_plan')) {
+	if (!runtime && turn.mode === 'plan' && call && listed.some(tool => tool.name === 'update_plan')) {
 		own.push({
 			name: 'update_plan', description: PLAN_DESCRIPTION,
 			inputSchema: { type: 'object', properties: { markdown: { type: 'string', description: 'The whole plan, in Markdown.' } }, required: ['markdown'] },
@@ -363,7 +369,8 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	let proc: AgentProcess | undefined;
 	// One at a time, in order: a step done waits for its thought before its calls are told or run.
 	let queue: Promise<void> = Promise.resolve();
-	const host = createBreezellToolHost(controls, {
+	const host = createBreezellToolHost(catalog ? { ...controls, breezellTools: catalog.declarations } : controls, {
+		nativeRuntime: !!runtime,
 		own,
 		toolPathOf: files?.toolPathOf,
 		callIdOf: agyCallIdOf,
@@ -401,13 +408,19 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 		const allowed = await Promise.resolve(reply.approve({ toolId, name: call.name, kind: 'other', input: call.input, view })).then(ok => ok, () => false);
 		return allowed && !token.isCancellationRequested ? { decision: 'auto_approve' } : { decision: 'deny', reason: NOT_ALLOWED };
 	};
+	let gate: RuntimeGate | undefined;
+	let released = !runtime;
 	const answer: McpAnswer = async rpc => {
+		if (runtime && (!gate?.allows(rpc.method) || rpc.method === AGY_HOOK_METHOD || (rpc.method === 'tools/call' && (turn.compact || !released || token.isCancellationRequested)))) {
+			return noTurnAnswer(rpc);
+		}
 		inFlight++;
 		try {
 			// MCP arrives apart from the stream: finish its preceding thoughts before a question or approval opens.
 			// Wait only for events already queued; the user's answer must not block later stream events or discovery.
 			if (rpc.method === 'tools/call' || rpc.method === AGY_HOOK_METHOD) {
 				await queue;
+				if (runtime && (token.isCancellationRequested || !released || !root || !gate?.acceptCall(agyCallIdOf(rpc.params)))) return noTurnAnswer(rpc);
 			}
 			return rpc.method === AGY_HOOK_METHOD ? { jsonrpc: '2.0', id: rpc.id ?? null, result: await decide(rpc.params) } : await host.answer(rpc);
 		} finally {
@@ -419,7 +432,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	// Its own MCP servers (not Breezell's): Breezell never sees their calls, so they run only while the user auto-approves
 	// MCP tools, and agy refuses them otherwise. Its model is told they are off when its session starts, and told again
 	// when that changed since it was last told (a session told nothing had them as on).
-	const ownMcp = turn.autoApprove?.mcp === true;
+	const ownMcp = !runtime && turn.autoApprove?.mcp === true;
 	const trusted: string[] = [];
 	if (turn.cwd) {
 		trusted.push(pathFor(turn.cwd));
@@ -437,6 +450,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	const compactLogName = turn.compact ? `compact-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log` : undefined;
 	const compactLog = compactLogName ? { local: path.join(run.folders.tools.local, compactLogName), agent: joinFor(run.folders.tools.agent)(run.folders.tools.agent, compactLogName) } : undefined;
 	const settings = agySettings(run.folders, attachedOutside(turn, pathFor).map(a => a.folder ? `${a.path.replace(/[\\/]+$/, '')}/` : a.path), { ownMcp, granted, trusted });
+	if (runtime) settings.permissions = { allow: ['mcp(breezell/*)'], deny: ['read_file(*)', 'command(*)', 'write_file(*)'] };
 	const args = agyTurnArgs(turn, run, settings, compactLog ? { logFile: compactLog.agent } : undefined);
 	const eager = Object.fromEntries(host.names.filter(name => host.eager.has(name) || own.some(tool => tool.name === name)).map(name => [name, { eager: true }]));
 	// Breezell's own tool names (excluding user MCP tools bridged through Breezell), for separating tools vs MCP in TokenBreakdown.
@@ -444,9 +458,11 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	// Its program kept between this conversation's turns: the kept one, when it was started just so (its session aside).
 	const keep = controls?.keepAlive?.pool.enabled ? controls.keepAlive : undefined;
 	// A kept program started with other variables of Breezell's (Turn.env) is not this turn's.
-	const key = JSON.stringify({ args: withoutArg(args, '--conversation'), cwd: turn.cwd ?? '', tools: host.listTools(), eager, ...(turn.env ? { env: turn.env } : {}) });
+	const key = JSON.stringify({ args: withoutArg(args, '--conversation'), cwd: turn.cwd ?? '', tools: host.listTools(), eager, ...(runtime ? { systemPrompt: runtime.systemPrompt, launch: run.runtime } : {}), ...(turn.env ? { env: turn.env } : {}) });
 	const taken = keep ? await keep.pool.take(keep.conversation, key, turn.session, turn.session ? keep.recordOf?.(turn.session) : undefined) : undefined;
+	if (runtime && taken?.busy) return { error: 'Gemini is still finishing the previous turn.' };
 	const started = !taken?.kept;
+	gate = (taken?.kept?.extra as AgyKept | undefined)?.gate;
 	// Breezell's MCP server for it, for as long as its program runs (agy connects to it once): answered by the turn under
 	// way. A call between turns has no turn to answer it.
 	const route: AgyRoute = taken?.kept ? (taken.kept.extra as AgyKept).route : { answer: undefined };
@@ -459,21 +475,30 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 		// What it is given when it starts: its MCP server in the conversation's own folder (an empty one when it is offered
 		// nothing, so an old address is never left there).
 		if (started) {
-			served = !turn.compact && (host.names.length || run.hook) ? await run.serve(rpc => route.answer ? route.answer(rpc) : route.idle?.(rpc) ?? Promise.resolve(noTurnAnswer(rpc))) : undefined;
-			const agents = path.join(run.folders.tools.local, '.agents');
-			await fs.promises.mkdir(agents, { recursive: true });
-			await fs.promises.writeFile(path.join(agents, 'mcp_config.json'), JSON.stringify({ mcpServers: served && host.names.length ? { [BREEZELL_MCP_SERVER]: { ...served.entry, timeoutSeconds: -1, tools: eager } } : {} }, null, 1), 'utf8');
-			// Its own MCP calls asked about at each call (approvals.ts); a hook an earlier program left goes when there is none.
-			const hook = turn.compact ? undefined : run.hook;
-			hooked = await writeAgyHook(agents, served?.endpoint && hook ? { endpoint: served.endpoint, command: address => hook.command(address) } : undefined);
-			if (run.answerAgent) {
-				const agents = path.join(run.folders.tools.local, '.agents', 'agents');
+			served = (!turn.compact || runtime) && (host.names.length || run.hook) ? await run.serve(rpc => route.answer ? route.answer(rpc) : route.idle?.(rpc) ?? Promise.resolve(noTurnAnswer(rpc))) : undefined;
+			if (runtime) {
+				if (!served?.endpoint) throw new Error(RUNTIME_FAILURE);
+				gate = new RuntimeGate(run.folders.tools.local, run.runtime!, served.endpoint, host.names, runtime.systemPrompt, turn.session);
+			} else {
+				const agents = path.join(run.folders.tools.local, '.agents');
 				await fs.promises.mkdir(agents, { recursive: true });
-				await fs.promises.writeFile(path.join(agents, `${AGY_ANSWER_AGENT}.md`), AGY_ANSWER_AGENT_FILE, 'utf8');
+				await fs.promises.writeFile(path.join(agents, 'mcp_config.json'), JSON.stringify({ mcpServers: served && host.names.length ? { [BREEZELL_MCP_SERVER]: { ...served.entry, timeoutSeconds: -1, tools: eager } } : {} }, null, 1), 'utf8');
+				// Its own MCP calls asked about at each call (approvals.ts); a hook an earlier program left goes when there is none.
+				const hook = turn.compact ? undefined : run.hook;
+				hooked = await writeAgyHook(agents, served?.endpoint && hook ? { endpoint: served.endpoint, command: address => hook.command(address) } : undefined);
+				if (run.answerAgent) {
+					const agents = path.join(run.folders.tools.local, '.agents', 'agents');
+					await fs.promises.mkdir(agents, { recursive: true });
+					await fs.promises.writeFile(path.join(agents, `${AGY_ANSWER_AGENT}.md`), AGY_ANSWER_AGENT_FILE, 'utf8');
+				}
 			}
+		} else if (runtime) {
+			if (!gate?.ready) throw new Error(RUNTIME_FAILURE);
+			gate.verifyFiles();
 		}
-		// Attachments saved where it may read them.
-		const media = turn.continuing ? [] : turn.attachments.filter(a => a.data);
+		// Managed Gemini reads turn-scoped references via Breezell. Never spill
+		// its media to a path agy cannot open, even with a mismatched host.
+		const media = runtime || turn.continuing ? [] : turn.attachments.filter(a => a.data);
 		if (media.length) {
 			await fs.promises.mkdir(run.folders.attachments.local, { recursive: true });
 		}
@@ -484,19 +509,24 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 		}
 	} catch (error) {
 		route.answer = undefined;
+		if (started) gate?.dispose();
 		if (taken?.kept) {
 			await keep!.pool.retire(keep!.conversation, taken.kept, 'its turn could not be set up');
 		}
 		served?.dispose();
+		if (runtime) return { error: RUNTIME_FAILURE };
 		throw error;
 	}
 	const toldOwnMcp = turn.session ? run.ownMcpTold?.get(turn.session) ?? true : undefined;
 	// Told on or off only when its calls are not asked about at each call (no hook): that is what decides them then.
-	const mcpNotice = !hooked && turn.session && !turn.compact && run.ownMcpTold && toldOwnMcp !== ownMcp ? ownMcp ? OWN_MCP_ON_NOTE : OWN_MCP_OFF_NOTE : undefined;
+	const mcpNotice = !runtime && !hooked && turn.session && !turn.compact && run.ownMcpTold && toldOwnMcp !== ownMcp ? ownMcp ? OWN_MCP_ON_NOTE : OWN_MCP_OFF_NOTE : undefined;
 	const noticed: Turn = mcpNotice ? { ...turn, notices: [...turn.notices ?? [], mcpNotice] } : turn;
 	// Pictures and PDFs as files it opens; everything else as every agent gets it. Manual compress sends `/compact` alone.
 	const given: Turn = saved.length ? { ...noticed, attachments: [...turn.attachments.filter(a => !a.data), ...saved] } : noticed;
-	const content = turn.compact ? '/compact' : promptOf(given, pathFor, { media: false, newSession: run.answerAgent ? undefined : agySessionNote(turn, pathFor, run.folders.tools.agent, { ownMcp, asked: hooked }), modeNotes: { plan: PLAN_NOTE }, pluginModeTold: controls?.pluginModeTold });
+	const content = turn.compact ? '/compact' : runtime ? [
+		promptOf({ ...given, mode: undefined, rules: undefined, pluginMode: undefined }, pathFor, { media: false }),
+		...(runtime.context && !turn.continuing ? [runtime.context] : []),
+	].join('\n\n') : promptOf(given, pathFor, { media: false, newSession: run.answerAgent ? undefined : agySessionNote(turn, pathFor, run.folders.tools.agent, { ownMcp, asked: hooked }), modeNotes: { plan: PLAN_NOTE }, pluginModeTold: controls?.pluginModeTold });
 
 	// Its model's thoughts: Breezell's "Thinking" from each request of the lead's on (agy tells nothing meanwhile), their
 	// text from its transcript once each step is done. A Breezell that has no "Thinking" told after gets none of this.
@@ -688,14 +718,19 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			// With Breezell's variables (Turn.env), which what it starts (its hooks, its own MCP servers) inherits.
 			agent = new AgentChild(target.start(args, turn.cwd, turn.env));
 		} catch (error) {
+			gate?.dispose();
 			route.answer = undefined;
 			served?.dispose();
 			throw error;
 		}
 		const ownServer = served;
-		agent.onExit(() => ownServer?.dispose());
+		agent.onExit(() => {
+			ownServer?.dispose();
+			// An active listener drains the final result before releasing the gate.
+			if (!route.answer) gate?.dispose();
+		});
 		if (keep && !taken?.busy && !turn.compact) {
-			const extra: AgyKept = { route, hooked };
+			const extra: AgyKept = { route, hooked, gate };
 			const candidate: KeptProcess = { agent, key, session: undefined, isWork: agyIsWork, extra };
 			kept = keep.pool.adopt(keep.conversation, candidate) ? candidate : undefined;
 		}
@@ -721,7 +756,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			}
 			const window = meta?.maxContextTokens ?? agyContextWindows.get(modelKey);
 			const parts = agyContextPartsOf(meta, tokens, BREEZELL_MCP_SERVER, ownTools);
-			return { tokens, ...(window ? { window } : {}), ...(parts ? { parts, rulesInConversation: true } : {}) };
+			return { tokens, ...(window ? { window } : {}), ...(parts ? { parts, ...(!runtime ? { rulesInConversation: true } : {}) } : {}) };
 		};
 		if (turn.compact) {
 			reply.compaction?.({ phase: 'started', trigger: 'manual' });
@@ -920,6 +955,8 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			}
 			const info = (s.tool_info && typeof s.tool_info === 'object' ? s.tool_info : {}) as { name?: unknown; parameters?: unknown; output?: unknown; error?: { message?: unknown } };
 			const { name, input, mcp } = agyCallOf(typeof s.tool_name === 'string' ? s.tool_name : typeof info.name === 'string' ? info.name : 'tool', info.parameters && typeof info.parameters === 'object' ? info.parameters as Record<string, unknown> : undefined);
+			// Breezell renders these calls directly, including its own approval and result cards.
+			if (runtime && name.startsWith('mcp_breezell_')) return;
 			if (OWN_TOOLS_OFF.has(name) || UNSHOWN_TOOLS.has(name)) {
 				return;
 			}
@@ -957,6 +994,19 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			}
 		};
 		const result = (r: Record<string, unknown>) => {
+			if (gate) {
+				if (gotResult) return;
+				try {
+					gate.record(r);
+				} catch {
+					error = RUNTIME_ENDED;
+					gotResult = true;
+					released = false;
+					running.endInput();
+					return;
+				}
+			}
+			released = false;
 			gotResult = true;
 			if (typeof r.conversation_id === 'string' && r.conversation_id) {
 				session = r.conversation_id;
@@ -990,7 +1040,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			session = root;
 			reply.session(root);
 			// What its session was told of its own MCP servers: kept only when it changed (each write is the plugin's whole state).
-			if (!turn.compact && run.ownMcpTold && run.ownMcpTold.get(root) !== ownMcp) {
+			if (!runtime && !turn.compact && run.ownMcpTold && run.ownMcpTold.get(root) !== ownMcp) {
 				run.ownMcpTold.set(root, ownMcp);
 			}
 			// Open agy's SQLite record when reading live thoughts or gen_metadata context breakdown.
@@ -1011,7 +1061,15 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			}
 		};
 		let readingLive = false;
+		const failStartup = () => {
+			if (settled || released) return;
+			error = RUNTIME_FAILURE;
+			route.answer = undefined;
+			running.stop('stop');
+		};
+		const guardTimer = started && gate ? setTimeout(failStartup, 45_000) : undefined;
 		const finish = () => {
+			clearTimeout(guardTimer);
 			running.dispose();
 			if (liveTimer) {
 				clearInterval(liveTimer);
@@ -1026,6 +1084,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 				}
 			}
 			route.answer = undefined;
+			if (!keeping || agent.exited) gate?.dispose();
 			// A kept program's MCP server stays with it; a program of the turn's own goes with the turn.
 			if (!kept) {
 				served?.dispose();
@@ -1075,6 +1134,30 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			message: message => {
 				running.heard();
 				queue = queue.then(async () => {
+					if (gate && (gotResult || running.stopAsked || token.isCancellationRequested)) return;
+					if (gate && !released) {
+						if (error || token.isCancellationRequested || running.stopAsked) return;
+						if (message.event === 'init' && typeof message.conversation_id === 'string') {
+							gate.start(message.conversation_id, (message.init as { agent?: string } | undefined)?.agent);
+							running.write({ event: 'user', message: { content: RUNTIME_PROBE } });
+						} else if (message.event === 'step_update') {
+							gate.observe(message.step_update as Record<string, unknown>);
+						} else if (message.event === 'result') {
+							const id = gate.confirm(message.result as Record<string, unknown>);
+							clearTimeout(guardTimer);
+							await begin(id);
+							if (compactLog) await waitForCompactReady(compactLog.local, run.compactWaitMs ?? AGY_COMPACT_READY_MS, token);
+							if (!token.isCancellationRequested && agent.alive && !running.stopAsked) {
+								gate.verifyFiles();
+								released = true;
+								running.write(request);
+							}
+						} else {
+							throw new Error(RUNTIME_FAILURE);
+						}
+						return;
+					}
+					if (gate && (message.event === 'init' || (message.event === 'step_update' && (message.step_update as { conversation_id?: string })?.conversation_id !== root))) throw new Error(RUNTIME_ENDED);
 					if (message.event === 'init' && typeof message.conversation_id === 'string' && message.conversation_id) {
 						if (message.conversation_id !== root) {
 							await begin(message.conversation_id);
@@ -1096,7 +1179,15 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 							await rest();
 						}
 					}
-				}).catch(() => undefined);
+				}).catch(() => {
+					if (!gate || gotResult) return;
+					if (!released) failStartup();
+					else {
+						error = RUNTIME_ENDED;
+						route.answer = undefined;
+						running.stop('stop');
+					}
+				});
 			},
 			error: err => {
 				if (settled) {
@@ -1120,6 +1211,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 					agent.unlisten(listener);
 					await endSubagents(!token.isCancellationRequested && !running.stalled && !error && (gotResult || code === 0));
 					finish();
+					if (gate && !gotResult && !token.isCancellationRequested) error ??= released ? RUNTIME_ENDED : RUNTIME_FAILURE;
 					if (!gotResult && !token.isCancellationRequested && !running.stalled && code !== 0) {
 						error = error ?? running.exitError('Antigravity CLI', code);
 						apiError = apiError ?? agyApiErrorOf(running.lastErrorLine());
@@ -1134,16 +1226,23 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			},
 		};
 		agent.listen(listener);
-		const message = { event: 'user', message: { content } };
-		const compactMessage = message;
+		const request = { event: 'user', message: { content } };
+		const compactMessage = request;
 		if (turn.compact) {
 			// agy emits `init` before reading stdin when resuming a conversation; wait for `init` + Mendel readiness
 			// before sending `/compact` so agy expands it as its system slash command rather than literal text.
 		} else if (started) {
-			running.write(message);
+			if (!gate) running.write(request);
 		} else {
 			// A kept program says nothing of its conversation at its later turns: its start is set here, before the message.
-			queue = queue.then(() => begin(kept!.session ?? turn.session!)).catch(() => undefined).then(() => running.write(message));
+			queue = queue.then(async () => {
+				await begin(kept!.session ?? turn.session!);
+				if (!token.isCancellationRequested && !running.stopAsked && agent.alive) {
+					gate?.verifyFiles();
+					released = true;
+					running.write(request);
+				}
+			}).catch(() => { if (gate) failStartup(); });
 		}
 	});
 }

@@ -104,6 +104,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	/** Conversations told, this run, that Entanglement does not apply to the agent. */
 	private readonly entanglementTold = new Set<string>();
 	private running: Promise<void> | undefined;
+	private checking?: AbortController;
 	/** A check asked for while one runs: one more runs after it, as loud as the loudest asked. */
 	private queued: CheckAsked | undefined;
 	protected lastCheckAt = 0;
@@ -111,6 +112,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	/** Its usage limits as its own usage command printed them (fetchLimits): shown with the agent they were read of. */
 	protected limits: UsageLine[] | undefined;
 	private limitsAt = 0;
+	private limitsRead?: { check: C; result: Promise<UsageLine[] | undefined> };
 	protected lastTargetKey: string | undefined;
 	/** The agent that answers turns: the one the last check found signed in. */
 	protected target: Target | undefined;
@@ -154,10 +156,16 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	/** Its config folder on this computer, for an install found here (its sessions, its records). */
 	protected abstract nativeConfigDir(): string | undefined;
 	/** Asks the agent found: whether it is signed in, and to what. `version`: known already (its program unchanged). */
-	protected abstract inspect(target: Target, known: { readonly version?: string }): Promise<C>;
+	protected abstract inspect(target: Target, known: { readonly version?: string }, signal: AbortSignal): Promise<C>;
+	/** A connection that requires state local to this window cannot take or publish a shared sign-in. */
+	protected get shareSignIn(): boolean { return true; }
+	/** An option changed while a check was running. Discard the old result even if the CLI finishes late. */
+	protected invalidateCheck(): void { this.checking?.abort(); }
 	/** What a check says when the agent is nowhere to be found. */
 	protected abstract notInstalled(): C;
 	protected abstract isSignedIn(check: C): boolean;
+	/** A live CLI with a connection error does not need to be located and tested again in the same check. */
+	protected shouldRelocate(check: C): boolean { return !this.isSignedIn(check); }
 	/** What tells one install of the agent from another, for its models (its version, and what it said of them). */
 	protected abstract modelsKey(check: C): string;
 	/** Its models for Breezell's picker. */
@@ -173,7 +181,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	/** After its models were offered. */
 	protected afterModels(_loud: boolean): void { }
 	/** Its usage limits, through its own usage command (no model request); undefined: it has none, or could not tell. */
-	protected fetchLimits(_target: Target, _check: C): Promise<UsageLine[] | undefined> {
+	protected fetchLimits(_target: Target, _check: C, _signal?: AbortSignal): Promise<UsageLine[] | undefined> {
 		return Promise.resolve(undefined);
 	}
 	/** The turn's controls of the agent's own, besides Breezell's tools. */
@@ -231,6 +239,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 				}
 			}
 			if (e.affectsConfiguration(`${SECTION}.${this.enabledKey}`)) {
+				this.invalidateCheck();
 				if (this.enabled()) {
 					void this.check(true);
 				} else {
@@ -291,7 +300,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	}
 
 	private async runChecks(first: CheckAsked): Promise<void> {
-		for (let next: CheckAsked | undefined = first; next && !this.disposed; next = this.takeQueued()) {
+		for (let next: CheckAsked | undefined = first; next && !this.disposed && this.enabled(); next = this.takeQueued()) {
 			this.lastCheckAt = this.now();
 			if (next.loud) {
 				this.report({ connected: false, busy: true });
@@ -299,10 +308,19 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 			const wslWindow = wslWindowOf(vscode.env.remoteName, vscode.workspace.workspaceFolders);
 			const window = wslWindow ? `wsl:${wslWindow.distro ?? ''}` : 'local';
 			// Another window's check of moments ago, unless everything is to be asked; else this window's own.
-			const { check, target, stamp } = (next.loud && !next.start ? undefined : this.takeShared(window)) ?? await this.detect(wslWindow, window, next.loud);
+			const shared = this.shareSignIn && (!next.loud || next.start) ? this.takeShared(window) : undefined;
+			const controller = this.checking = new AbortController();
+			const found = shared ?? await this.detect(wslWindow, window, next.loud, controller.signal);
+			if (controller.signal.aborted) {
+				continue;
+			}
+			const { check, target, stamp } = found;
 			// Turned off while it ran: what was found is not to be shown.
 			if (this.disposed || !this.enabled()) {
 				return;
+			}
+			if (!shared && this.shareSignIn) {
+				this.publish(window, found);
 			}
 			const key = target ? installKey(target) : undefined;
 			const signedIn = this.isSignedIn(check);
@@ -310,8 +328,10 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 				this.limits = undefined;
 				this.forgetTarget();
 				// Programs of another install (or of one no longer signed in) are not gone on with.
-				void this.kept.closeAll(signedIn ? 'another install' : 'not signed in');
-				void this.handedOver.closeAll(signedIn ? 'another install' : 'not signed in');
+				if (signedIn) {
+					void this.kept.closeAll('another install');
+					void this.handedOver.closeAll('another install');
+				}
 			}
 			this.lastTargetKey = key;
 			this.lastCheck = check;
@@ -325,7 +345,9 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 			} else {
 				this.dropAgent();
 			}
-			await this.refreshLimits(check, target, next.loud && !next.start);
+			if (!controller.signal.aborted) {
+				await this.refreshLimits(check, target, next.loud && !next.start);
+			}
 		}
 	}
 
@@ -333,20 +355,20 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	 * The agent, asked. A quiet check takes the program found before while it was signed in (its version too, its file
 	 * unchanged); should that one say anything else now, it is looked for again, as a loud check does.
 	 */
-	private async detect(wslWindow: { distro?: string } | undefined, window: string, loud: boolean): Promise<Found<C>> {
+	private async detect(wslWindow: { distro?: string } | undefined, window: string, loud: boolean, signal: AbortSignal): Promise<Found<C>> {
 		const before = !loud && this.located?.window === window && this.located.signedIn ? this.located : undefined;
 		if (before) {
 			const stamp = await this.stampOf(before.target);
-			const check = await this.inspect(before.target, stamp !== undefined && stamp === before.stamp && before.version ? { version: before.version } : {});
-			if (this.isSignedIn(check)) {
-				this.publish(window, { check, target: before.target, stamp });
+			const check = await this.inspect(before.target, stamp !== undefined && stamp === before.stamp && before.version ? { version: before.version } : {}, signal);
+			if (signal.aborted || !this.shouldRelocate(check)) {
 				return { check, target: before.target, stamp };
 			}
 		}
-		const target = await locateProgram(this.program, { env: this.deps.env, platform: this.deps.platform, home: this.deps.home, run: this.deps.run, isFile: this.deps.isFile, listDir: this.deps.listDir, start: this.deps.start, wslWindow }, this.nativeConfigDir());
-		const found: Found<C> = target ? { check: await this.inspect(target, {}), target, stamp: await this.stampOf(target) } : { check: this.notInstalled() };
-		this.publish(window, found);
-		return found;
+		const target = await locateProgram(this.program, { env: this.deps.env, platform: this.deps.platform, home: this.deps.home, run: this.deps.run, isFile: this.deps.isFile, listDir: this.deps.listDir, start: this.deps.start, wslWindow, signal }, this.nativeConfigDir());
+		if (!target || signal.aborted) {
+			return { check: this.notInstalled() };
+		}
+		return { check: await this.inspect(target, {}, signal), target, stamp: await this.stampOf(target) };
 	}
 
 	/** The program file's stamp (cli.ts programStamp): at once for one on this computer, through \\wsl$ for one in WSL. */
@@ -410,8 +432,19 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 				return;
 			}
 		}
-		const limits = await this.fetchLimits(target, check);
-		if (this.disposed || !this.enabled() || this.lastCheck !== check) {
+		// Concurrent replies for the same sign-in share a read. A manual check always starts a new one.
+		if (!loud && this.limitsRead?.check === check) {
+			await this.limitsRead.result;
+			return;
+		}
+		const signal = this.checking?.signal;
+		const read = this.limitsRead = { check, result: this.fetchLimits(target, check, signal) };
+		const limits = await read.result.finally(() => {
+			if (this.limitsRead === read) {
+				this.limitsRead = undefined;
+			}
+		});
+		if (signal?.aborted || this.disposed || !this.enabled() || this.lastCheck !== check) {
 			return;
 		}
 		this.limitsAt = this.now();
@@ -464,12 +497,12 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		await Promise.resolve(agents.setModels(this.tile, models)).catch(error => console.warn(`[Agent Bridge] the models were not taken: ${error?.message ?? error}`));
 	}
 
-	protected dropAgent(): void {
+	protected dropAgent(finishTurns = false): void {
 		this.agent?.dispose();
 		this.agent = undefined;
 		this.modelsOf = undefined;
 		// No more turns: none of its programs is kept.
-		void this.kept.closeAll('the agent is not offered now');
+		void this.kept.closeAll('the agent is not offered now', finishTurns);
 		void this.handedOver.closeAll('the agent is not offered now');
 	}
 
@@ -487,9 +520,11 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		if (!cwd) {
 			throw new Error(this.texts().folderUnreachable.replace('{folder}', folder));
 		}
-		// Entanglement picked: the agent works as in Agent mode, which the conversation says once, before its reply.
+		// A title or another one-off answer can overlap a chat start. Its text goes straight
+		// to the caller, so the previous chat's mode must never add a notice to it.
+		const once = onceOf(turn as { conversationId: string; once?: unknown });
 		const start = this.lastTurnStart;
-		if (start?.mode === 'entanglement' && this.now() - start.at < ENTANGLEMENT_NOTE_WINDOW_MS && turn.text && !turn.continuing && !this.entanglementTold.has(turn.conversationId)) {
+		if (!once && !turn.compact && !turn.breezellRuntime && start?.mode === 'entanglement' && this.now() - start.at < ENTANGLEMENT_NOTE_WINDOW_MS && turn.text && !turn.continuing && !this.entanglementTold.has(turn.conversationId)) {
 			this.entanglementTold.add(turn.conversationId);
 			reply.text(`> ${this.texts().entanglementNote}\n\n`);
 		}
@@ -507,7 +542,6 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		};
 		// Breezell's own tools its agent may call (its memory lookup, its terminal, its edits…), offered in this turn.
 		// A request of Breezell's own is answered with none of them, and no program is kept for it.
-		const once = onceOf(turn as { conversationId: string; once?: unknown });
 		const breezellTools = !once && typeof reply.breezellTools === 'function' && typeof reply.callBreezellTool === 'function'
 			? await Promise.resolve(reply.breezellTools()).then(tools => tools, () => [])
 			: [];
@@ -530,7 +564,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		};
 		this.turns.set(turn.conversationId, controls);
 		try {
-			const result = await this.runOn(target, { model: turn.model, text: turn.text, attachments: turn.attachments, cwd, session: turn.session, history: turn.history, effort: turn.effort, addDirs, memories: turn.memories, continuing: turn.continuing, notices: turn.notices, rules: turn.rules, mode: turn.mode, ...(pluginMode ? { pluginMode } : {}), ...(turn.compact ? { compact: true } : {}), ...(turn.autoApprove ? { autoApprove: { mcp: turn.autoApprove.mcp === true } } : {}), ...(turn.teammate === true ? { teammate: true } : {}), ...(turn.keepSubagentsOnStop === true ? { keepSubagentsOnStop: true } : {}), ...(once ? { once } : {}), ...(env ? { env } : {}) }, reply, token,
+			const result = await this.runOn(target, { model: turn.model, ...(turn.breezellRuntime ? { breezellRuntime: turn.breezellRuntime } : {}), text: turn.text, attachments: turn.attachments, cwd, session: turn.session, history: turn.history, effort: turn.effort, addDirs, memories: turn.memories, continuing: turn.continuing, notices: turn.notices, rules: turn.rules, mode: turn.mode, ...(pluginMode ? { pluginMode } : {}), ...(turn.compact ? { compact: true } : {}), ...(turn.autoApprove ? { autoApprove: { mcp: turn.autoApprove.mcp === true } } : {}), ...(turn.teammate === true ? { teammate: true } : {}), ...(turn.keepSubagentsOnStop === true ? { keepSubagentsOnStop: true } : {}), ...(once ? { once } : {}), ...(env ? { env } : {}) }, reply, token,
 				path => target.where === 'wsl' ? wslPathOf(path) : path, files, controls, turn.conversationId);
 			// The session heard the mode with this message (a turn that failed is told it again with the next one)
 			const session = result.session ?? turn.session;
@@ -543,6 +577,10 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 			// What it wrote stays, an error shows after it, and the session goes on next time either way.
 			if (this.turns.get(turn.conversationId) === controls) {
 				this.turns.delete(turn.conversationId);
+			}
+			// A long foreground session may never trigger a focus check. Reuse the shared quota cache without delaying the reply.
+			if (!once && !turn.teammate && !turn.compact && !this.disposed && !this.running && this.target === target && this.lastCheck && this.now() - this.limitsAt >= LIMITS_REFRESH_MS) {
+				void this.refreshLimits(this.lastCheck, target, false).catch(() => { /* Keep the last successful read. */ });
 			}
 		}
 	}
@@ -602,6 +640,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 
 	dispose(): void {
 		this.disposed = true;
+		this.invalidateCheck();
 		this.dropAgent();
 		this.kept.dispose();
 		void this.handedOver.closeAll('the plugin goes');
