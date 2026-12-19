@@ -6,7 +6,7 @@
 	"command.sync": "同步 Claude Code 对话",
 	"config.deleteSessions": "在 Breezell 删除对话时，一并删除 Claude Code 中的对话。关闭时只删除 Breezell 这边。",
 	"config.ownMcpServers": "Claude Code 自己的 MCP 服务器（它的配置、它的插件、你在 claude.ai 的连接器）会和你在 Breezell 配置的 MCP 服务器一起提供。关闭：只用 Breezell 的。",
-	"config.subagentsFollowModel": "开启时，Claude Code 开的每个子代理都使用对话选的模型和思考强度。关闭时，由 Claude Code 自己为子代理选模型。",
+
 	"command.recheckAntigravity": "重新检查 Antigravity CLI",
 	"config.antigravityEnabled": "连接这台电脑上安装的 Antigravity CLI（agy）。请在 Box › 模型 › 账号登录 中开启，并同意开启时显示的内容。",
 	"config.antigravityBreezellRuntime": "搭配 agy 1.5.31 以上版本和支持此功能的 Breezell，在 Gemini 对话中使用 Breezell 的提示词、技能、工具和审批。旧版维持原有桥接方式。切换时会将对话历史带入新的 agy 会话。",

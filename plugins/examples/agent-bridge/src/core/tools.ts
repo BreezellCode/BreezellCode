@@ -4,11 +4,17 @@
  * agent; how the messages travel is the agent's: Claude Code's stdio control channel (its mcp_message requests),
  * Antigravity CLI's own MCP connection to this plugin (mcpHttp.ts).
  */
+import { randomUUID } from 'node:crypto';
 import type { BreezellTool, BreezellToolResult, TurnControls } from './turn';
 import type { ToolView } from './views';
 
 /** The MCP server this plugin hosts for an agent in a turn (its tools are Breezell's). */
 export const BREEZELL_MCP_SERVER = 'breezell';
+
+/** These editor tools already have a live row, a model card and a result in Breezell. */
+const SUBAGENT_TOOLS = new Set(['spawn_subagent', 'message_subagent', 'read_subagent', 'close_subagent']);
+export const isEditorSubagentCall = (name: string, prefix = ''): boolean =>
+	name.startsWith(prefix) && SUBAGENT_TOOLS.has(name.slice(prefix.length));
 
 /** What an agent is told of Breezell's tools (a description of each; their parameters come from Breezell). */
 export const BREEZELL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
@@ -314,8 +320,16 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 		...(ran.isError ? { isError: true } : {}),
 	});
 	const failed = (error: unknown) => ({ text: String((error as Error)?.message ?? error), isError: true });
-	const call = async (name: string, input: Record<string, unknown>, params: Rpc['params']): Promise<unknown> => {
-		const callId = options.callIdOf(params);
+	// Older CLI builds omit the tool id. Repeated JSON-RPC ids in this turn
+	// must still reach the editor with the same id; a new turn gets a fresh map.
+	const legacyIds = new Map<string | number, string>();
+	const call = async (name: string, input: Record<string, unknown>, params: Rpc['params'], rpcId: unknown): Promise<unknown> => {
+		let callId = options.callIdOf(params);
+		if (!callId && !options.nativeRuntime && SUBAGENT_TOOLS.has(name)) {
+			if (typeof rpcId !== 'string' && typeof rpcId !== 'number') return result({ text: 'Missing subagent request id.', isError: true });
+			callId = legacyIds.get(rpcId) ?? randomUUID();
+			legacyIds.set(rpcId, callId);
+		}
 		const ownTool = own.find(tool => tool.name === name);
 		if (ownTool) {
 			return result(await Promise.resolve(ownTool.run(input, callId)).then(r => r, failed));
@@ -372,7 +386,7 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 				case 'tools/call': {
 					const name = typeof rpc.params?.name === 'string' ? rpc.params.name : '';
 					const input = rpc.params?.arguments && typeof rpc.params.arguments === 'object' ? rpc.params.arguments as Record<string, unknown> : {};
-					return reply(await call(name, input, rpc.params));
+					return reply(await call(name, input, rpc.params, rpc.id));
 				}
 				default:
 					// A notification is answered with an empty result; a request it does not know, with an error.

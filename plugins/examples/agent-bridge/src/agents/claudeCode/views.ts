@@ -23,7 +23,8 @@ export const BREEZELL_SCRIPT_TOOL = 'mcp__breezell__run_script';
 export const UNSHOWN_TOOLS: ReadonlySet<string> = new Set(['ToolSearch']);
 
 /** Claude Code's tool that starts a subagent (called Task before 2.1). */
-export const isSubagentTool = (name: string): boolean => name === 'Agent' || name === 'Task';
+export const NATIVE_SUBAGENT_TOOLS: readonly string[] = ['Agent', 'Task'];
+export const isSubagentTool = (name: string): boolean => NATIVE_SUBAGENT_TOOLS.includes(name);
 
 const todosOf = (value: unknown): ToolView | undefined => {
 	const items = (Array.isArray(value) ? value : []).slice(0, VIEW_LIMITS.todos).flatMap(item => {

@@ -3,7 +3,7 @@
 	"publisher": "breezell",
 	"displayName": "%displayName%",
 	"description": "%description%",
-	"version": "1.2.13",
+	"version": "1.2.14",
 	"license": "MIT",
 	"author": {
 		"name": "DreamfallSerena"
@@ -41,7 +41,7 @@
 			"chat.events"
 		],
 		"source": "open",
-		"breezellVersions": [">=1.4.65"]
+		"breezellVersions": [">=1.4.764"]
 	},
 	"contributes": {
 		"breezell": {
@@ -155,19 +155,6 @@
 								"descriptionL10n": {
 									"zh-TW": "你在 Breezell 設定的 MCP 伺服器一律會提供給 Claude Code，由 Breezell 執行。開啟：Claude Code 自己的 MCP 伺服器（它的設定、它的外掛、你在 claude.ai 的連接器）也一併提供。關閉：只用 Breezell 的。",
 									"zh-CN": "你在 Breezell 配置的 MCP 服务器一律会提供给 Claude Code，由 Breezell 执行。开启：Claude Code 自己的 MCP 服务器（它的配置、它的插件、你在 claude.ai 的连接器）也一并提供。关闭：只用 Breezell 的。"
-								}
-							},
-							{
-								"setting": "agentBridge.claudeCode.subagentsFollowModel",
-								"title": "Subagents use this conversation's model",
-								"l10n": {
-									"zh-TW": "子代理使用這個對話的模型",
-									"zh-CN": "子代理使用这个对话的模型"
-								},
-								"description": "On: every subagent Claude Code starts works on the model and the effort you picked for the conversation. Off: Claude Code picks a subagent's model itself (a cheaper one at times), which uses less of your plan.",
-								"descriptionL10n": {
-									"zh-TW": "開啟：Claude Code 開的每個子代理，都使用你為這個對話選的模型和思考強度。關閉：由 Claude Code 自己為子代理選模型（有時會用較便宜的模型），用掉的方案額度較少。",
-									"zh-CN": "开启：Claude Code 开的每个子代理，都使用你为这个对话选的模型和思考强度。关闭：由 Claude Code 自己为子代理选模型（有时会用较便宜的模型），用掉的方案额度较少。"
 								}
 							}
 						]
@@ -325,12 +312,6 @@
 					"default": true,
 					"scope": "application",
 					"description": "%config.ownMcpServers%"
-				},
-				"agentBridge.claudeCode.subagentsFollowModel": {
-					"type": "boolean",
-					"default": true,
-					"scope": "application",
-					"description": "%config.subagentsFollowModel%"
 				},
 				"agentBridge.antigravity.enabled": {
 					"type": "boolean",

@@ -32,6 +32,12 @@ export const AGY_HOOK_MATCHER = 'call_mcp_tool|mcp_([^b]|b[^r]|br[^e]|bre[^e]|br
 /** How long agy waits for the hook, in seconds: an approval waits for the user. A hook timed out lets agy refuse the call. */
 export const AGY_HOOK_TIMEOUT_S = 86_400;
 
+/** A fixed refusal, independent of the MCP approval endpoint. No user input reaches the shell. */
+export function agyDenyCommand(shell: 'cmd' | 'sh'): string {
+	const deny = JSON.stringify({ decision: 'deny', reason: 'Use the tools provided by Breezell.' });
+	return shell === 'cmd' ? 'echo ' + deny : "printf '%s' '" + deny + "'";
+}
+
 /** What the hook answers agy (its PreToolUse contract). */
 export type AgyHookDecision = { readonly decision: 'allow' | 'auto_approve' | 'deny'; readonly reason?: string };
 
@@ -54,19 +60,31 @@ export function agyHookCommand(o: { readonly shell: 'sh' | 'cmd'; readonly exec:
 }
 
 /**
- * Writes a program's hook into its customization folder (`agents`): the address it asks and its hooks.json. Without one
- * (`hook` none), what an earlier program left there goes, so that no hook asks an address that is gone. Whether it is there.
+ * Only the MCP approval hook needs an endpoint. Gemini's native delegation is
+ * denied even if that endpoint is absent or MCP auto-approval is on. The return
+ * value describes MCP approvals only, as before.
  */
-export async function writeAgyHook(agents: string, hook: { readonly endpoint: { readonly url: string; readonly token: string }; readonly command: (address: string) => string } | undefined): Promise<boolean> {
+export async function writeAgyHook(agents: string, hook: { readonly endpoint: { readonly url: string; readonly token: string }; readonly command: (address: string) => string } | undefined, blockDelegation?: 'cmd' | 'sh'): Promise<boolean> {
 	const hooks = path.join(agents, AGY_HOOKS_FILE);
 	const address = path.join(agents, AGY_HOOK_ADDRESS_FILE);
-	if (!hook) {
-		await Promise.all([hooks, address].map(file => fs.promises.rm(file, { force: true })));
-		return false;
+	if (hook) {
+		await fs.promises.writeFile(address, JSON.stringify({ url: hook.endpoint.url, token: hook.endpoint.token }), { encoding: 'utf8', mode: 0o600 });
+	} else {
+		await fs.promises.rm(address, { force: true });
 	}
-	await fs.promises.writeFile(address, JSON.stringify({ url: hook.endpoint.url, token: hook.endpoint.token }), { encoding: 'utf8', mode: 0o600 });
-	await fs.promises.writeFile(hooks, JSON.stringify(agyHooksOf(hook.command(address)), null, 1), 'utf8');
-	return true;
+	const groups = hook ? agyHooksOf(hook.command(address)) : {};
+	if (blockDelegation) {
+		groups['breezell-subagents'] = { PreToolUse: [{
+			matcher: '^invoke_subagent$',
+			hooks: [{ type: 'command', command: agyDenyCommand(blockDelegation), timeout: 3 }],
+		}] };
+	}
+	if (hook || blockDelegation) {
+		await fs.promises.writeFile(hooks, JSON.stringify(groups, null, 1), 'utf8');
+	} else {
+		await fs.promises.rm(hooks, { force: true });
+	}
+	return !!hook;
 }
 
 /** Parameters agy adds to its MCP calls for itself (a summary of the call…): not the tool's. */

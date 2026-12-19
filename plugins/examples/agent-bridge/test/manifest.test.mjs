@@ -160,3 +160,12 @@ test('Gemini automatic proxy is opt-in, application scoped and on the Antigravit
 		assert.equal(note, read(file)['config.antigravityAutoProxy']);
 	}
 });
+
+test('the editor is the only owner of subagent model selection', () => {
+	const setting = 'agentBridge.claudeCode.subagentsFollowModel';
+	assert.ok(!pkg.contributes.configuration.properties[setting]);
+	assert.ok(!JSON.stringify(tile).includes(setting));
+	for (const file of ['package.nls.json', 'i18n/package.nls.zh-cn.json', 'i18n/package.nls.zh-tw.json']) {
+		assert.ok(!Object.hasOwn(read(file), 'config.subagentsFollowModel'));
+	}
+});

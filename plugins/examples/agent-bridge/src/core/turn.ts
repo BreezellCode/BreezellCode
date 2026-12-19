@@ -151,8 +151,6 @@ export interface TurnControls {
 	breezellTools?: readonly BreezellTool[];
 	/** Claude Code's own MCP servers (its settings, its plugins, claude.ai's connectors) stay on beside Breezell's. Default: on. */
 	ownMcpServers?: boolean;
-	/** Its subagents work on the conversation's model and at its effort, whatever the agent would pick for them. Default: off. */
-	subagentsFollowModel?: boolean;
 	callBreezellTool?: (name: string, input: Record<string, unknown>, toolUseId?: string) => PromiseLike<BreezellToolResult>;
 	/**
 	 * What each session has used so far, per model, as Claude Code last said it: its totals are the whole session's,

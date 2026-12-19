@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { fakeChild } from './fake-child.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -664,6 +664,83 @@ const GRANT_TEXTS = { grantQuestion: 'Allow {tools}?', grantAllow: 'Allow', gran
 const hookCall = (stepIdx, toolCall) => ({ hookEventName: 'PreToolUse', conversationId: 'c1', rootConversationId: 'c1', stepIdx, cwd: '/proj', toolCall });
 const askHook = async (s, params) => (await s.served.answer({ jsonrpc: '2.0', id: 7, method: 'breezell/agyHook', params })).result;
 
+test('classic Gemini delegates via Breezell only, with no extra approval or duplicate tool event', async () => {
+	const names = ['spawn_subagent', 'read_subagent', 'message_subagent', 'close_subagent'];
+	const tools = names.map(name => ({ name, description: name, inputSchema: schema, loadAtStart: true }));
+	for (const hook of [false, true]) {
+		const s = setup({ hook, tools, turn: { autoApprove: { mcp: true }, ...(hook ? { session: 'c1' } : {}) } });
+		await startedOf(s);
+		try {
+			const groups = JSON.parse(readFileSync(join(s.folders.tools.local, '.agents', 'hooks.json'), 'utf8'));
+			assert.equal(!!groups['breezell-mcp-approval'], hook);
+			const [rule] = groups['breezell-subagents'].PreToolUse;
+			assert.equal(rule.matcher, '^invoke_subagent$');
+			assert.equal(JSON.parse(execSync(rule.hooks[0].command, { encoding: 'utf8' })).decision, 'deny');
+			assert.match(s.child.sent[0].message.content, /mcp_breezell_spawn_subagent/);
+			s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+			for (const [i, name] of names.entries()) {
+				assert.ok(s.config().mcpServers.breezell.tools[name].eager);
+				const args = { name: 'review', task: 'review the copy' };
+				const call = { step_index: i, step_type: 'tool', tool_name: 'mcp_breezell_' + name, tool_info: { parameters: args } };
+				step(s.child, { ...call, state: 'ACTIVE' });
+				const response = await s.served.answer({ jsonrpc: '2.0', id: i, method: 'tools/call', params: {
+					name, arguments: args, _meta: { 'antigravity.google/conversation_id': 'c1', progressToken: 'token:' + i },
+				} });
+				assert.equal(response.result.content[0].text, name + ' done');
+				step(s.child, { ...call, state: 'DONE' });
+			}
+			assert.deepEqual(s.ran.map(([name, , id]) => [name, id]), names.map((name, i) => [name, 'c1:' + i]));
+		} finally {
+			s.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: 'ok' } });
+			s.child.end(0);
+			await s.done;
+			rmSync(s.dir, { recursive: true, force: true });
+		}
+		assert.deepEqual(s.log.approvals, []);
+		assert.deepEqual(s.log.tools, []);
+	}
+});
+
+test('classic Gemini: a foreign step cannot delegate and old MCP requests without a step id keep a stable per-turn id', async () => {
+	const handles = [];
+	for (let turn = 0; turn < 2; turn++) {
+		const s = setup({ tools: [{ name: 'spawn_subagent', description: 'Delegate', inputSchema: schema }] });
+		await startedOf(s);
+		try {
+			s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+			const send = (id, meta) => s.served.answer({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'spawn_subagent', arguments: { task: 'review' }, _meta: meta } });
+			assert.ok((await send(1, { 'antigravity.google/conversation_id': 'foreign', progressToken: 'a:2' })).error);
+			for (const id of [2, 2, 3]) await send(id);
+			assert.equal(s.ran.length, 3);
+			const [first, retry, other] = s.ran.map(row => row[2]);
+			assert.ok(first);
+			assert.equal(first, retry);
+			assert.notEqual(first, other);
+			handles.push(first);
+		} finally {
+			s.child.say({ event: 'result', result: { status: 'SUCCESS' } });
+			s.child.end(0);
+			await s.done;
+			rmSync(s.dir, { recursive: true, force: true });
+		}
+	}
+	assert.notEqual(handles[0], handles[1]);
+});
+
+test('a Gemini member cannot delegate, other agy models keep their own agent', async () => {
+	for (const model of ['gemini-fixture', 'other-model']) {
+		const s = setup({ tools: [], hook: true, turn: { model, teammate: true } });
+		await startedOf(s);
+		const groups = JSON.parse(readFileSync(join(s.folders.tools.local, '.agents', 'hooks.json'), 'utf8'));
+		s.child.say({ event: 'result', result: { status: 'SUCCESS' } });
+		s.child.end(0);
+		await s.done;
+		rmSync(s.dir, { recursive: true, force: true });
+		assert.equal(!!groups['breezell-subagents'], model === 'gemini-fixture');
+		assert.doesNotMatch(s.child.sent[0].message.content, /mcp_breezell_spawn_subagent/);
+	}
+});
+
 test('agy\'s own MCP calls asked about at each call: its hook beside its MCP config, Breezell\'s approval deciding as the user\'s auto-approve is then; Breezell\'s own server\'s let be', async () => {
 	let allow = true;
 	const s = setup({ hook: true, approve: () => allow, turn: { autoApprove: { mcp: false } }, ownMcpTold: toldStore() });
@@ -715,7 +792,9 @@ test('a call agy refused for want of an approval and ended its turn on (no hook 
 	for (const [pick, silent] of [['Allow', false], ['No', false], ['Allow', true]]) {
 		const s = setup({ texts: GRANT_TEXTS, callTool: async () => ({ text: 'answered', answers: [{ question_id: 'agy_grant', selected: [pick] }] }) });
 		await startedOf(s);
-		assert.ok(!existsSync(join(s.folders.tools.local, '.agents', 'hooks.json')), 'no hook given: none written');
+		const hooks = JSON.parse(readFileSync(join(s.folders.tools.local, '.agents', 'hooks.json'), 'utf8'));
+		assert.deepEqual(Object.keys(hooks), ['breezell-subagents'], 'no MCP approval hook: only the static subagent guard');
+		assert.ok(!existsSync(join(s.folders.tools.local, '.agents', 'breezell-hook.json')));
 		s.child.say({ event: 'init', conversation_id: 'c1', init: {} });
 		step(s.child, { step_index: 0, state: 'DONE', step_type: 'user_input' });
 		step(s.child, { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: ping } });

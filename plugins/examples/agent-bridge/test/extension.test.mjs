@@ -420,7 +420,10 @@ test('a turn: Claude Code in the conversation\'s folder, with its model and sess
 	const [turn] = turnsStarted();
 	assert.equal(turn.file, '/bin/claude');
 	assert.equal(turn.cwd, '/w/p');
-	assert.deepEqual(turn.args.slice(-8), ['--model', 'opus', '--effort', 'xhigh', '--add-dir', '/w/q', '--resume', 's-1'], 'the workspace\'s other folder too');
+	for (const [flag, value] of [['--model', 'opus'], ['--effort', 'xhigh'], ['--add-dir', '/w/q'], ['--resume', 's-1'], ['--disallowedTools', 'Agent,Task']]) {
+		assert.equal(turn.args.filter(arg => arg === flag).length, 1, flag);
+		assert.equal(turn.args[turn.args.indexOf(flag) + 1], value, flag);
+	}
 	assert.match(turn.child.sent[0].message.content, /\[User\]\nbefore[\s\S]*The user's new message:\n\nhi$/);
 	turn.child.say({ type: 'system', subtype: 'init', session_id: 's-1' });
 	turn.child.say({ type: 'result', subtype: 'success', session_id: 's-1', result: 'ok' });

@@ -11,12 +11,12 @@ import * as path from 'node:path';
 import type { Target } from '../../core/cli';
 import { withoutArg, type KeptProcess } from '../../core/keepAlive';
 import { AgentChild, AgentProcess, type ChildListener } from '../../core/process';
-import { BREEZELL_MCP_SERVER, breezellToolUnasked, createBreezellToolHost, mcpToolViews, unaskedBreezellTool } from '../../core/tools';
+import { BREEZELL_MCP_SERVER, breezellToolUnasked, createBreezellToolHost, isEditorSubagentCall, mcpToolViews, unaskedBreezellTool } from '../../core/tools';
 import { attachedOutside, EFFORTS, firstLine, planCardOf, PLAN_SHOWN, promptOf, rulesTextOf, sentWithMessage, type Cancel, type ContextParts, type ModelUsage, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
 import { addUsage, hasTokens, tokenCount } from '../../core/usage';
 import { memoriesViewOf, withUri, type ToolView } from '../../core/views';
 import { contextOfReport, contextPartsOf, contextWindowOf, rememberContextWindows, requestRows, requestUsageOf, turnUsageOf, usageSince } from './tokens';
-import { BREEZELL_EDIT_TOOL, BREEZELL_SCRIPT_TOOL, BREEZELL_TERMINAL_TOOL, BREEZELL_WRITE_TOOL, isSubagentTool, partialInput, UNSHOWN_TOOLS, viewOfResult, viewOfUse as ownViewOfUse, viewOfWrite } from './views';
+import { BREEZELL_EDIT_TOOL, BREEZELL_SCRIPT_TOOL, BREEZELL_TERMINAL_TOOL, BREEZELL_WRITE_TOOL, isSubagentTool, NATIVE_SUBAGENT_TOOLS, partialInput, UNSHOWN_TOOLS, viewOfResult, viewOfUse as ownViewOfUse, viewOfWrite } from './views';
 
 /**
  * Claude Code's own tools that Breezell's take over when offered: its shell (Bash, and Monitor, which runs commands
@@ -167,12 +167,8 @@ export function toolsOffIn(mode: Turn['mode']): string[] {
 			: [];
 }
 
-/**
- * Claude Code's own tools off for a teammate in Breezell's Teams (Turn.teammate), as Breezell's own teammates have none
- * of them: its subagents (Agent, and Task in older versions), whose changes the team's file ownership would not see as
- * the teammate's; its questions to the user, whom only the lead asks; its notebook edits, which no Breezell tool takes.
- */
-export const TEAMMATE_TOOLS_OFF: readonly string[] = ['Agent', 'Task', 'AskUserQuestion', 'NotebookEdit'];
+/** Teammates cannot ask the user. Native delegation is disabled for every role. */
+export const TEAMMATE_TOOLS_OFF: readonly string[] = ['AskUserQuestion', 'NotebookEdit'];
 
 /**
  * Claude Code's own tools Breezell's own model has the like of and runs without asking (reading and searching files,
@@ -222,11 +218,6 @@ export function answersOf(input: unknown, card: NonNullable<ReturnType<typeof qu
 }
 
 /** What a new session's system prompt gets of the user's Breezell rules. */
-/**
- * Told in its system prompt while the user's Stop leaves subagents working (Turn.keepSubagentsOnStop): a subagent its
- * call waits for is part of the answer Stop ends, one in the background is not.
- */
-export const BACKGROUND_SUBAGENTS_NOTE = 'Whenever you start a subagent with the Agent tool, set run_in_background: true, also when you need its result: you are told its report when it ends, and you go on from there. In Breezell the user\'s Stop ends only your own answer: subagents in the background keep working, while a subagent you wait for in the foreground is stopped with your answer.';
 export function rulesPromptOf(rules: string): string {
 	return `# The user's rules from Breezell\n\n${rulesTextOf(rules, 'CLAUDE.md')}\n`;
 }
@@ -243,20 +234,6 @@ export function turnArgs(turn: Turn, summaries = true): string[] {
 		...(turn.mode === 'plan' ? ['--permission-mode', 'plan'] : []),
 		...(turn.session ? ['--resume', turn.session] : []),
 	];
-}
-
-/**
- * Claude Code's own variables that have its subagents work on the conversation's model, whatever would pick another
- * (a model the lead names for one, an agent type's own, one Anthropic moves a subagent to), and at its effort when one
- * is picked (none lowered from it).
- */
-export function followingSubagentsEnv(turn: Pick<Turn, 'effort'>): Record<string, string> {
-	const effort = turn.effort && (EFFORTS as readonly string[]).includes(turn.effort) ? turn.effort : undefined;
-	return {
-		CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1',
-		CLAUDE_CODE_DISABLE_EXPLORE_INHERIT_CAP: '1',
-		...(effort ? { CLAUDE_CODE_SUBAGENT_EFFORT: effort, CLAUDE_CODE_EFFORT_LEVEL: effort } : {}),
-	};
 }
 
 /**
@@ -294,20 +271,20 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 	// Breezell's tools it is offered: a lookup or a wait runs without asking; a command or a change is asked about
 	// as Breezell's own are, and Claude Code's own tools for those are off, so every command and change goes there.
 	const offered = host.offered;
+	const editorSubagent = (name: string) => isEditorSubagentCall(name, 'mcp__breezell__');
+	const hiddenCall = (name: string) => UNSHOWN_TOOLS.has(name) || editorSubagent(name);
 	const allowed = [...offered.filter(unaskedBreezellTool).map(tool => `mcp__${BREEZELL_MCP_SERVER}__${tool.name}`), ...attachedReadRules(turn, pathFor)];
-	const replaced = [...new Set([...offered.flatMap(tool => OWN_TOOLS_REPLACED[tool.name] ?? []), ...toolsOffIn(turn.mode), ...(turn.teammate ? TEAMMATE_TOOLS_OFF : [])])];
+	// Never launch native subagents, even when resuming or when the editor offers no delegation tools.
+	const replaced = [...new Set([...offered.flatMap(tool => OWN_TOOLS_REPLACED[tool.name] ?? []), ...toolsOffIn(turn.mode), ...NATIVE_SUBAGENT_TOOLS, ...(turn.teammate ? TEAMMATE_TOOLS_OFF : [])])];
 	const args = [
 		...turnArgs(turn, !refusedThinkingDisplay.has(installKey(target))),
 		...(allowed.length ? ['--allowedTools', allowed.join(',')] : []),
-		...(replaced.length ? ['--disallowedTools', replaced.join(',')] : []),
+		'--disallowedTools', replaced.join(','),
 		...onceArgs(turn, refusedOnce.get(installKey(target))),
 	];
 	// Only Breezell's MCP servers (and this plugin's): Claude Code's own are left out when the user said so.
 	const strict = controls?.ownMcpServers === false && !args.includes('--strict-mcp-config') ? ['--strict-mcp-config'] : [];
-	const following = controls?.subagentsFollowModel ? followingSubagentsEnv(turn) : undefined;
-	const own = turn.once?.textOnly ? { ...following, ...TEXT_ONLY_ENV } : following;
-	// Breezell's variables for the program and what it starts (Turn.env), under the plugin's own for Claude Code.
-	const env = turn.env ? { ...turn.env, ...own } : own;
+	const env = turn.once?.textOnly ? { ...turn.env, ...TEXT_ONLY_ENV } : turn.env;
 	// Its program kept between this conversation's turns: the kept one, when it was started just so (its session aside).
 	const keep = controls?.keepAlive?.pool.enabled ? controls.keepAlive : undefined;
 	const key = JSON.stringify({ args: [...withoutArg(args, '--resume'), ...strict], cwd: turn.cwd ?? '', env: env ?? {}, tools: host.listTools() });
@@ -319,9 +296,11 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 	let agent: AgentChild;
 	let kept: KeptProcess | undefined;
 	// A new session's rules from Breezell, in its system prompt: through a file (a command line has a length limit), gone once read.
-	// With them, or alone in a program started now, that its subagents go to the background (Turn.keepSubagentsOnStop).
 	const rulesText = !turn.session && turn.rules?.trim() ? rulesPromptOf(turn.rules) : '';
-	const systemText = [rulesText, turn.keepSubagentsOnStop && !turn.teammate ? BACKGROUND_SUBAGENTS_NOTE : ''].filter(Boolean).join('\n\n');
+	const delegation = offered.some(tool => tool.name === 'spawn_subagent')
+		? 'For delegated work use mcp__breezell__spawn_subagent. Breezell handles model selection, waiting, reports and stopping. Only name a model when the user requested it.'
+		: '';
+	const systemText = [rulesText, delegation].filter(Boolean).join('\n\n');
 	const rulesFile = !taken?.kept && !takenOver && systemText ? path.join(os.tmpdir(), `breezell-rules-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`) : undefined;
 	const dropRulesFile = () => { if (rulesFile) { try { fs.rmSync(rulesFile, { force: true }); } catch { /* already gone */ } } };
 	if (takenOver) {
@@ -641,7 +620,7 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 						called();
 						writing.set(event.index, { id: event.content_block.id, name: event.content_block.name, json: '', toldAt: 0 });
 						if (!tools.has(event.content_block.id)) {
-							tools.set(event.content_block.id, { name: event.content_block.name, hidden: UNSHOWN_TOOLS.has(event.content_block.name) });
+							tools.set(event.content_block.id, { name: event.content_block.name, hidden: hiddenCall(event.content_block.name) });
 						}
 					} else if (event.type === 'content_block_delta' && event.delta?.type === 'input_json_delta' && typeof event.index === 'number') {
 						const call = writing.get(event.index);
@@ -720,7 +699,7 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 							reply.reasoning(b.thinking, parent);
 						} else if (b.type === 'tool_use' && b.id && b.name) {
 							called(parent);
-							const hidden = UNSHOWN_TOOLS.has(b.name);
+							const hidden = hiddenCall(b.name);
 							tools.set(b.id, { name: b.name, input: b.input, parent, hidden });
 							if (!hidden) {
 								const view = named(viewOfUse(b.name, b.input));
@@ -800,6 +779,16 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 					}
 					const name = request.tool_name;
 					const toolId = request.tool_use_id ?? `ask-${requestId}`;
+					// Older clients can still request a disabled tool. An editor
+					// tool is approved by Breezell's own model card on dispatch.
+					if (isSubagentTool(name)) {
+						answer(requestId, false, request.input);
+						return;
+					}
+					if (editorSubagent(name)) {
+						answer(requestId, offered.some(tool => name === 'mcp__breezell__' + tool.name) && !token.isCancellationRequested, request.input);
+						return;
+					}
 					// Reading, searching, the web: as Breezell's own model, without asking.
 					if (UNASKED_OWN_TOOLS.has(name)) {
 						answer(requestId, true, request.input);

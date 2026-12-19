@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.14
+
+- Disable Claude Code’s native Agent and Task tools in bridge sessions. Use the editor’s subagent tools instead, and remove the separate Claude Code model switch.
+- Classic Gemini uses the same editor tools and blocks native delegation with a per-conversation hook where supported. Managed Gemini keeps its existing runtime.
+- With a compatible editor, both bridges use Box → Feature options → Subagent model. On inherits the conversation model; Off asks before each launch. Requires the editor update for the new tools.
+
 ## 1.2.13
 
 - Fixed a Windows issue that could prevent Gemini conversations from starting when Windows abbreviates the current user’s security identifier. The bridge still requires private folders and rejects grants to other accounts.

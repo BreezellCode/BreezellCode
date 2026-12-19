@@ -23,7 +23,7 @@ import type { McpAnswer } from '../../core/mcpHttp';
 import { joinFor } from '../../core/paths';
 import { AgentChild, AgentProcess, type ChildListener } from '../../core/process';
 import { fill } from '../../core/texts';
-import { BREEZELL_MCP_SERVER, createBreezellToolHost, mcpToolViews, NOT_ALLOWED, type OwnTool } from '../../core/tools';
+import { BREEZELL_MCP_SERVER, createBreezellToolHost, isEditorSubagentCall, mcpToolViews, NOT_ALLOWED, type OwnTool } from '../../core/tools';
 import { attachedOutside, firstLine, planCardOf, PLAN_SHOWN, pluginModeToldOf, promptOf, rulesTextOf, type Attachment, type Cancel, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from '../../core/turn';
 import { hasTokens, tokenCount, usageRow } from '../../core/usage';
 import { memoriesViewOf, withUri, type ToolView } from '../../core/views';
@@ -142,10 +142,14 @@ export const OWN_MCP_ASK_NOTE = 'Calls of your own MCP servers\' tools (all but 
 export const TEAMMATE_NOTE = 'You are a teammate in Breezell\'s Teams: do not ask the user anything (only the lead talks to the user) and do not start subagents of your own (invoke_subagent): do the work yourself, and end your turn with your report to the lead.';
 const PLAN_NOTE = 'Breezell is in Plan mode for this message: read and investigate, but change no files and run no commands. When your plan is ready, give it to the user with the breezell tool update_plan (the whole plan as Markdown), then end your turn.';
 
+function agyConversationOf(params: Record<string, unknown> | undefined): unknown {
+	return (params?._meta as Record<string, unknown> | undefined)?.['antigravity.google/conversation_id'];
+}
+
 /** The id of the call an MCP request is for, as agy's stream names its step: its conversation and the step's index. */
 export function agyCallIdOf(params: Record<string, unknown> | undefined): string | undefined {
 	const meta = params?._meta && typeof params._meta === 'object' ? params._meta as Record<string, unknown> : undefined;
-	const conversation = meta?.['antigravity.google/conversation_id'];
+	const conversation = agyConversationOf(params);
 	const step = typeof meta?.progressToken === 'string' ? /:(\d+)$/.exec(meta.progressToken)?.[1] : undefined;
 	return typeof conversation === 'string' && conversation && step ? `${conversation}:${step}` : undefined;
 }
@@ -328,6 +332,8 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	const call = controls?.callBreezellTool;
 	// Breezell's question card and, in Plan mode, its plan card: agy's model asks and plans with these.
 	const runtime = turn.breezellRuntime;
+	const classicGemini = !runtime && !turn.compact && !run.answerAgent && /^gemini-/i.test(turn.model);
+	const blockDelegation = classicGemini ? (target.where === 'native' && process.platform === 'win32' ? 'cmd' : 'sh') : undefined;
 	if (runtime && (runtime.version !== 1 || !run.runtime || !listed.length || !call || turn.once || run.answerAgent)) {
 		return { error: RUNTIME_FAILURE };
 	}
@@ -421,6 +427,10 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			if (rpc.method === 'tools/call' || rpc.method === AGY_HOOK_METHOD) {
 				await queue;
 				if (runtime && (token.isCancellationRequested || !released || !root || !gate?.acceptCall(agyCallIdOf(rpc.params)))) return noTurnAnswer(rpc);
+				if (classicGemini && rpc.method === 'tools/call' && typeof rpc.params?.name === 'string' && isEditorSubagentCall(rpc.params.name)) {
+					const conversation = agyConversationOf(rpc.params);
+					if (token.isCancellationRequested || !root || (conversation !== undefined && conversation !== root)) return noTurnAnswer(rpc);
+				}
 			}
 			return rpc.method === AGY_HOOK_METHOD ? { jsonrpc: '2.0', id: rpc.id ?? null, result: await decide(rpc.params) } : await host.answer(rpc);
 		} finally {
@@ -458,7 +468,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	// Its program kept between this conversation's turns: the kept one, when it was started just so (its session aside).
 	const keep = controls?.keepAlive?.pool.enabled ? controls.keepAlive : undefined;
 	// A kept program started with other variables of Breezell's (Turn.env) is not this turn's.
-	const key = JSON.stringify({ args: withoutArg(args, '--conversation'), cwd: turn.cwd ?? '', tools: host.listTools(), eager, ...(runtime ? { systemPrompt: runtime.systemPrompt, launch: run.runtime } : {}), ...(turn.env ? { env: turn.env } : {}) });
+	const key = JSON.stringify({ args: withoutArg(args, '--conversation'), cwd: turn.cwd ?? '', tools: host.listTools(), eager, blockDelegation, ...(runtime ? { systemPrompt: runtime.systemPrompt, launch: run.runtime } : {}), ...(turn.env ? { env: turn.env } : {}) });
 	const taken = keep ? await keep.pool.take(keep.conversation, key, turn.session, turn.session ? keep.recordOf?.(turn.session) : undefined) : undefined;
 	if (runtime && taken?.busy) return { error: 'Gemini is still finishing the previous turn.' };
 	const started = !taken?.kept;
@@ -485,7 +495,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 				await fs.promises.writeFile(path.join(agents, 'mcp_config.json'), JSON.stringify({ mcpServers: served && host.names.length ? { [BREEZELL_MCP_SERVER]: { ...served.entry, timeoutSeconds: -1, tools: eager } } : {} }, null, 1), 'utf8');
 				// Its own MCP calls asked about at each call (approvals.ts); a hook an earlier program left goes when there is none.
 				const hook = turn.compact ? undefined : run.hook;
-				hooked = await writeAgyHook(agents, served?.endpoint && hook ? { endpoint: served.endpoint, command: address => hook.command(address) } : undefined);
+				hooked = await writeAgyHook(agents, served?.endpoint && hook ? { endpoint: served.endpoint, command: address => hook.command(address) } : undefined, blockDelegation);
 				if (run.answerAgent) {
 					const agents = path.join(run.folders.tools.local, '.agents', 'agents');
 					await fs.promises.mkdir(agents, { recursive: true });
@@ -520,7 +530,12 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	const toldOwnMcp = turn.session ? run.ownMcpTold?.get(turn.session) ?? true : undefined;
 	// Told on or off only when its calls are not asked about at each call (no hook): that is what decides them then.
 	const mcpNotice = !runtime && !hooked && turn.session && !turn.compact && run.ownMcpTold && toldOwnMcp !== ownMcp ? ownMcp ? OWN_MCP_ON_NOTE : OWN_MCP_OFF_NOTE : undefined;
-	const noticed: Turn = mcpNotice ? { ...turn, notices: [...turn.notices ?? [], mcpNotice] } : turn;
+	const notices = [...turn.notices ?? []];
+	if (mcpNotice) notices.push(mcpNotice);
+	if (classicGemini && host.names.includes('spawn_subagent')) {
+		notices.push('Use mcp_breezell_spawn_subagent instead of invoke_subagent. Breezell chooses the model or asks the user. Only specify a model when the user requested it.');
+	}
+	const noticed: Turn = notices.length ? { ...turn, notices } : turn;
 	// Pictures and PDFs as files it opens; everything else as every agent gets it. Manual compress sends `/compact` alone.
 	const given: Turn = saved.length ? { ...noticed, attachments: [...turn.attachments.filter(a => !a.data), ...saved] } : noticed;
 	const content = turn.compact ? '/compact' : runtime ? [
@@ -956,7 +971,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			const info = (s.tool_info && typeof s.tool_info === 'object' ? s.tool_info : {}) as { name?: unknown; parameters?: unknown; output?: unknown; error?: { message?: unknown } };
 			const { name, input, mcp } = agyCallOf(typeof s.tool_name === 'string' ? s.tool_name : typeof info.name === 'string' ? info.name : 'tool', info.parameters && typeof info.parameters === 'object' ? info.parameters as Record<string, unknown> : undefined);
 			// Breezell renders these calls directly, including its own approval and result cards.
-			if (runtime && name.startsWith('mcp_breezell_')) return;
+			if (runtime ? name.startsWith('mcp_breezell_') : isEditorSubagentCall(name, 'mcp_breezell_')) return;
 			if (OWN_TOOLS_OFF.has(name) || UNSHOWN_TOOLS.has(name)) {
 				return;
 			}

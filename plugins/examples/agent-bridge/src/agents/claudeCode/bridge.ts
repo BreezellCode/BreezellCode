@@ -33,8 +33,6 @@ export const SYNC_COMMAND = 'agentBridge.claudeCode.sync';
 export const DELETE_SESSIONS_KEY = 'claudeCode.deleteSessions';
 /** Claude Code's own MCP servers stay on beside Breezell's (on by default). */
 export const OWN_MCP_SERVERS_KEY = 'claudeCode.ownMcpServers';
-/** Its subagents work on the conversation's model and effort (on by default; off: Claude Code picks theirs). */
-export const SUBAGENTS_FOLLOW_KEY = 'claudeCode.subagentsFollowModel';
 /** A check that finds Claude Code signed in brings the conversations in, at most this often. */
 export const AUTO_SYNC_MS = 120_000;
 /** How many sessions' usage totals are kept (the most recent): one a conversation. */
@@ -173,7 +171,6 @@ export class ClaudeCodeBridge extends AgentBridge<Check> {
 		return {
 			usageTotals: this.usageTotals,
 			ownMcpServers: vscode.workspace.getConfiguration(SECTION).get<boolean>(OWN_MCP_SERVERS_KEY, true) !== false,
-			subagentsFollowModel: vscode.workspace.getConfiguration(SECTION).get<boolean>(SUBAGENTS_FOLLOW_KEY, true) !== false,
 			modelIdOf: model => this.models?.find(m => m.id !== 'default' && (m.id === model || m.resolved === model))?.id,
 		};
 	}

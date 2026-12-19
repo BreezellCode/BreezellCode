@@ -219,7 +219,6 @@ test('kept between turns (keep-alive on): the turn that goes on in the waiting p
 	await pool.closeAll('test over');
 });
 test('the user\'s Stop that keeps subagents (keepSubagentsOnStop): the lead\'s answer is interrupted, the turn goes on for its background subagent (its approvals, its end), what its model says by itself is interrupted and not shown, and the turn ends once the subagent has', async () => {
-	const { readFileSync } = await import('node:fs');
 	const handed = new HandedOverProcesses({ idleMs: 60_000 });
 	const { started, target } = launcher();
 	const controls = { handedOver: { pool: handed, conversation: 'conv' } };
@@ -230,10 +229,10 @@ test('the user\'s Stop that keeps subagents (keepSubagentsOnStop): the lead\'s a
 	const turnRun = claude.runTurn(target, { model: 'haiku', text: 'look around', attachments: [], cwd: '/w', keepSubagentsOnStop: true }, first.reply, token(), p => p, undefined, controls).then(r => { ended = true; return r; });
 	await until(() => started.length === 1 && userMessages(started[0]).length === 1, 'the first message given');
 	const child = started[0];
-	// told in its system prompt to start subagents in the background
-	const fileAt = child.args.indexOf('--append-system-prompt-file');
-	assert.ok(fileAt >= 0, 'a system prompt file');
-	assert.match(readFileSync(child.args[fileAt + 1], 'utf8'), /run_in_background: true/);
+	// New native launches are disabled. A report from a session that
+	// already has work under way must still survive Stop and handover.
+	assert.equal(child.args[child.args.indexOf('--disallowedTools') + 1], 'Agent,Task');
+	assert.equal(child.args.includes('--append-system-prompt-file'), false);
 	startsBackgroundSubagent(child, { resultToo: false });
 	await tick();
 	// Stop while its model still answers: that answer is interrupted, the program kept, the turn going on

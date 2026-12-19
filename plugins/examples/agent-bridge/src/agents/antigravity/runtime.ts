@@ -10,7 +10,7 @@ import * as path from 'node:path';
 import { windowsPowerShell, windowsSystem, wslPathOf } from '../../core/cli';
 import { MCP_RELAY_SCRIPT } from '../../core/mcpHttp';
 import { BREEZELL_MCP_SERVER } from '../../core/tools';
-import { agyHookCommand } from './approvals';
+import { agyDenyCommand, agyHookCommand } from './approvals';
 import { windowsAclForUser } from './windowsAcl';
 
 export interface RuntimeLauncher {
@@ -26,7 +26,6 @@ const SESSION = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const GUARDS = ['primary', 'reserve'] as const;
 const CONNECTION = 'connection.json';
 const RELAY = 'breezell-runtime.cjs';
-const DENY = JSON.stringify({ decision: 'deny', reason: 'Use the tools provided by Breezell.' });
 const MATCHER = '^(manage_task|list_resources|read_resource|call_mcp_tool)$';
 
 // The same small script works under Node and Electron. The saved agy hook runs again on
@@ -225,7 +224,7 @@ export class RuntimeGate {
 		this.expected.set(relay, RUNTIME_RELAY);
 		for (const guard of GUARDS) {
 			const command = agyHookCommand({ shell: launch.shell, exec, script: relay, address: guard, wsl: launch.wsl });
-			const deny = launch.shell === 'cmd' ? 'echo ' + DENY : "printf '%s' '" + DENY + "'";
+			const deny = agyDenyCommand(launch.shell);
 			this.expected.set(path.join(this.folder, guard + '.json'), JSON.stringify({ ['breezell-' + guard]: {
 				PreInvocation: [{ type: 'command', command, timeout: 8 }],
 				PreToolUse: [{ matcher: MATCHER, hooks: [{ type: 'command', command: deny, timeout: 3 }] }],
