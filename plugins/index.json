@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-24T05:19:20.083Z",
+	"updatedAt": "2026-12-24T05:32:36.292Z",
 	"plugins": [
 		{
 			"id": "breezell.agent-bridge",
@@ -902,7 +902,7 @@
 			"id": "kusesad1122.anti-loop-guard",
 			"displayName": "上下文看门狗",
 			"description": "大文件只读需要的几行，长日志先滤掉废话再塞进对话，查东西能合并就合并，实打实省 Token、少烧缓存；压缩上下文后自动把查过的结论和进度接回来，不再失忆重来；发现 AI 一直反复搜读、原地转圈，会及时提醒或拦下来。",
-			"version": "0.3.2",
+			"version": "0.3.4",
 			"apiVersion": 1,
 			"categories": [],
 			"tags": [
@@ -930,11 +930,11 @@
 			"license": "MIT",
 			"readme": "packages/kusesad1122.anti-loop-guard/README.md",
 			"package": {
-				"path": "packages/kusesad1122.anti-loop-guard/0.3.2/kusesad1122.anti-loop-guard-0.3.2.vsix",
-				"sha256": "cf8c20def1dd6bed06f63dd9859563d38549f330e2672b720ba3ec99512ed582",
-				"size": 96235
+				"path": "packages/kusesad1122.anti-loop-guard/0.3.4/kusesad1122.anti-loop-guard-0.3.4.vsix",
+				"sha256": "62139dee6c2008e44a339fb5215172abce8d91ef192e09d6c92153b2d4841ddb",
+				"size": 98445
 			},
-			"updatedAt": "2026-12-24T05:19:20.083Z",
+			"updatedAt": "2026-12-24T05:32:36.292Z",
 			"breezellVersions": [
 				"all"
 			]
