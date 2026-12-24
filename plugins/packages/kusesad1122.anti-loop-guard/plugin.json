@@ -1,0 +1,43 @@
+{
+	"id": "kusesad1122.anti-loop-guard",
+	"displayName": "上下文看门狗",
+	"description": "大文件只读需要的几行，长日志先滤掉废话再塞进对话，查东西能合并就合并，实打实省 Token、少烧缓存；压缩上下文后自动把查过的结论和进度接回来，不再失忆重来；发现 AI 一直反复搜读、原地转圈，会及时提醒或拦下来。",
+	"categories": [],
+	"tags": [
+		"token",
+		"context",
+		"checkpoint",
+		"search",
+		"loop-guard"
+	],
+	"source": "closed",
+	"author": {
+		"name": "kusesad1122"
+	},
+	"license": "MIT",
+	"readme": "packages/kusesad1122.anti-loop-guard/README.md",
+	"versions": [
+		{
+			"version": "0.3.7",
+			"path": "packages/kusesad1122.anti-loop-guard/0.3.7/kusesad1122.anti-loop-guard-0.3.7.vsix",
+			"sha256": "c65e7a9e3a8ceec5532087d9ddfb447266c3813a926d007167e4180d74eed043",
+			"size": 100358,
+			"apiVersion": 1,
+			"permissions": [
+				"chat.events",
+				"chat.read",
+				"ui.contribute",
+				"agent.tools",
+				"agent.hooks"
+			],
+			"optionalPermissions": [
+				"chat.send",
+				"chat.intercept"
+			],
+			"breezellVersions": [
+				"all"
+			],
+			"publishedAt": "2026-12-24T07:39:12.205Z"
+		}
+	]
+}
