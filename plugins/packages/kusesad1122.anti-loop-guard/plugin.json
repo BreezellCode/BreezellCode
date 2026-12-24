@@ -18,10 +18,10 @@
 	"readme": "packages/kusesad1122.anti-loop-guard/README.md",
 	"versions": [
 		{
-			"version": "0.3.5",
-			"path": "packages/kusesad1122.anti-loop-guard/0.3.5/kusesad1122.anti-loop-guard-0.3.5.vsix",
-			"sha256": "87bcace364150d8e7dcc8503169f973a60a5251ecce9f12f4bed399fbbbeacb4",
-			"size": 98594,
+			"version": "0.3.6",
+			"path": "packages/kusesad1122.anti-loop-guard/0.3.6/kusesad1122.anti-loop-guard-0.3.6.vsix",
+			"sha256": "dd9eed1b43d7915800a8045d1fd7e7c39b2bd0e5725ccefbde89582964bf6a21",
+			"size": 99355,
 			"apiVersion": 1,
 			"permissions": [
 				"chat.events",
@@ -37,7 +37,7 @@
 			"breezellVersions": [
 				"all"
 			],
-			"publishedAt": "2026-12-24T05:54:39.627Z"
+			"publishedAt": "2026-12-24T07:10:11.725Z"
 		}
 	]
 }
