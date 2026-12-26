@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.17
+
+- Gemini sees the pictures you send, and the screenshots its tools take, at any size. Antigravity CLI only shows its model a picture of up to about 10 KB directly, so larger ones could be described by guesswork. Start a new conversation for this: one begun with an earlier version tells you when it cannot see a picture.
+
 ## 1.2.16
 
 - With live screen control on, Claude Code starts on the screen right away instead of reading its own computer-use guide first.

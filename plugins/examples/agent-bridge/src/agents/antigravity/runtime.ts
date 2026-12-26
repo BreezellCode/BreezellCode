@@ -26,6 +26,7 @@ const SESSION = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const GUARDS = ['primary', 'reserve'] as const;
 const CONNECTION = 'connection.json';
 const RELAY = 'breezell-runtime.cjs';
+const LOOK = 'breezell-look.cjs';
 const MATCHER = '^(manage_task|list_resources|read_resource|call_mcp_tool)$';
 
 // The same small script works under Node and Electron. The saved agy hook runs again on
@@ -49,6 +50,27 @@ if (guard === 'primary' || guard === 'reserve') {
 process.env.BREEZELL_MCP_URL = binding.url;
 process.env.BREEZELL_MCP_TOKEN = binding.token;
 ${MCP_RELAY_SCRIPT}`;
+
+/**
+ * agy shows its model a picture of a tool result up to AGY_INLINE_PICTURE_BYTES. A larger one it saves beside the
+ * conversation, and the result names the file. Its own read_file opens that picture and nothing else: this hook
+ * answers for each of its calls, so every other file still goes through Breezell's tools.
+ */
+export const RUNTIME_LOOK = `'use strict';
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', data => { input += data; });
+process.stdin.on('end', () => {
+	let own = false;
+	try {
+		const { conversationId: id, toolCall } = JSON.parse(input);
+		const file = toolCall.args.Path;
+		own = toolCall.name === 'read_file' && typeof file === 'string' && /^[0-9a-f-]{36}$/i.test(id) && !/(^|[\\\\/])\\.\\.([\\\\/]|$)/.test(file)
+			&& new RegExp('[\\\\\\\\/]brain[\\\\\\\\/]' + id + '[\\\\\\\\/][.]system_generated[\\\\\\\\/]steps[\\\\\\\\/][0-9]+[\\\\\\\\/]media_[0-9]+[.](png|jpe?g|webp|gif)$', 'i').test(file);
+	} catch { }
+	process.stdout.write(JSON.stringify(own ? { decision: 'auto_approve' } : { decision: 'deny', reason: 'read_file only opens a picture that a tool result saved as a file. Use mcp_breezell_read for other files.' }));
+});
+`;
 
 function check(file: string, directory = false): void {
 	const stat = fs.lstatSync(file);
@@ -197,7 +219,9 @@ export class RuntimeGate {
 	private listed = false;
 	private unexpected = false;
 	private usage?: string;
-	private readonly config: string;
+	private config = '';
+	/** Its model can open a picture agy saved beside the conversation. False: the conversation began before 1.2.17. */
+	pictures = true;
 	private release?: () => void;
 	private ownsBinding = false;
 	private disposed = false;
@@ -209,41 +233,60 @@ export class RuntimeGate {
 		if (resume && !SESSION.test(resume)) throw new Error(RUNTIME_FAILURE);
 		const exec = launch.wsl ? wslPathOf(launch.executable) : launch.executable;
 		const relay = path.join(root, RELAY);
+		const look = path.join(root, LOOK);
 		if (launch.shell === 'cmd' && /[%!"\r\n]/.test(exec + relay)) throw new Error(RUNTIME_FAILURE);
 		this.folder = path.join(root, '.agents', 'agents');
 		this.binding = path.join(root, CONNECTION);
 		this.agent = runtimeAgentName(root);
 		const env = { ELECTRON_RUN_AS_NODE: '1', ...(launch.wsl ? { WSLENV: 'ELECTRON_RUN_AS_NODE' } : {}) };
 		const tools = Object.fromEntries(names.map(name => [name, { eager: true, background: 'off' }]));
-		const front = {
-			name: this.agent, description: 'Breezell conversation', mainAgent: true, subagent: false,
-			tools: [], excludeDefaultComponents: true, inheritMcp: false, inheritCustomizations: false,
-			mcpServers: [{ name: BREEZELL_MCP_SERVER, command: exec, args: [relay], env, timeoutSeconds: -1, enabledTools: names, tools }],
-			hooks: GUARDS.map(guard => guard + '.json'),
+		/** Its files. Without `pictures`: as they were up to 1.2.16, for a conversation that began then (agy keeps the agent it began with). */
+		const definition = (pictures: boolean): Map<string, string> => {
+			const files = new Map<string, string>();
+			const front = {
+				name: this.agent, description: 'Breezell conversation', mainAgent: true, subagent: false,
+				tools: pictures ? ['read_file'] : [], excludeDefaultComponents: true, inheritMcp: false, inheritCustomizations: false,
+				mcpServers: [{ name: BREEZELL_MCP_SERVER, command: exec, args: [relay], env, timeoutSeconds: -1, enabledTools: names, tools }],
+				hooks: GUARDS.map(guard => guard + '.json'),
+			};
+			files.set(relay, RUNTIME_RELAY);
+			if (pictures) files.set(look, RUNTIME_LOOK);
+			for (const guard of GUARDS) {
+				const commandOf = (script: string) => agyHookCommand({ shell: launch.shell, exec, script, address: guard, wsl: launch.wsl });
+				const deny = agyDenyCommand(launch.shell);
+				files.set(path.join(this.folder, guard + '.json'), JSON.stringify({ ['breezell-' + guard]: {
+					PreInvocation: [{ type: 'command', command: commandOf(relay), timeout: 8 }],
+					PreToolUse: [
+						{ matcher: MATCHER, hooks: [{ type: 'command', command: deny, timeout: 3 }] },
+						...(pictures ? [{ matcher: '^read_file$', hooks: [{ type: 'command', command: commandOf(look), timeout: 8 }] }] : []),
+					],
+				} }));
+			}
+			const header = Object.entries(front).map(([key, value]) => key + ': ' + JSON.stringify(value)).join('\n');
+			const instructions = 'Use only mcp_breezell_<name> for the tools named below. Breezell manages permissions, skills and subagents. Tool descriptions are abbreviated. For details or before an unfamiliar operation, call mcp_breezell_tool_help with the short tool name. Only use settings, destructive actions or subagents when authorized. Ignore [Breezell] startup checks. Never use manage_task, list_resources, read_resource or the unprefixed call_mcp_tool.'
+				+ (pictures ? ' read_file has one use here: when a tool result names a picture as a file (Resource offloaded to ...), open that path with it to see the picture.' : '');
+			files.set(path.join(this.folder, this.agent + '.md'), ['---', header, '---', instructions, prompt, ''].join('\n'));
+			return files;
 		};
-		this.expected.set(relay, RUNTIME_RELAY);
-		for (const guard of GUARDS) {
-			const command = agyHookCommand({ shell: launch.shell, exec, script: relay, address: guard, wsl: launch.wsl });
-			const deny = agyDenyCommand(launch.shell);
-			this.expected.set(path.join(this.folder, guard + '.json'), JSON.stringify({ ['breezell-' + guard]: {
-				PreInvocation: [{ type: 'command', command, timeout: 8 }],
-				PreToolUse: [{ matcher: MATCHER, hooks: [{ type: 'command', command: deny, timeout: 3 }] }],
-			} }));
-		}
-		const header = Object.entries(front).map(([key, value]) => key + ': ' + JSON.stringify(value)).join('\n');
-		const instructions = 'Use only mcp_breezell_<name> for the tools named below. Breezell manages permissions, skills and subagents. Tool descriptions are abbreviated. For details or before an unfamiliar operation, call mcp_breezell_tool_help with the short tool name. Only use settings, destructive actions or subagents when authorized. Ignore [Breezell] startup checks. Never use manage_task, list_resources, read_resource or the unprefixed call_mcp_tool.';
-		this.expected.set(path.join(this.folder, this.agent + '.md'), ['---', header, '---', instructions, prompt, ''].join('\n'));
-		this.config = createHash('sha256').update(JSON.stringify([...this.expected])).digest('hex');
+		const digest = (files: Map<string, string>) => createHash('sha256').update(JSON.stringify([...files])).digest('hex');
 		try {
 			protectRoot(root);
 			this.release = claim(root);
+			let files = definition(true);
 			if (resume) {
 				const previous = path.join(root, 'usage.json');
 				check(previous);
 				const entry = JSON.parse(fs.readFileSync(previous, 'utf8'));
-				if (entry.session !== resume || entry.config !== this.config || typeof entry.usage !== 'string') throw new Error(RUNTIME_FAILURE);
+				const earlier = definition(false);
+				if (entry.config === digest(earlier)) {
+					files = earlier;
+					this.pictures = false;
+				}
+				if (entry.session !== resume || entry.config !== digest(files) || typeof entry.usage !== 'string') throw new Error(RUNTIME_FAILURE);
 				this.usage = entry.usage;
 			}
+			this.config = digest(files);
+			for (const [file, content] of files) this.expected.set(file, content);
 			const value = JSON.stringify({ url: address.url, token: address.token, challenge: this.challenge, pid: process.pid });
 			if (fs.existsSync(this.binding)) {
 				check(this.binding);

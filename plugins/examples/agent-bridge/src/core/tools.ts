@@ -267,6 +267,8 @@ export interface OwnTool {
 export interface ToolHostOptions {
 	/** The editor supplies the exact tools, validates calls and owns the approval cards. */
 	readonly nativeRuntime?: boolean;
+	/** What the agent is told with a result's pictures, when it does not see them as they are; none: nothing. */
+	readonly pictureNote?: (images: NonNullable<BreezellToolResult['images']>) => string | undefined;
 	/** A path the agent names, as Breezell's tools take it (TurnFiles.toolPathOf): their `uri` is the agent's spelling otherwise. */
 	readonly toolPathOf?: (path: string) => string | undefined;
 	/** Tools of this plugin's own for this agent, listed after Breezell's. */
@@ -316,7 +318,7 @@ export function createBreezellToolHost(controls: TurnControls | undefined, optio
 	/** The servers it started in Breezell's terminal this turn, by task id (awaitInputOf). */
 	const servers = new Set<string>();
 	const result = (ran: { text?: string; isError?: boolean; images?: BreezellToolResult['images'] }) => ({
-		content: [{ type: 'text', text: ran.text || '(nothing)' }, ...(ran.images ?? []).map(image => ({ type: 'image', data: image.data, mimeType: image.mediaType }))],
+		content: [{ type: 'text', text: [ran.text || '(nothing)', ran.images?.length ? options.pictureNote?.(ran.images) : undefined].filter(Boolean).join('\n\n') }, ...(ran.images ?? []).map(image => ({ type: 'image', data: image.data, mimeType: image.mediaType }))],
 		...(ran.isError ? { isError: true } : {}),
 	});
 	const failed = (error: unknown) => ({ text: String((error as Error)?.message ?? error), isError: true });

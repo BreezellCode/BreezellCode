@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -22,7 +22,8 @@ await require('esbuild').build({
 	].map(m => "export * from '" + m + "';").join('\n') },
 	bundle: true, platform: 'node', format: 'cjs', outfile: entry,
 });
-const { RuntimeGate, windowsAclForUser, RUNTIME_PROBE, RUNTIME_FAILURE, RUNTIME_ENDED, runtimeAgentName, runtimeCatalog, runAgyTurn, KeptProcesses } = require(entry);
+const { RuntimeGate, windowsAclForUser, RUNTIME_PROBE, RUNTIME_FAILURE, RUNTIME_ENDED, runtimeAgentName, runtimeCatalog, runAgyTurn, KeptProcesses,
+	AGY_INLINE_PICTURE_BYTES, PICTURES_SAVED_NOTE, PICTURES_UNSEEN_NOTE } = require(entry);
 test.after(() => rmSync(out, { recursive: true, force: true }));
 const launcher = { executable: process.execPath, shell: process.platform === 'win32' ? 'cmd' : 'sh', wsl: false };
 const endpoint = () => ({ url: 'http://127.0.0.1:55122/mcp/a123', token: randomUUID() });
@@ -52,7 +53,7 @@ function start(f) {
 test('Gemini uses a fixed, secret-free agent definition and two independent denials', () => {
 	const f = fixture();
 	const md = readFileSync(join(f.config, f.agent + '.md'), 'utf8');
-	assert.ok(md.includes('tools: []\n') && md.endsWith(prompt + '\n'));
+	assert.ok(md.includes('tools: ["read_file"]\n') && md.endsWith(prompt + '\n'));
 	assert.ok(md.includes('inheritMcp: false') && md.includes('inheritCustomizations: false') && md.includes('excludeDefaultComponents: true'));
 	assert.ok(!md.includes(f.address.token) && !md.includes(f.address.url));
 	if (process.platform !== 'win32') assert.equal(lstatSync(join(f.dir, 'connection.json')).mode & 0o077, 0);
@@ -80,6 +81,64 @@ test('Gemini uses a fixed, secret-free agent definition and two independent deni
 	start(next);
 	assert.equal(next.gate.confirm(result(f.id, usage(90, 12))), f.id);
 	next.gate.dispose();
+});
+
+test('Gemini opens a picture agy saved beside the conversation with read_file, and no other file', () => {
+	const f = fixture(), other = randomUUID();
+	// The command itself, through the shell agy runs it with.
+	const cmd = JSON.parse(readFileSync(join(f.config, 'primary.json'), 'utf8'))['breezell-primary'].PreToolUse[1].hooks[0].command;
+	const ask = (Path, conversationId = f.id, name = 'read_file') => {
+		const input = JSON.stringify({ conversationId, stepIdx: 4, toolCall: { name, args: { Path } } });
+		return JSON.parse(launcher.shell === 'cmd' ? execFileSync('cmd.exe', ['/d', '/c', cmd], { encoding: 'utf8', input, windowsVerbatimArguments: true, windowsHide: true }) : execFileSync('/bin/sh', ['-c', cmd], { encoding: 'utf8', input })).decision;
+	};
+	const saved = (id = f.id, file = 'media_0.jpg') => `/home/me/.gemini/antigravity-cli/brain/${id}/.system_generated/steps/12/${file}`;
+	for (const path of [saved(), 'file://' + saved(), saved(f.id, 'media_3.PNG'), 'file:///home/a%20b' + saved(), 'C:' + saved().replaceAll('/', '\\'), 'file:///C:' + saved(f.id, 'media_1.webp')]) {
+		assert.equal(ask(path), 'auto_approve', path);
+	}
+	for (const path of ['/etc/passwd', '/proj/own.png', saved(other), saved(f.id, 'output.txt'), saved(f.id, 'media_0.jpg.txt'), saved() + '/../../../secret.png', '/home/../x' + saved(), '', undefined, 7]) {
+		assert.equal(ask(path), 'deny', String(path));
+	}
+	assert.equal(ask(saved(), '.*'), 'deny');
+	assert.equal(ask(saved(), undefined, 'write_file'), 'deny');
+	for (const guard of ['primary', 'reserve']) {
+		const hooks = JSON.parse(readFileSync(join(f.config, guard + '.json'), 'utf8'))['breezell-' + guard];
+		assert.deepEqual(hooks.PreToolUse.map(h => new RegExp(h.matcher).test('read_file')), [false, true]);
+		assert.ok(hooks.PreToolUse[1].hooks[0].command.includes('breezell-look.cjs'));
+	}
+	assert.equal(f.gate.pictures, true);
+	f.gate.dispose();
+});
+
+test('A Gemini conversation begun before pictures could be opened goes on as it began', () => {
+	const f = fixture();
+	start(f);
+	f.gate.confirm(result(f.id));
+	f.gate.record(result(f.id, usage(4, 2)));
+	f.gate.dispose();
+	// What 1.2.16 recorded for the same prompt and tools: the files without the picture hook.
+	const md = join(f.config, f.agent + '.md'), record = join(f.dir, 'usage.json');
+	const files = [[join(f.dir, 'breezell-runtime.cjs'), readFileSync(join(f.dir, 'breezell-runtime.cjs'), 'utf8')]];
+	for (const guard of ['primary', 'reserve']) {
+		const hooks = JSON.parse(readFileSync(join(f.config, guard + '.json'), 'utf8'));
+		hooks['breezell-' + guard].PreToolUse.length = 1;
+		files.push([join(f.config, guard + '.json'), JSON.stringify(hooks)]);
+	}
+	const again = fixture(f.dir, f.id);
+	const now = readFileSync(md, 'utf8');
+	again.gate.dispose();
+	files.push([md, now.replace('tools: ["read_file"]', 'tools: []').replace(/ read_file has one use here:[^\n]*/, '')]);
+	const before = createHash('sha256').update(JSON.stringify(files)).digest('hex');
+	writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')), config: before }));
+	const old = fixture(f.dir, f.id);
+	assert.equal(old.gate.pictures, false);
+	assert.equal(readFileSync(md, 'utf8'), files.at(-1)[1]);
+	start(old);
+	assert.equal(old.gate.confirm(result(f.id, usage(4, 2))), f.id);
+	old.gate.record(result(f.id, usage(9, 3)));
+	old.gate.dispose();
+	const third = fixture(f.dir, f.id);
+	assert.equal(third.gate.pictures, false, 'and it stays so on every later turn');
+	third.gate.dispose();
 });
 
 for (const [name, change] of Object.entries({
@@ -323,7 +382,7 @@ function stream() {
 	};
 	const folder = { local, agent: local };
 	const pool = new KeptProcesses({ idleMs: () => 60_000 });
-	let answer;
+	let answer, found = { text: 'found' };
 	const run = { model: 'gemini-test', runtime: launcher, folders: { tools: folder, attachments: folder }, serve: async handle => {
 		answer = handle;
 		return { endpoint: endpoint(), dispose() {} };
@@ -335,7 +394,7 @@ function stream() {
 		return child;
 	} };
 	const reply = { text() {}, reasoning() {}, session: s => sessions.push(s), tool: t => cards.push(t), approve: () => { throw Error('duplicate approval'); } };
-	const controls = { breezellTools: tools, callBreezellTool: async (...args) => { calls.push(args); return { text: 'found' }; } };
+	const controls = { breezellTools: tools, callBreezellTool: async (...args) => { calls.push(args); return found; } };
 	const send = (extra = {}, keep = false) => runAgyTurn(target, { model: 'gemini-test', text: 'private request', mode: 'agent', attachments: [], cwd: dir,
 		breezellRuntime: { version: 1, systemPrompt: prompt, context: 'active file' }, ...extra }, reply, token, s => s, run, undefined,
 		{ ...controls, ...(keep && { keepAlive: { conversation: 'one', pool } }) });
@@ -356,7 +415,7 @@ function stream() {
 			}
 		}
 	};
-	return { id, local, children, calls, cards, sessions, token, send, rpc, call, init, pool };
+	return { id, local, children, calls, cards, sessions, token, send, rpc, call, init, pool, answerWith: next => { found = next; } };
 }
 
 async function until(predicate) {
@@ -405,6 +464,30 @@ test('Managed Gemini sends only attachment references and never writes media fil
 	assert.ok(!readdirSync(f.local).some(name => name.endsWith('.pdf') || name.endsWith('.png')));
 	child.say({ event: 'result', result: result(f.id, usage(2, 1)) });
 	assert.equal((await running).error, undefined);
+});
+
+test('Gemini is told to open a picture that agy only saves, and nothing about a small one', async () => {
+	for (const [bytes, told] of [[AGY_INLINE_PICTURE_BYTES, undefined], [AGY_INLINE_PICTURE_BYTES + 1, PICTURES_SAVED_NOTE]]) {
+		const f = stream();
+		f.answerWith({ text: 'the picture', images: [{ mediaType: 'image/png', data: Buffer.alloc(bytes, 7).toString('base64') }] });
+		const running = f.send();
+		await until(() => f.children.length);
+		const child = f.children[0];
+		await f.init(child);
+		child.say({ event: 'result', result: result(f.id) });
+		await until(() => child.sent.length > 1);
+		const { content } = (await f.call()).result;
+		assert.equal(content[0].text, ['the picture', told].filter(Boolean).join('\n\n'), bytes + ' bytes');
+		assert.deepEqual([content.length, content[1].type, content[1].mimeType], [2, 'image', 'image/png']);
+		// Its look at that file is part of the result's own card.
+		for (const state of ['ACTIVE', 'DONE']) {
+			child.say({ event: 'step_update', step_update: { conversation_id: f.id, step_index: 8, state, step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/x/media_0.png' }, output: 'Showing binary file' } } });
+		}
+		child.say({ event: 'result', result: result(f.id, usage(2, 1)) });
+		assert.equal((await running).error, undefined);
+		assert.deepEqual(f.cards.filter(card => card.name === 'read_file'), []);
+	}
+	assert.notEqual(PICTURES_SAVED_NOTE, PICTURES_UNSEEN_NOTE);
 });
 
 test('A verified Gemini stream routes one native call, reuses the process, and refuses calls between turns', async () => {

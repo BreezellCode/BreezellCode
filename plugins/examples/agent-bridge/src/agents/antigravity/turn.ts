@@ -251,6 +251,12 @@ function savedName(attachment: Attachment, index: number): string {
 	return `${index + 1}-${base}${ext}`;
 }
 
+/** The most bytes of a picture that agy hands its model within a tool result (agy 1.6.4): a larger one it saves as a file, and the result only names it. */
+export const AGY_INLINE_PICTURE_BYTES = 10_240;
+const savedByAgy = (image: { readonly data: string }) => image.data.length * 3 / 4 - (/=*$/.exec(image.data)![0].length) > AGY_INLINE_PICTURE_BYTES;
+export const PICTURES_SAVED_NOTE = 'A picture of this result may be named below as a saved file instead of being shown. Open that path with read_file to see it, before you say anything about it or examine it in another way.';
+export const PICTURES_UNSEEN_NOTE = 'You cannot see a picture of this size in this conversation, because it began before that was possible. Say so, and ask the user to send the picture in a new conversation. Do not guess what it shows.';
+
 /** How many times a turn asks the user to let refused calls through (runAgyTurn), each time going on in a new program. */
 export const AGY_GRANT_ROUNDS = 3;
 
@@ -379,6 +385,7 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 		nativeRuntime: !!runtime,
 		own,
 		toolPathOf: files?.toolPathOf,
+		pictureNote: images => images.some(savedByAgy) ? gate?.pictures === false ? PICTURES_UNSEEN_NOTE : PICTURES_SAVED_NOTE : undefined,
 		callIdOf: agyCallIdOf,
 		approve: async request => {
 			const name = `mcp_${BREEZELL_MCP_SERVER}_${request.name}`;
@@ -460,7 +467,8 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	const compactLogName = turn.compact ? `compact-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log` : undefined;
 	const compactLog = compactLogName ? { local: path.join(run.folders.tools.local, compactLogName), agent: joinFor(run.folders.tools.agent)(run.folders.tools.agent, compactLogName) } : undefined;
 	const settings = agySettings(run.folders, attachedOutside(turn, pathFor).map(a => a.folder ? `${a.path.replace(/[\\/]+$/, '')}/` : a.path), { ownMcp, granted, trusted });
-	if (runtime) settings.permissions = { allow: ['mcp(breezell/*)'], deny: ['read_file(*)', 'command(*)', 'write_file(*)'] };
+	// Its read_file is answered for by a hook (runtime.ts RUNTIME_LOOK): a rule against it here would win over the hook.
+	if (runtime) settings.permissions = { allow: ['mcp(breezell/*)'], deny: ['command(*)', 'write_file(*)'] };
 	const args = agyTurnArgs(turn, run, settings, compactLog ? { logFile: compactLog.agent } : undefined);
 	const eager = Object.fromEntries(host.names.filter(name => host.eager.has(name) || own.some(tool => tool.name === name)).map(name => [name, { eager: true }]));
 	// Breezell's own tool names (excluding user MCP tools bridged through Breezell), for separating tools vs MCP in TokenBreakdown.
@@ -972,7 +980,8 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 			const info = (s.tool_info && typeof s.tool_info === 'object' ? s.tool_info : {}) as { name?: unknown; parameters?: unknown; output?: unknown; error?: { message?: unknown } };
 			const { name, input, mcp } = agyCallOf(typeof s.tool_name === 'string' ? s.tool_name : typeof info.name === 'string' ? info.name : 'tool', info.parameters && typeof info.parameters === 'object' ? info.parameters as Record<string, unknown> : undefined);
 			// Breezell renders these calls directly, including its own approval and result cards.
-			if (runtime ? name.startsWith('mcp_breezell_') : isEditorSubagentCall(name, 'mcp_breezell_')) return;
+			// Its look at a picture a result saved belongs to that result's card.
+			if (runtime ? name.startsWith('mcp_breezell_') || name === 'read_file' : isEditorSubagentCall(name, 'mcp_breezell_')) return;
 			if (OWN_TOOLS_OFF.has(name) || UNSHOWN_TOOLS.has(name)) {
 				return;
 			}
