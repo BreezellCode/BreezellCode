@@ -337,3 +337,21 @@ test('a connection change retires idle processes immediately and lets a busy tur
 	assert.equal(active.agent.exited, true);
 	assert.equal(pool.size, 0);
 });
+
+test('no more than MAX_IDLE programs wait: the one idle the longest goes; one at work is never closed for it', async () => {
+	const progs = programs();
+	let now = 0;
+	const pool = poolOf({ now: () => ++now });
+	const working = await turn(pool, progs, 'working');
+	for (let i = 0; i < ka.MAX_IDLE + 2; i++) {
+		await (await turn(pool, progs, `c${i}`)).end();
+	}
+	await flush();
+	assert.equal(progs.alive().length, ka.MAX_IDLE + 1, 'those waiting, and the one at work');
+	assert.ok(working.agent.alive);
+	assert.deepEqual(['c0', 'c1', 'c2', 'c4'].map(c => pool.has(c)), [false, false, true, true]);
+	assert.equal((await turn(pool, progs, 'c4')).reused, true, 'one that still waits goes on');
+	await working.end();
+	await pool.closeAll('test');
+	assert.equal(progs.alive().length, 0);
+});

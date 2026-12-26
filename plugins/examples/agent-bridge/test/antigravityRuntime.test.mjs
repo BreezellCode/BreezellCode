@@ -444,6 +444,33 @@ test('A verified Gemini stream routes one native call, reuses the process, and r
 	assert.ok(!existsSync(join(f.local, 'connection.json')));
 });
 
+test('Gemini stopped half way: no error, and the next message starts a session told the conversation, the notice of the cut and nothing twice', async () => {
+	const f = stream(), running = f.send();
+	await until(() => f.children.length);
+	const child = f.children[0];
+	await f.init(child);
+	child.say({ event: 'result', result: result(f.id) });
+	await until(() => child.sent.length > 1);
+	assert.equal((await f.call()).result.content[0].text, 'found');
+	f.token.cancel();
+	child.say({ event: 'result', result: { ...result(f.id, usage(4, 1)), status: 'INTERRUPTED' } });
+	child.end(130);
+	const stopped = await running;
+	assert.deepEqual([stopped.session, stopped.error], [f.id, undefined]);
+	assert.ok(!existsSync(join(f.local, 'connection.json')), 'its connection is closed with it');
+	const next = stream();
+	const second = next.send({ text: 'it must also be read-only', notices: ['[System Notice] cut short, still open: the form'], history: [{ role: 'user', text: 'private request' }, { role: 'assistant', text: 'Now the form' }] });
+	await until(() => next.children.length);
+	await next.init(next.children[0]);
+	next.children[0].say({ event: 'result', result: result(next.id) });
+	await until(() => next.children[0].sent.length > 1);
+	const { content } = next.children[0].sent[1].message;
+	for (const said of ['private request', 'Now the form', 'it must also be read-only', 'cut short, still open: the form']) assert.equal(content.split(said).length, 2, `${said} once: ${content}`);
+	assert.ok(content.indexOf('Now the form') < content.indexOf('it must also be read-only'));
+	next.children[0].say({ event: 'result', result: result(next.id, usage(10, 2)) });
+	assert.equal((await second).error, undefined);
+});
+
 for (const fault of ['lost output', 'wrong session', 'usage write failure']) {
 	test('Gemini reports ' + fault + ' without repeating a delivered request', async () => {
 		const f = stream(), running = f.send();

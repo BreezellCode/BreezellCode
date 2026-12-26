@@ -10,7 +10,7 @@ import { wslPathOf, type Target } from '../../core/cli';
 import type { UsageLine } from '../../core/limits';
 import { folderName, joinFor } from '../../core/paths';
 import { languageKey } from '../../core/texts';
-import type { ModelUsage, Turn, TurnControls, TurnFiles, TurnResult } from '../../core/turn';
+import type { ModelUsage, TaskItem, TaskLists, Turn, TurnControls, TurnFiles, TurnResult } from '../../core/turn';
 import { folderFor, uriOfPath } from '../../core/workspace';
 import { fetchModels, type ClaudeModel } from './models';
 import { CLAUDE_PROGRAM, fetchUsage, inspect, nativeConfigDir, notInstalled, type Check } from './program';
@@ -37,11 +37,15 @@ export const OWN_MCP_SERVERS_KEY = 'claudeCode.ownMcpServers';
 export const AUTO_SYNC_MS = 120_000;
 /** How many sessions' usage totals are kept (the most recent): one a conversation. */
 const USAGE_SESSIONS_KEPT = 500;
+/** Where each session's to-do list is kept (ClaudeCodeBridge.taskLists), and how many sessions' (the most recent). */
+const TASKS_KEY = 'claudeCode.taskLists';
+const TASK_SESSIONS_KEPT = 100;
 
 export class ClaudeCodeBridge extends AgentBridge<Check> {
 	protected readonly program = CLAUDE_PROGRAM;
 	/** Its models take a start of Claude Code to list (initialize): another window's list of the same install is taken. */
 	protected readonly sharesModels = true;
+	protected readonly steers = true;
 	/** Each session's usage so far, per model (TurnControls.usageTotals), kept between runs. */
 	private readonly usageTotals: NonNullable<TurnControls['usageTotals']> = {
 		of: session => this.deps.memento?.get<Record<string, { totals: Record<string, ModelUsage>; at: number }>>(USAGE_KEY)?.[session]?.totals,
@@ -53,6 +57,19 @@ export class ClaudeCodeBridge extends AgentBridge<Check> {
 			const all = { ...(memento.get<Record<string, { totals: Record<string, ModelUsage>; at: number }>>(USAGE_KEY) ?? {}), [session]: { totals, at: Date.now() } };
 			const kept = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, USAGE_SESSIONS_KEPT);
 			void memento.update(USAGE_KEY, Object.fromEntries(kept));
+		},
+	};
+	/** Each session's to-do list (TurnControls.taskLists), kept between runs. */
+	private readonly taskLists: TaskLists = {
+		of: session => this.deps.memento?.get<Record<string, { items: TaskItem[]; at: number }>>(TASKS_KEY)?.[session]?.items,
+		keep: (session, items) => {
+			const memento = this.deps.memento;
+			if (!memento) {
+				return;
+			}
+			const all = { ...(memento.get<Record<string, { items: readonly TaskItem[]; at: number }>>(TASKS_KEY) ?? {}), [session]: { items, at: Date.now() } };
+			const kept = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, TASK_SESSIONS_KEPT);
+			void memento.update(TASKS_KEY, Object.fromEntries(kept));
 		},
 	};
 	/** The models offered last: a subagent's model is named as one of them. */
@@ -170,6 +187,7 @@ export class ClaudeCodeBridge extends AgentBridge<Check> {
 	protected controlsOf(): Partial<TurnControls> {
 		return {
 			usageTotals: this.usageTotals,
+			taskLists: this.taskLists,
 			ownMcpServers: vscode.workspace.getConfiguration(SECTION).get<boolean>(OWN_MCP_SERVERS_KEY, true) !== false,
 			modelIdOf: model => this.models?.find(m => m.id !== 'default' && (m.id === model || m.resolved === model))?.id,
 		};

@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import type { HandedOverProcesses } from './handOver';
 import type { KeptProcesses } from './keepAlive';
+import type { ReadyProgram } from './ready';
 import type { ToolView } from './views';
 
 /** A mode a Breezell plugin added (vscode.breezell.AgentPluginMode, kept plain here). */
@@ -141,6 +142,12 @@ export interface TurnControls {
 	 * meanwhile (its subagents' ends wait for the next turn, as Breezell's own subagents' reports wait for theirs).
 	 */
 	handOver?: (reason?: 'message' | 'stop') => boolean;
+	/**
+	 * What Breezell tells the turn while it works (vscode.breezell.Agent.steer), set by the turn while it runs. Told while
+	 * a call of one of Breezell's tools is open, before its result is given: the agent takes it in with that result, in
+	 * the same turn. False: it cannot.
+	 */
+	steer?: (change: Steer) => boolean;
 	/** Where a turn ended for a new message leaves its program, with its subagents at work, for the conversation's next turn. */
 	handedOver?: { readonly pool: HandedOverProcesses; readonly conversation: string };
 	/** One of the plugin's models for a model a message names (claude-haiku-5-5 → haiku): a subagent's, for its page. */
@@ -157,15 +164,23 @@ export interface TurnControls {
 	 * so a turn tells only what it added to them.
 	 */
 	usageTotals?: { of(session: string): Readonly<Record<string, ModelUsage>> | undefined; keep(session: string, totals: Record<string, ModelUsage>): void };
+	/** Each session's to-do list, for an agent whose calls name one item of it (Claude Code's taskList.ts): a turn's calls go on with it. */
+	taskLists?: TaskLists;
 	/**
 	 * The agent's program kept between this conversation's turns (keepAlive.ts), while the user turned that on; none: a
 	 * program a turn. `recordOf`: where the agent keeps a session's record, as this computer reaches it (a kept program
 	 * is not gone on with once that changed by something else).
 	 */
 	keepAlive?: { readonly pool: KeptProcesses; readonly conversation: string; readonly recordOf?: (session: string) => string | undefined };
+	/** A program started ahead for a new conversation that works the user's screen (ready.ts); none: each starts its own. */
+	ready?: ReadyProgram;
 	/** What the session in `turn.session` was told of Breezell's plugin mode (pluginModeToldOf), as kept with the plugin; none: nothing. */
 	pluginModeTold?: string;
 }
+
+/** An item of an agent's to-do list, as kept between its turns. `over`: of a list that was all done when a later turn began. */
+export interface TaskItem { readonly id: string; readonly text: string; readonly status: 'pending' | 'in_progress' | 'completed'; readonly over?: boolean }
+export interface TaskLists { of(session: string): readonly TaskItem[] | undefined; keep(session: string, items: readonly TaskItem[]): void }
 
 /** The files the agent names, as Breezell reaches them: their URIs, and (for a Write it asks about) their text now. */
 export interface TurnFiles {
@@ -188,6 +203,14 @@ export type TurnResult = { session?: string; error?: string; entry?: string; api
 
 /** After asking it to stop, how long the agent may take before its process is ended. */
 export const STOP_GRACE_MS = 3000;
+
+/** What Breezell tells a turn while it works (vscode.breezell.AgentSteer). */
+export type Steer = { readonly message?: string; readonly quickThinking?: boolean };
+/** As Breezell sent it: only what is known here, of the kind it is. */
+export const steerOf = (change: unknown): Steer => {
+	const { message, quickThinking } = (change ?? {}) as { message?: unknown; quickThinking?: unknown };
+	return { ...(typeof message === 'string' && message.trim() ? { message } : {}), ...(typeof quickThinking === 'boolean' ? { quickThinking } : {}) };
+};
 
 /** The effort levels Breezell's model menu offers. */
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;

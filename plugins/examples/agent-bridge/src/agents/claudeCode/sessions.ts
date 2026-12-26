@@ -9,6 +9,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { removeTree } from '../../core/files';
+import { isTaskListTool, TaskList } from './taskList';
 import { isSubagentTool, UNSHOWN_TOOLS, viewOfResult, viewOfUse, withUri, type ToolView } from './views';
 
 /** One message of a session, with the id of the record it comes from (vscode.breezell.AgentConversationMessage). */
@@ -129,6 +130,8 @@ function readMessages(text: string, cwd: string, titleOf: TitleOf, uriOf: ((path
 	/** Subagent calls that returned at once, their subagent in the background: each ends with Claude Code's notification. */
 	const background = new Map<string, Extract<SessionMessage, { role: 'tool' }>>();
 	const hidden = new Set<string>();
+	/** Its to-do list, of which each call names one item. */
+	const taskList = new TaskList();
 	/** A background subagent's end, as Claude Code's notification tells it: done with its report, failed, or stopped. */
 	const endInBackground = (notification: string) => {
 		const id = tagOf(notification, 'tool-use-id');
@@ -180,7 +183,7 @@ function readMessages(text: string, cwd: string, titleOf: TitleOf, uriOf: ((path
 				if (tool) {
 					tool.status = part.is_error ? 'error' : 'done';
 					// What it was, from Claude Code's own record of the result (that of the record's one result).
-					const view = withUri(part.is_error ? viewOfUse(tool.name, tool.input) : viewOfResult(tool.name, tool.input, results.length === 1 ? r.toolUseResult : undefined), path => uriOf?.(path));
+					const view = isTaskListTool(tool.name) ? taskList.ends(part.tool_use_id, part.is_error === true, textOf(part.content), results.length === 1 ? r.toolUseResult : undefined) : withUri(part.is_error ? viewOfUse(tool.name, tool.input) : viewOfResult(tool.name, tool.input, results.length === 1 ? r.toolUseResult : undefined), path => uriOf?.(path));
 					// A subagent sent to the background: its call returns at once with a note for the model (never shown).
 					const launched = !part.is_error && isSubagentTool(tool.name) && results.length === 1 && (r.toolUseResult?.status === 'async_launched' || r.toolUseResult?.isAsync === true);
 					if (view?.kind === 'subagent' && launched) {
@@ -205,6 +208,7 @@ function readMessages(text: string, cwd: string, titleOf: TitleOf, uriOf: ((path
 			if (said.trim() && isTaskNotification(r, said)) {
 				endInBackground(said);
 			} else if (said.trim() && !LOCAL.test(said) && !INTERRUPTED.test(said)) {
+				taskList.turnStarts();
 				messages.push({ entry, role: 'user', text: cut(said, SESSION_LIMITS.textChars), ...at });
 			}
 			continue;
@@ -224,6 +228,7 @@ function readMessages(text: string, cwd: string, titleOf: TitleOf, uriOf: ((path
 				// Done or failed once its result is read; until then it is what ends the conversation for now.
 				const tool: Extract<SessionMessage, { role: 'tool' }> = { entry, role: 'tool', id: part.id, name: part.name, status: 'error', ...(title ? { title } : {}), ...(input ? { input } : {}), ...at };
 				pending.set(part.id, tool);
+				taskList.begins(part.id, part.name, input);
 				messages.push(tool);
 			}
 		}

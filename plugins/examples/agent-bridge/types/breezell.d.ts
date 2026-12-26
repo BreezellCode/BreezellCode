@@ -643,6 +643,16 @@ declare module 'vscode' {
 			readonly working?: readonly string[];
 		}
 
+		/**
+		 * What Breezell tells a running turn (Agent.steer). `message`: words of the user's, to reach the agent as the user's
+		 * own message. `quickThinking`: whether the next answers are awaited at once (it steers something that goes on
+		 * meanwhile): true, the least thinking its model has; false, as much as the turn started with.
+		 */
+		export interface AgentSteer {
+			readonly message?: string;
+			readonly quickThinking?: boolean;
+		}
+
 		export interface Agent {
 			/**
 			 * Answers a turn; `token` is cancelled when the user stops it. Throwing, or `error`, shows the error
@@ -665,6 +675,14 @@ declare module 'vscode' {
 			 * until the conversation's next turn.
 			 */
 			handOver?(conversationId: string, reason?: 'message' | 'stop'): boolean | Thenable<boolean>;
+			/**
+			 * Told to the turn running in `conversationId` while it works, without ending it (Breezell newer than 1.4.764).
+			 * Asked while a call of one of Breezell's tools is open, before its result is given: the agent is to take it in
+			 * with that result, never inside it, as an agent takes a result for content and not for what the user says. True:
+			 * taken. False, or none: it cannot, and Breezell tells the user's words at the end of the result, after a mark
+			 * its tools' description names.
+			 */
+			steer?(conversationId: string, change: AgentSteer): boolean | Thenable<boolean>;
 		}
 
 		/** What a block of a space shows, sent with `ui.setState`: a text, rows, bars or list items, after the block's type. */

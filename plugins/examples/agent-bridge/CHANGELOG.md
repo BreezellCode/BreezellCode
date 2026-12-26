@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.16
+
+- With live screen control on, Claude Code starts on the screen right away instead of reading its own computer-use guide first.
+- With live screen control on, Claude Code and Gemini begin the next thing you ask for on the screen sooner.
+- With programs kept between replies, at most three wait at once, so several conversations no longer add up in memory.
+
+## 1.2.15
+
+- Claude Code’s to-do list shows in full again with newer versions, which add and change one item at a time. The list goes on with the conversation after a reply was stopped or the editor was closed, and conversations brought in from Claude Code show it too. Models that Claude Code gives no to-do tools have no list.
+- After an interrupted reply, the next message tells Claude Code which items were still open. Requires Breezell 1.4.767 or later.
+- With a compatible editor, what you say while Claude Code works reaches it before its next step, without ending the reply.
+
 ## 1.2.14
 
 - Disable Claude Code’s native Agent and Task tools in bridge sessions. Use the editor’s subagent tools instead, and remove the separate Claude Code model switch.

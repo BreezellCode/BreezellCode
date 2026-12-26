@@ -18,11 +18,12 @@ import * as path from 'node:path';
 import { CheckCache, type SharedCheck } from './checks';
 import { installOf, locateProgram, nativeTarget, programStamp, wslPathOf, wslTarget, type Install, type ProgramSpec, type Runner, type Starter, type Target } from './cli';
 import { HandedOverProcesses } from './handOver';
-import { KEEP_ALIVE_SETTING, KeptProcesses, keepAliveMs } from './keepAlive';
+import { KEEP_ALIVE_SETTING, KeptProcesses, SCREEN_IDLE_MS, keepAliveMs } from './keepAlive';
+import { ReadyProgram } from './ready';
 import type { UsageLine } from './limits';
 import { localPathOf, wslWindowOf } from './paths';
 import { keepAliveRow, languageKey, type LanguageKey, type SignInStatus } from './texts';
-import { onceOf, pluginModeOf, pluginModeToldOf, processEnvOf, processSystemOf, type Reply, type Turn, type TurnControls, type TurnFiles, type TurnResult } from './turn';
+import { onceOf, pluginModeOf, pluginModeToldOf, processEnvOf, processSystemOf, type Reply, type Turn, steerOf, type TurnControls, type TurnFiles, type TurnResult } from './turn';
 import { folderFor, SameMachineHosts, textNow, uriOfPath } from './workspace';
 
 export const SECTION = 'agentBridge';
@@ -129,6 +130,8 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	private readonly shared: CheckCache | undefined;
 	/** The agent's programs kept between their conversations' turns, while the user turned that on (keepAlive.ts). */
 	protected readonly kept: KeptProcesses;
+	/** A program started ahead for the next new conversation, while the user has it work the screen (ready.ts). */
+	protected readonly ready: ReadyProgram;
 	/** Programs of turns that ended for a new message with subagents still at work in them, for their conversations' next turns (handOver.ts). */
 	protected readonly handedOver = new HandedOverProcesses({ log: line => console.log(line) });
 	protected disposed = false;
@@ -141,6 +144,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		this.shared = deps.shared?.(tile);
 		this.kept = new KeptProcesses({
 			idleMs: () => this.enabled() ? keepAliveMs(vscode.workspace.getConfiguration(SECTION).get<number>(KEEP_ALIVE_SETTING, 0)) : 0,
+			screenIdleMs: () => this.enabled() ? SCREEN_IDLE_MS : 0,
 			onChange: () => {
 				if (!this.disposed && this.enabled()) {
 					this.show();
@@ -149,6 +153,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 			...(deps.now ? { now: deps.now } : {}),
 			log: line => console.log(line),
 		});
+		this.ready = new ReadyProgram({ idleMs: () => this.enabled() ? SCREEN_IDLE_MS : 0, log: line => console.log(line) });
 	}
 
 	/** The agent's program: what it is called and where its installers put it. */
@@ -193,6 +198,8 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	 * the same install is taken as it is (tookModels). An agent that lists them from its check has nothing to share.
 	 */
 	protected readonly sharesModels: boolean = false;
+	/** Its turns take what Breezell tells them while they work (TurnControls.steer). */
+	protected readonly steers: boolean = false;
 	/** The models another window was given, taken as this window's (sharesModels). */
 	protected tookModels(_models: readonly vscode.breezell.AgentModel[]): void { }
 	/**
@@ -330,6 +337,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 				// Programs of another install (or of one no longer signed in) are not gone on with.
 				if (signedIn) {
 					void this.kept.closeAll('another install');
+					this.ready.close('another install');
 					void this.handedOver.closeAll('another install');
 				}
 			}
@@ -476,6 +484,8 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 				// A new message (or a Stop that keeps them) while its subagents work: the turn ends without stopping them (an
 				// agent that cannot says false).
 				handOver: (conversationId, reason) => this.turns.get(conversationId)?.handOver?.(reason === 'stop' ? 'stop' : 'message') ?? false,
+				// An agent without it hears what the user says meanwhile at the end of a result: Breezell tells it so.
+				...(this.steers ? { steer: (conversationId: string, change: vscode.breezell.AgentSteer) => this.turns.get(conversationId)?.steer?.(steerOf(change)) ?? false } : {}),
 			});
 			this.modelsOf = undefined;
 		}
@@ -503,6 +513,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		this.modelsOf = undefined;
 		// No more turns: none of its programs is kept.
 		void this.kept.closeAll('the agent is not offered now', finishTurns);
+		this.ready.close('the agent is not offered now');
 		void this.handedOver.closeAll('the agent is not offered now');
 	}
 
@@ -548,7 +559,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		// Breezell may stop one of its subagents (Stop on that subagent's page) while it runs.
 		// Its program kept between this conversation's turns, while the user turned that on.
 		const agentCwd = target.where === 'wsl' ? wslPathOf(cwd) : cwd;
-		const keeps = this.kept.enabled && !once;
+		const keeps = !once && (this.kept.enabled || breezellTools.some(tool => tool.name === 'desktop_steps'));
 		const recordOf = keeps ? await this.recordOf(target, agentCwd).catch(() => undefined) : undefined;
 		// Breezell's plugin mode for the conversation, and what its session was told of it (told again only when it changed)
 		const pluginMode = pluginModeOf((turn as { pluginMode?: unknown }).pluginMode);
@@ -558,8 +569,12 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		const controls: TurnControls = {
 			...this.controlsOf(),
 			...(typeof pluginModeTold === 'string' ? { pluginModeTold } : {}),
-			...(breezellTools.length ? { breezellTools, callBreezellTool: (...call: Parameters<NonNullable<typeof reply.callBreezellTool>>) => reply.callBreezellTool!(...call) } : {}),
+			...(breezellTools.length ? { breezellTools, callBreezellTool: (...call: Parameters<NonNullable<typeof reply.callBreezellTool>>) => {
+				if (/^desktop/.test(call[0])) { this.kept.worksScreen(turn.conversationId); }
+				return reply.callBreezellTool!(...call);
+			} } : {}),
 			...(keeps ? { keepAlive: { pool: this.kept, conversation: turn.conversationId, ...(recordOf ? { recordOf } : {}) } } : {}),
+			...(once ? {} : { ready: this.ready }),
 			handedOver: { pool: this.handedOver, conversation: turn.conversationId },
 		};
 		this.turns.set(turn.conversationId, controls);
@@ -643,6 +658,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 		this.invalidateCheck();
 		this.dropAgent();
 		this.kept.dispose();
+		this.ready.dispose();
 		void this.handedOver.closeAll('the plugin goes');
 		this.listeners.forEach(l => l.dispose());
 		this.listeners.length = 0;

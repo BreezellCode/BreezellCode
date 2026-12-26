@@ -466,7 +466,8 @@ async function runAgyProgram(target: Target, turn: Turn, reply: Reply, token: Ca
 	// Breezell's own tool names (excluding user MCP tools bridged through Breezell), for separating tools vs MCP in TokenBreakdown.
 	const ownTools = turn.compact ? undefined : new Set(host.names.filter(name => !mcpViews.has(`mcp_${BREEZELL_MCP_SERVER}_${name}`)));
 	// Its program kept between this conversation's turns: the kept one, when it was started just so (its session aside).
-	const keep = controls?.keepAlive?.pool.enabled ? controls.keepAlive : undefined;
+	controls?.keepAlive?.pool.offersScreen(controls.keepAlive.conversation, controls.breezellTools?.some(tool => tool.name === 'desktop_steps') === true);
+	const keep = controls?.keepAlive?.pool.mayKeep(controls.keepAlive.conversation) ? controls.keepAlive : undefined;
 	// A kept program started with other variables of Breezell's (Turn.env) is not this turn's.
 	const key = JSON.stringify({ args: withoutArg(args, '--conversation'), cwd: turn.cwd ?? '', tools: host.listTools(), eager, blockDelegation, ...(runtime ? { systemPrompt: runtime.systemPrompt, launch: run.runtime } : {}), ...(turn.env ? { env: turn.env } : {}) });
 	const taken = keep ? await keep.pool.take(keep.conversation, key, turn.session, turn.session ? keep.recordOf?.(turn.session) : undefined) : undefined;

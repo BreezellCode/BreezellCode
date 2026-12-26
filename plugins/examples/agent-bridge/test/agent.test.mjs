@@ -529,6 +529,18 @@ test('Breezell\'s memory lookup offered to Claude Code: an MCP server of the plu
 	await plainRun;
 });
 
+test('Breezell\'s screen control offered to Claude Code: its guide to one of its own is off, everything else stays', async () => {
+	for (const [name, off] of [['desktop_steps', 'Skill(computer-use),Skill(anthropic-skills:computer-use),Agent,Task'], ['memories_recall', 'Agent,Task']]) {
+		const child = fakeChild();
+		const running = agent.runTurn(target(child), { model: 'haiku', text: 'go', attachments: [], cwd: '/w' }, replyLog().reply, token(), p => p, undefined, { breezellTools: [{ name, description: 'What it does.', inputSchema: { type: 'object', properties: {} } }], callBreezellTool: async () => ({ text: 'ok' }) });
+		await tick();
+		assert.equal(child.args[child.args.indexOf('--disallowedTools') + 1], off);
+		child.say({ type: 'result', subtype: 'success', session_id: 's-1' });
+		child.end(0);
+		await running;
+	}
+});
+
 test('Breezell\'s terminal offered to Claude Code: its own shell is off, a command is asked about as a command, the call names its row, the shell is told', async () => {
 	const child = fakeChild();
 	const { reply } = replyLog();

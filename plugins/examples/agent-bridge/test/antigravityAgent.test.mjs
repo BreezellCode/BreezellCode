@@ -270,6 +270,32 @@ test('going on in its conversation: --conversation, no session note again, chang
 	rmSync(s.dir, { recursive: true, force: true });
 });
 
+test('stopped half way, then a supplement: it goes on in its conversation, and its message has what the user said and Breezell\'s notice of the cut', async () => {
+	const notice = '[System Notice] The user pressed Stop on your previous reply before it finished.\n\nYour to-do list still had these open when it was cut short:\n- [pending] Add the field to the form';
+	const stopped = setup();
+	await startedOf(stopped);
+	stopped.child.kill = () => { };
+	stopped.child.say({ event: 'init', conversation_id: 'c1', init: {} });
+	step(stopped.child, { step_index: 1, state: 'ACTIVE', step_type: 'PLANNER_RESPONSE', text_delta: 'Now the form' });
+	await settle();
+	stopped.cancel.cancel();
+	stopped.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'INTERRUPTED' } });
+	stopped.child.end(130);
+	const { session, error } = await stopped.done;
+	assert.deepEqual([session, error], ['c1', undefined], 'its conversation is known, and the Stop is no error');
+	const next = setup({ turn: { session, text: 'it must also be read-only', notices: [notice] } });
+	await startedOf(next);
+	const { args } = next.started[0];
+	assert.deepEqual(args.slice(args.indexOf('--conversation'), args.indexOf('--conversation') + 2), ['--conversation', 'c1']);
+	const { content } = next.child.sent[0].message;
+	assert.ok(content.startsWith('it must also be read-only'), content);
+	assert.ok(content.includes(`<breezell-notices>\nFrom Breezell, not from the user:\n\n${notice}`), content);
+	next.child.say({ event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS' } });
+	next.child.end(0);
+	await next.done;
+	for (const each of [stopped, next]) { rmSync(each.dir, { recursive: true, force: true }); }
+});
+
 test('a model error is one Breezell sends on; stopping is no error; a run that goes silent stops as stalled', async () => {
 	const failed = setup();
 	await startedOf(failed);
@@ -1244,6 +1270,8 @@ test('manual compaction (turn.compact): omits --disable-slash-commands, waits fo
 		conversation: 'conv-1',
 		pool: {
 			enabled: true,
+			offersScreen: () => { },
+			mayKeep: () => true,
 			take: async (conv, key) => { retired.push([conv, key]); return { kept: undefined, busy: false }; },
 			adopt: (conv, cand) => { adopted.push([conv, cand]); return true; },
 			release: async () => { },

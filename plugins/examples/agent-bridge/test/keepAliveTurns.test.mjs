@@ -16,8 +16,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
 const out = mkdtempSync(join(tmpdir(), 'agent-bridge-keptturns-'));
-await esbuild.build({ stdin: { contents: "export * as claude from './src/agents/claudeCode/index'; export * as agy from './src/agents/antigravity/index'; export * from './src/core/keepAlive';", resolveDir: root, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: join(out, 'kt.cjs'), logLevel: 'silent' });
-const { claude, agy, KeptProcesses } = require(join(out, 'kt.cjs'));
+await esbuild.build({ stdin: { contents: "export * as claude from './src/agents/claudeCode/index'; export * as agy from './src/agents/antigravity/index'; export * from './src/core/keepAlive'; export * from './src/core/ready';", resolveDir: root, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: join(out, 'kt.cjs'), logLevel: 'silent' });
+const { claude, agy, KeptProcesses, ReadyProgram } = require(join(out, 'kt.cjs'));
 test.after(() => rmSync(out, { recursive: true, force: true }));
 
 const flush = async () => { for (let i = 0; i < 8; i++) { await new Promise(resolve => setImmediate(resolve)); } };
@@ -147,6 +147,49 @@ test('Claude Code kept: work said between turns closes it; the next turn starts 
 	await claudeAnswers(() => started[1], 1, 's1');
 	await t2;
 	await pool.closeAll('test');
+});
+
+test('a conversation that works the screen keeps its program with keeping off, and the next new one finds a program started', async () => {
+	const pool = new KeptProcesses({ idleMs: () => 0, screenIdleMs: () => 60_000 }), ready = new ReadyProgram({ idleMs: () => 60_000 });
+	const { started, target } = launcher(), screen = [{ name: 'desktop_steps', description: 'Works the screen.', inputSchema: { type: 'object', properties: {} } }];
+	const turnOf = (conversation, n, session, { tools = screen, rules } = {}) => claude.runTurn(target, { model: 'haiku', text: `msg ${n}`, attachments: [], cwd: '/w', ...(rules ? { rules } : {}), ...(session ? { session } : {}) }, reply().reply, token(), p => p, undefined, { keepAlive: { pool, conversation }, ready, breezellTools: tools, callBreezellTool: async () => ({ text: 'done' }) });
+	// Offered the screen, not used: its program ends with the turn, and none is made ready.
+	const idle = turnOf('talks', 1);
+	await claudeAnswers(() => started[0], 1, 's0');
+	assert.equal((await idle).session, 's0');
+	assert.deepEqual([started.length, pool.size, ready.waiting], [1, 0, false]);
+	// Used: it stays, and one more waits for a conversation that has not begun.
+	const first = turnOf('works', 1);
+	await until(() => started[1], 'started');
+	pool.worksScreen('works');
+	await claudeAnswers(() => started[1], 1, 's1');
+	await first;
+	assert.deepEqual([started.length, pool.size, ready.waiting], [3, 1, true]);
+	assert.equal(userMessages(started[2]).length, 0);
+	const again = turnOf('works', 2, 's1');
+	await claudeAnswers(() => started[1], 2, 's1');
+	await again;
+	// It answers what Claude Code asks about the tools meanwhile, and nothing else.
+	const sent = started[2].sent.length;
+	started[2].say({ type: 'control_request', request_id: 'r1', request: { subtype: 'mcp_message', server_name: 'breezell', message: { jsonrpc: '2.0', id: 1, method: 'tools/list' } } });
+	await until(() => started[2].sent.length > sent, 'tools told');
+	assert.match(JSON.stringify(started[2].sent.at(-1)), /desktop_steps/);
+	const next = turnOf('new', 1);
+	await claudeAnswers(() => started[2], 1, 's2');
+	assert.equal((await next).session, 's2');
+	assert.equal(started.length, 3, 'the program that waited was taken');
+	assert.equal(started[2].sent.filter(m => m.request?.subtype === 'initialize').length, 1);
+	// Taken, not used for the screen: it goes. Another kind (other rules) does not take one that waits.
+	assert.deepEqual([pool.size, ready.waiting], [1, false]);
+	ready.prepare();
+	assert.equal(started.length, 4);
+	const other = turnOf('other', 1, undefined, { rules: 'Be brief.' });
+	await claudeAnswers(() => started[4], 1, 's3');
+	await other;
+	await until(() => started[3].exitCode !== null, 'the one that waited is closed');
+	ready.dispose();
+	pool.dispose();
+	await until(() => started.every(child => child.exitCode !== null), 'all closed');
 });
 
 test('Claude Code with keeping off: a program a turn, as before', async () => {

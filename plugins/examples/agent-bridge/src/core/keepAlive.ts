@@ -15,6 +15,9 @@
  * - The idle time counts from the end of its last turn. What the program says while idle that is work (its model, a
  *   question to the user) has no turn to go to: the program is closed. Anything else it says neither keeps it longer
  *   nor closes it.
+ * - A conversation that works the user's screen keeps its program without the setting (worksScreen), for SCREEN_IDLE_MS:
+ *   what the user says there should be answered by a hand on the mouse, not by a program that starts.
+ * - No more than MAX_IDLE wait at once (some 300 MB each): one more, and the one idle the longest is closed.
  * - It is closed when its idle time is up, when keeping is turned off, and with everything when the tile is turned off,
  *   another install of the agent is found, or the plugin goes; a program that ended by itself is forgotten.
  */
@@ -24,6 +27,12 @@ import type { AgentChild } from './process';
 /** The setting: how many minutes a conversation's program may stay idle; 0: not kept (the default). */
 export const KEEP_ALIVE_SETTING = 'keepAlive.minutes';
 export const KEEP_ALIVE_MAX_MINUTES = 240;
+
+/** How long the program of a conversation that has worked the screen waits for the next thing the user says, at least. */
+export const SCREEN_IDLE_MS = 10 * 60_000;
+
+/** How many programs may wait for their conversations' next turns at once. */
+export const MAX_IDLE = 3;
 
 /** The setting's value as the time a program may stay idle; 0: off. */
 export function keepAliveMs(minutes: unknown): number {
@@ -61,6 +70,8 @@ type Slot = {
 export interface KeptProcessesOptions {
 	/** How long a program may stay idle now; 0: none is kept. */
 	readonly idleMs: () => number;
+	/** How long the program of a conversation that has worked the screen may stay idle, whatever the setting says; 0: as any other. */
+	readonly screenIdleMs?: () => number;
 	/** The kept programs changed (one kept, taken, closed): the tile's page says how many. */
 	readonly onChange?: () => void;
 	/** A record's stamp (its size and time); undefined when it cannot be told. Tests give their own. */
@@ -87,11 +98,45 @@ export class KeptProcesses {
 	private readonly closing = new Set<AgentChild>();
 	private disposed = false;
 
+	/** The conversations whose agent may work the screen in the turn under way, and whether it has. */
+	private readonly screen = new Map<string, boolean>();
+
 	constructor(private readonly options: KeptProcessesOptions) { }
 
 	/** Whether programs are kept now. */
 	get enabled(): boolean {
 		return !this.disposed && this.options.idleMs() > 0;
+	}
+
+	/** A turn of this conversation begins, and its agent is offered the screen or not. */
+	offersScreen(conversation: string, offered: boolean): void {
+		if (!offered) {
+			this.screen.delete(conversation);
+		} else if (!this.screen.has(conversation)) {
+			this.screen.set(conversation, false);
+		}
+	}
+
+	/** The agent works the screen in this conversation: its program waits for what the user says next. */
+	worksScreen(conversation: string): void {
+		if (this.screen.has(conversation)) {
+			this.screen.set(conversation, true);
+		}
+	}
+
+	/** Whether this conversation has worked the screen. */
+	onScreen(conversation: string): boolean {
+		return this.screen.get(conversation) === true;
+	}
+
+	/** How long this conversation's program may stay idle now. */
+	private idleMsOf(conversation: string): number {
+		return this.disposed ? 0 : Math.max(this.options.idleMs(), this.onScreen(conversation) ? this.options.screenIdleMs?.() ?? 0 : 0);
+	}
+
+	/** Whether a program that starts for this conversation may be one that is kept: that it works the screen shows only later. */
+	mayKeep(conversation: string): boolean {
+		return this.enabled || !this.disposed && this.screen.has(conversation) && (this.options.screenIdleMs?.() ?? 0) > 0;
 	}
 
 	/** How many programs are kept, working or waiting. */
@@ -119,8 +164,9 @@ export class KeptProcesses {
 		}
 		this.clearTimer(slot);
 		const { kept } = slot;
-		if (!this.enabled || !kept.agent.alive || kept.key !== key || !session || kept.session !== session) {
-			const why = !this.enabled ? 'not kept now' : !kept.agent.alive ? 'it ended' : kept.key !== key ? 'started otherwise' : 'another session';
+		const keeps = this.idleMsOf(conversation) > 0;
+		if (!keeps || !kept.agent.alive || kept.key !== key || !session || kept.session !== session) {
+			const why = !keeps ? 'not kept now' : !kept.agent.alive ? 'it ended' : kept.key !== key ? 'started otherwise' : 'another session';
 			await this.retireSlot(conversation, slot, why);
 			return { busy: false };
 		}
@@ -148,7 +194,7 @@ export class KeptProcesses {
 	 * is under way there): then this one is the turn's own, and is not kept.
 	 */
 	adopt(conversation: string, kept: KeptProcess): boolean {
-		if (!this.enabled) {
+		if (!this.mayKeep(conversation)) {
 			return false;
 		}
 		const other = this.slots.get(conversation);
@@ -187,8 +233,9 @@ export class KeptProcesses {
 			await kept.agent.close();
 			return;
 		}
-		if (!this.enabled || !kept.agent.alive) {
-			await this.retireSlot(conversation, slot, !this.enabled ? 'not kept now' : 'it ended');
+		const keeps = this.idleMsOf(conversation) > 0;
+		if (!keeps || !kept.agent.alive) {
+			await this.retireSlot(conversation, slot, !keeps ? 'not kept now' : 'it ended');
 			return;
 		}
 		const stamp = record ? await this.stampOf(record) : undefined;
@@ -209,7 +256,16 @@ export class KeptProcesses {
 			}
 		};
 		this.arm(conversation, slot);
+		this.closeSpare();
 		this.changed();
+	}
+
+	/** Those idle the longest, past the number that may wait. */
+	private closeSpare(): void {
+		const idle = [...this.slots].filter(([, slot]) => slot.state === 'idle').sort(([, a], [, b]) => (a.idleSince ?? 0) - (b.idleSince ?? 0));
+		for (const [conversation, slot] of idle.slice(0, Math.max(0, idle.length - MAX_IDLE))) {
+			void this.retireSlot(conversation, slot, `${MAX_IDLE} others wait`);
+		}
 	}
 
 	/** Closed now (its turn was stopped or failed, or it is unfit): resolves once it is gone. */
@@ -228,7 +284,7 @@ export class KeptProcesses {
 			if (slot.state !== 'idle') {
 				continue;
 			}
-			if (!this.enabled) {
+			if (this.idleMsOf(conversation) <= 0) {
 				void this.retireSlot(conversation, slot, 'not kept now');
 			} else {
 				this.arm(conversation, slot);
@@ -255,7 +311,7 @@ export class KeptProcesses {
 
 	private arm(conversation: string, slot: Slot): void {
 		this.clearTimer(slot);
-		const idleMs = this.options.idleMs();
+		const idleMs = this.idleMsOf(conversation);
 		const left = Math.max(0, (slot.idleSince ?? this.now()) + idleMs - this.now());
 		slot.timer = setTimeout(() => {
 			slot.timer = undefined;
