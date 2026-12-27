@@ -8,7 +8,7 @@ import {
 
 const NOW = 1_800_000_000_000;
 const session = (more: Partial<Session> = {}): Session => ({
-	id: 's', conversationId: 'c', objective: 'tests pass', status: 'working', overrides: {}, rounds: 0, idleTurns: 0, failingTurns: 0, checksFailed: 0, blockedReports: 0,
+	id: 's', conversationId: 'c', objective: 'tests pass', status: 'working', overrides: {}, rounds: 0, idleTurns: 0, failingTurns: 0, unreportedTurns: 0, checksFailed: 0, blockedReports: 0,
 	runStartedAt: NOW, activeMs: 0, checkTokens: 0, uncountedReplies: 0, startIndex: 0, checkedIndex: 0, waitingFor: 0, totalRounds: 0, createdAt: NOW, ...more,
 });
 const LIMITS20 = { rounds: 20, tokens: 0, minutes: 0 };
@@ -275,6 +275,8 @@ suite('what the AI reads', () => {
 			assert.ok(text.includes(words), words);
 		}
 		assert.ok(!continuationContext({ kind: 'continue' }, facts, '', false).includes('persistent_report'), 'no tools, none named');
+		assert.ok(!continuationContext({ kind: 'continue', unreported: true }, facts, '', false).includes('persistent_report'));
+		assert.ok(continuationContext({ kind: 'continue', unreported: true }, facts, '', true).includes('ended without persistent_report'));
 		assert.ok(!continuationContext({ kind: 'continue' }, facts, '', false).includes('<request>'), 'turned on alone, no request of its own');
 	});
 	test('a blocker is audited once before it stops for the user', () => {
@@ -310,6 +312,7 @@ suite('the check', () => {
 		assert.deepEqual(parseVerdict('{"status":"met","reason":"ok"}'), { status: 'met', reason: 'ok', next: '' });
 		assert.deepEqual(parseVerdict('Here it is:\n```json\n{"status":"not_met","reason":"r","next":"n"}\n```'), { status: 'not_met', reason: 'r', next: 'n' });
 		assert.equal(parseVerdict('{"status":"needs_user"}')?.status, 'needs_user');
+		assert.equal(parseVerdict('The test { a: 1 } passed, so {it} holds.\n{"status":"met","reason":"ok"}')?.status, 'met', 'thought aloud first, with braces');
 	});
 	test('anything else is no verdict: work is never done by accident', () => {
 		for (const text of ['', 'met', 'It is met.', '{"status":"done"}', '{"status":true}', '{status:"met"}', '[]', '{"reason":"met"}', '{"status":"MET"}']) {

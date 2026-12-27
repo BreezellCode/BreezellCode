@@ -14,7 +14,7 @@
 	"config.maxTokens": "Cuántos tokens nuevos puede usar una ejecución (sin contar lecturas de caché): 500k, 2m u off para sin límite.",
 	"config.maxMinutes": "Cuántos minutos puede durar una ejecución. 0: sin límite.",
 	"config.checkMode": "Cuándo un modelo comprueba el trabajo frente a tus peticiones antes de que la ejecución se detenga.",
-	"config.checkMode.whenDone": "Cuando la IA dice que terminó, o un turno no hizo nada.",
+	"config.checkMode.whenDone": "Cuando la IA dice que terminó, un turno no hizo nada, o dos turnos seguidos acabaron sin informe.",
 	"config.checkMode.everyTurn": "Después de cada turno (más minucioso, cuesta más).",
 	"config.checkMode.off": "Nunca: la ejecución se detiene cuando la IA dice que terminó.",
 	"config.checkModel": "El modelo que comprueba el trabajo, como provider/model. Vacío: el modelo del chat. Elige uno con el comando Persistent: Modelo que comprueba el trabajo.",

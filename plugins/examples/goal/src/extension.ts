@@ -51,6 +51,8 @@ export function activate(context: vscode.ExtensionContext): { engine?: Persisten
 	};
 
 	let toolsRegistered = false;
+	/** The user lets the AI have them: registered ones that are not allowed are not offered to it. */
+	let toolsAllowed = false;
 	const engine = new PersistentEngine({
 		api: breezell,
 		load: () => ({ sessions: context.workspaceState.get(STORE_KEY), legacy: context.workspaceState.get(LEGACY_KEY) }),
@@ -64,7 +66,7 @@ export function activate(context: vscode.ExtensionContext): { engine?: Persisten
 		settings,
 		tell,
 		sendsContext: () => newer,
-		hasTools: () => toolsRegistered,
+		hasTools: () => toolsRegistered && toolsAllowed,
 	});
 
 	// --- the AI's tools ------------------------------------------------------------------------------
@@ -219,7 +221,12 @@ export function activate(context: vscode.ExtensionContext): { engine?: Persisten
 	};
 	const syncTools = () => {
 		if (hasPermission('agent.tools')) {
-			void breezell.permissionState('agent.tools').then(state => { if (state === 'granted') { registerTools(); } }, () => undefined);
+			void breezell.permissionState('agent.tools').then(state => {
+				toolsAllowed = state === 'granted';
+				if (toolsAllowed) {
+					registerTools();
+				}
+			}, () => undefined);
 		}
 	};
 	const syncWithPermissions = () => {

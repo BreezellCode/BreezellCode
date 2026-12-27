@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1
+
+- It no longer tells the AI to keep going again and again when the work is finished and the AI only said so in words. After two turns without a report the work is checked, and the run ends when it is done.
+- When you have not allowed the plugin's tools for the AI, the AI is no longer asked to use them, and what it says at the end of each turn is checked.
+- Pause while the AI is working: the AI is told that you paused, instead of getting an error when it asks how the run stands.
+- When the AI reports that it is done and the check cannot reach a verdict, it asks once more and then leaves it to you, instead of going on.
+- A reply that ended just before you started a task is no longer taken for the task's first turn.
+
 ## 1.2.0
 
 Goal is now **Persistent**, after the persistent mode of Codex CLI, for every model. It is called Persistent in every language, as in Codex; what it says is in yours.

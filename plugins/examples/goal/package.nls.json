@@ -14,7 +14,7 @@
 	"config.maxTokens": "How many new tokens one run may use (cache reads not counted): 500k, 2m, or off for no limit.",
 	"config.maxMinutes": "How many minutes one run may take. 0: no limit.",
 	"config.checkMode": "When a model checks the work against your requests before the run stops.",
-	"config.checkMode.whenDone": "When the AI says it is done, or a turn did no work.",
+	"config.checkMode.whenDone": "When the AI says it is done, a turn did no work, or two turns in a row ended without a report.",
 	"config.checkMode.everyTurn": "After every turn (more thorough, costs more).",
 	"config.checkMode.off": "Never: the run stops when the AI says it is done.",
 	"config.checkModel": "The model that checks the work, as provider/model. Empty: the chat model. Use the command Persistent: Model That Checks the Work to pick one.",

@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-26T14:22:10.000Z",
+	"updatedAt": "2026-12-27T19:22:01.800Z",
 	"plugins": [
 		{
 			"id": "breezell.agent-bridge",
@@ -406,7 +406,7 @@
 			"id": "breezell.goal",
 			"displayName": "Persistent",
 			"description": "Persistent mode for every model: the AI keeps working on your request until it is done and verified, checks its own work, sleeps while it waits for something outside, and stops at the limits you set. Pause, stop or turn it off at any time.",
-			"version": "1.2.0",
+			"version": "1.2.1",
 			"apiVersion": 1,
 			"categories": [],
 			"tags": [
@@ -478,11 +478,11 @@
 				}
 			},
 			"package": {
-				"path": "packages/breezell.goal/1.2.0/breezell.goal-1.2.0.vsix",
-				"sha256": "1bb3375c94b090dabc35fafae2e63dc7e5874d9ee9c531ad658a7a66eeb7873e",
-				"size": 217091
+				"path": "packages/breezell.goal/1.2.1/breezell.goal-1.2.1.vsix",
+				"sha256": "b1dadc5fbe3655cae9afea43b05a501dbb6c3313c1b8d462f74fe2a6a91d5170",
+				"size": 220208
 			},
-			"updatedAt": "2026-12-15T11:26:26.055Z",
+			"updatedAt": "2026-12-27T19:22:01.800Z",
 			"breezellVersions": [
 				"all"
 			]

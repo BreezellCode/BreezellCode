@@ -14,7 +14,7 @@
 	"config.maxTokens": "1 回の実行で使える新しいトークン数（キャッシュ読み取りは除く）：500k、2m、または off で無制限。",
 	"config.maxMinutes": "1 回の実行の最大時間（分）。0：無制限。",
 	"config.checkMode": "実行を止める前に、モデルが依頼と照らして成果を確認するタイミング。",
-	"config.checkMode.whenDone": "AI が完了と言ったとき、またはターンで何もしなかったとき。",
+	"config.checkMode.whenDone": "AI が完了と言ったとき、ターンで何もしなかったとき、または報告のないまま 2 ターン続けて終わったとき。",
 	"config.checkMode.everyTurn": "毎ターンの後（より丁寧、コストは増えます）。",
 	"config.checkMode.off": "確認しない：AI が完了と言えば止まります。",
 	"config.checkModel": "成果を確認するモデル（provider/model 形式）。空欄：チャットのモデル。「Persistent：成果を確認するモデル」コマンドで選べます。",

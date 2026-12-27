@@ -66,6 +66,9 @@ const errorName = (error: unknown): string => (error as { name?: string })?.name
 const workOf = (conversation: vscode.breezell.Conversation) => conversation.messages as readonly WorkMessage[];
 /** Where what comes next in the conversation will be. */
 const nextIndexOf = (conversation: vscode.breezell.Conversation): number => lastMessageIndex(workOf(conversation)) + 1;
+/** What a tool says where no run goes. Nothing went wrong, so it is no error: the user paused or ended it while the AI worked. */
+const PAUSED_ANSWER = 'The user paused persistent mode in this conversation, so nothing was recorded. Finish the step you are on, say in your answer where the work stands, and end your turn. Do not call the persistent tools again until the user goes on.';
+const NOT_ON_ANSWER = 'Persistent mode is not at work in this conversation now, so there is nothing to report to. Answer the user as usual, and end your turn when you are done.';
 const clipped = (text: string, chars: number) => text.length > chars ? `${text.slice(0, chars)}...` : text;
 
 /** One timer per conversation: setting another replaces it. */
@@ -297,6 +300,7 @@ export class PersistentEngine {
 			rounds: 0,
 			idleTurns: 0,
 			failingTurns: 0,
+			unreportedTurns: 0,
 			checksFailed: 0,
 			blockedReports: 0,
 			runStartedAt: now,
@@ -410,7 +414,7 @@ export class PersistentEngine {
 		session.report = session.sleep = undefined;
 		session.sleepUntil = undefined;
 		session.waitingForPlan = undefined;
-		session.rounds = session.idleTurns = session.failingTurns = session.checksFailed = session.blockedReports = 0;
+		session.rounds = session.idleTurns = session.failingTurns = session.unreportedTurns = session.checksFailed = session.blockedReports = 0;
 		session.lastBlocker = undefined;
 		session.runStartedAt = now;
 		session.activeMs = 0;
@@ -641,29 +645,32 @@ export class PersistentEngine {
 
 	// --- what the AI reports -----------------------------------------------------------------------
 
-	/** The session a call of the AI is about: a tool is not told which conversation called it. */
-	private async _sessionOfCall(sessionId: unknown): Promise<Session | string> {
-		const running = this.running;
+	/**
+	 * The session a call of the AI is about: a tool is not told which conversation called it. One that is paused counts,
+	 * too: its turn may still be going, and what it says is not another conversation's.
+	 */
+	private async _sessionOfCall(sessionId: unknown): Promise<Session | ToolAnswer> {
+		const { sessions, running } = this;
 		if (typeof sessionId === 'string' && sessionId) {
-			return running.find(session => session.id === sessionId) ?? `No conversation in persistent mode has the session id ${sessionId}.`;
+			return sessions.find(session => session.id === sessionId) ?? { text: `No conversation in persistent mode has the session id ${sessionId}.`, isError: true };
 		}
-		if (running.length === 1) {
-			return running[0];
-		}
-		if (!running.length) {
-			return 'Persistent mode is not working in any conversation now: there is nothing to report.';
+		if (sessions.length <= 1) {
+			return sessions[0] ?? NOT_ON_ANSWER;
 		}
 		const conversations = await this._deps.api.chat.listConversations();
-		const atWork = running.filter(session => conversations.some(conversation => conversation.id === session.conversationId && conversation.activity !== 'idle'));
-		if (atWork.length === 1) {
-			return atWork[0];
-		}
-		return `Several conversations are in persistent mode. Call again with the session_id of this conversation's:\n${running.map(session => `${session.id}: ${clipped(session.objective || '(the user\'s requests)', 200)}`).join('\n')}`;
+		const atWork = sessions.filter(session => conversations.some(conversation => conversation.id === session.conversationId && conversation.activity !== 'idle'));
+		const asked = atWork.length ? atWork : running;
+		return asked.length === 1 ? asked[0] : !asked.length ? NOT_ON_ANSWER : {
+			text: `Several conversations are in persistent mode. Call again with the session_id of this conversation's:\n${asked.map(session => `${session.id}: ${clipped(session.objective || '(the user\'s requests)', 200)}`).join('\n')}`,
+			isError: true,
+		};
 	}
 
 	private async _forSessionOfCall(sessionId: unknown, answer: (session: Session) => ToolAnswer): Promise<ToolAnswer> {
 		const session = await this._sessionOfCall(sessionId);
-		return typeof session === 'string' ? { text: session, isError: true } : answer(session);
+		return typeof session === 'string' || 'text' in session ? session
+			: session.status === 'working' ? answer(session)
+				: session.status === 'paused' ? PAUSED_ANSWER : NOT_ON_ANSWER;
 	}
 
 	toolStatus(input: { readonly session_id?: unknown }): Promise<ToolAnswer> {
@@ -807,7 +814,8 @@ export class PersistentEngine {
 		}
 		return Promise.resolve(this._deps.api.chat.conversationOfTurn(turn.turnId)).then(conversationId => {
 			if (conversationId && this._sessions.has(conversationId)) {
-				return this._inTurn(conversationId, () => this._afterTurn(conversationId, turn.outcome, turn.mode));
+				// The turn before the user's message can end this late: it is not the run's, whose own first turn is still to begin.
+				return this._firstTurn.has(conversationId) ? undefined : this._inTurn(conversationId, () => this._afterTurn(conversationId, turn.outcome, turn.mode));
 			}
 			return undefined;
 		}, error => {
@@ -927,6 +935,9 @@ export class PersistentEngine {
 			return;
 		}
 		const waitingFor = await this._waitingFor(session, conversation);
+		if (!this._isRunning(session)) {
+			return;
+		}
 		// Its end starts a turn by itself. The work is not done, so there is nothing to look at or send yet.
 		if (waitingFor > 0) {
 			session.waitingFor = waitingFor;
@@ -944,8 +955,12 @@ export class PersistentEngine {
 		session.failingTurns = use.allFailed ? session.failingTurns + 1 : 0;
 		const seenUpTo = nextIndexOf(conversation);
 
+		// It can say how it stands, and did not. Told to go on it looks at finished work again, and again: so that ends in a check.
+		session.unreportedTurns = use.worked && !report ? session.unreportedTurns + 1 : 0;
+		const canReport = this._deps.hasTools();
+
 		// Blocked: once is answered with a blocked audit; the same blocker again, and it stops for the user.
-		let cause: ContinuationCause = { kind: 'continue' };
+		let cause: ContinuationCause = { kind: 'continue', unreported: canReport && session.unreportedTurns > 0 };
 		if (report?.status === 'blocked') {
 			session.blockedReports = sameBlocker(session.lastBlocker, report.summary) ? session.blockedReports + 1 : 1;
 			session.lastBlocker = report.summary;
@@ -987,8 +1002,18 @@ export class PersistentEngine {
 		}
 		// A report that did not run (declined, failed) still claims the work is done: that is checked, as a report is.
 		const claimsDone = report?.status === 'complete' || (!report && declinedClaimSince(messages, session.checkedIndex) === 'complete');
-		const needsCheck = cause.kind !== 'blockedAudit' && (checkMode === 'everyTurn' || (checkMode === 'whenDone' && (claimsDone || !use.worked)));
-		const verdict = needsCheck ? await this._check(session, messages, report) : undefined;
+		// Without the tools its words are all it can say it with, and only the check reads those.
+		const silent = session.unreportedTurns >= (canReport ? LIMITS.unreportedTurns : 1);
+		const needsCheck = cause.kind !== 'blockedAudit' && (checkMode === 'everyTurn' || (checkMode === 'whenDone' && (claimsDone || !use.worked || silent)));
+		let verdict = needsCheck ? await this._check(session, messages, report) : undefined;
+		if (needsCheck && !verdict && claimsDone && this._isRunning(session)) {
+			// To go on with work that the AI says is done helps nobody: asked once more, then it is the user's to look at.
+			verdict = await this._check(session, messages, report);
+			if (!verdict && this._isRunning(session)) {
+				session.checkedIndex = seenUpTo;
+				this._end(session, 'blocked', this._t.cantCheck);
+			}
+		}
 		if (!this._isRunning(session)) {
 			return;
 		}
@@ -1000,6 +1025,10 @@ export class PersistentEngine {
 		if (verdict?.status === 'impossible' || verdict?.status === 'needs_user') {
 			this._end(session, 'blocked', verdict.reason);
 			return;
+		}
+		if (needsCheck) {
+			// Looked at now: long work is checked again after as many turns, not after each.
+			session.unreportedTurns = 0;
 		}
 		if (verdict) {
 			session.checksFailed = 0;

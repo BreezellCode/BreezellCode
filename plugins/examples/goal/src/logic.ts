@@ -86,6 +86,8 @@ export interface Session {
 	idleTurns: number;
 	/** Turns in a row in which every tool call failed. */
 	failingTurns: number;
+	/** Turns in a row that worked and ended without a word through the tools of how it stands. */
+	unreportedTurns: number;
 	/** Checks in a row that gave no verdict. */
 	checksFailed: number;
 	/** Turns in a row that reported the same blocker. */
@@ -137,6 +139,8 @@ export const LIMITS = {
 	maxIdleTurns: 10,
 	defaultIdleTurns: 3,
 	failingTurns: 3,
+	/** Turns in a row that ended without a report before the work is checked all the same: the first is told to go on, or to report. */
+	unreportedTurns: 2,
 	checksFailed: 3,
 	/** Reports of the same blocker in a row before it stops: the first one is answered with a blocked audit. */
 	blockedReports: 2,
@@ -583,7 +587,8 @@ export function budgetLines(facts: RunFacts): string[] {
 
 /** What the next continuation says to the AI, after the turn that just ended. */
 export type ContinuationCause =
-	| { readonly kind: 'continue' }
+	/** `unreported`: the AI worked and ended its turn without saying through its tools how it stands. */
+	| { readonly kind: 'continue'; readonly unreported?: boolean }
 	| { readonly kind: 'notMet'; readonly reason: string; readonly next: string }
 	| { readonly kind: 'blockedAudit'; readonly blocker: string }
 	| { readonly kind: 'woke'; readonly minutes: number; readonly reason: string }
@@ -610,6 +615,9 @@ export function continuationContext(cause: ContinuationCause, facts: RunFacts, o
 	}
 	if (cause.kind === 'notMet') {
 		lines.push(`A check of the record found it not done yet: ${inert(cause.reason)}${cause.next ? `\nSuggested next step: ${inert(cause.next)}` : ''}`);
+	}
+	if (cause.kind === 'continue' && cause.unreported && tools) {
+		lines.push('Your last turn ended without persistent_report. If everything was done and verified by then, do not verify it again: call persistent_report with status "complete" and that evidence now, and end your turn.');
 	}
 	lines.push(...budgetLines(facts));
 	if (cause.kind === 'blockedAudit') {
@@ -678,19 +686,19 @@ export function checkRequest(objective: string, record: string, report: Report |
 	return { system, content };
 }
 
-/** Undefined when the answer is no verdict: then nothing is taken from it. */
-export function parseVerdict(text: string): Verdict | undefined {
-	const start = text.indexOf('{');
-	const end = text.lastIndexOf('}');
-	if (start < 0 || end <= start) {
-		return undefined;
-	}
-	let parsed: unknown;
+const jsonOf = (text: string): unknown => {
 	try {
-		parsed = JSON.parse(text.slice(start, end + 1));
+		return JSON.parse(text);
 	} catch {
 		return undefined;
 	}
+};
+
+/** Undefined when the answer is no verdict: then nothing is taken from it. */
+export function parseVerdict(text: string): Verdict | undefined {
+	const end = text.lastIndexOf('}');
+	// The verdict is flat and comes last: a model that thinks aloud first may write braces there too.
+	const parsed = [text.indexOf('{'), text.lastIndexOf('{', end)].map(start => start < 0 || end <= start ? undefined : jsonOf(text.slice(start, end + 1))).find(value => value !== undefined);
 	const { status, reason, next } = (parsed ?? {}) as { status?: unknown; reason?: unknown; next?: unknown };
 	if (status !== 'met' && status !== 'not_met' && status !== 'impossible' && status !== 'needs_user') {
 		return undefined;
@@ -792,6 +800,7 @@ export function readStoredSessions(raw: unknown, legacy: unknown, now: number): 
 			rounds: count(s.rounds),
 			idleTurns: 0,
 			failingTurns: 0,
+			unreportedTurns: 0,
 			checksFailed: 0,
 			blockedReports: 0,
 			runStartedAt: count(s.runStartedAt),

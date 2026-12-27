@@ -14,7 +14,7 @@
 	"config.maxTokens": "一次執行可使用的新 Token 數（不含快取讀取）：500k、2m，或 off 表示不限制。",
 	"config.maxMinutes": "一次執行最多幾分鐘。0：不限制。",
 	"config.checkMode": "何時由模型對照你的請求檢查成果，再決定是否停止。",
-	"config.checkMode.whenDone": "AI 說完成時，或某一輪沒有做任何事時。",
+	"config.checkMode.whenDone": "AI 說完成時、某一輪沒有做任何事時，或連續兩輪結束時都沒有回報時。",
 	"config.checkMode.everyTurn": "每一輪之後（更周全，花費較多）。",
 	"config.checkMode.off": "不檢查：AI 說完成就停止。",
 	"config.checkModel": "檢查成果用的模型，格式為 provider/model。留空：對話模型。可用「Persistent：檢查成果用的模型」命令挑選。",
