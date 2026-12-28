@@ -1,0 +1,235 @@
+{
+	"about": "Marks, fills in, changes and rearranges a PDF in the open editor: highlights, notes, stamps, shapes and form fields; the printed text, line by line, and pictures; black-outs that take the content away for good; pages (move, rotate, crop, delete, insert, save), headers, footers, watermarks and passwords. Marks are placed by the text they belong to: give find with words exactly as office_read shows them, and page when the words occur more than once. To write beside a label on a form without real fields, use text with find set to the label. Changed text does not flow into the next line, and the text of a scan cannot be changed. Page numbers count from 1, as the pages lie after the edits before it in the same call.",
+	"needs": [
+		"action"
+	],
+	"fields": {
+		"action": {
+			"type": "string",
+			"enum": [
+				"highlight",
+				"underline",
+				"strike",
+				"note",
+				"text",
+				"remove",
+				"fill",
+				"move_pages",
+				"rotate_pages",
+				"delete_pages",
+				"insert_pages",
+				"save_pages",
+				"replace_text",
+				"format_text",
+				"add_picture",
+				"place_picture",
+				"replace_picture",
+				"delete_picture",
+				"redact",
+				"crop_pages",
+				"header_footer",
+				"watermark",
+				"remove_bands",
+				"shape",
+				"stamp",
+				"protect",
+				"unprotect"
+			],
+			"description": "highlight, underline, strike: mark the text in find. note: a comment beside the text in find, or on page. text: writes on the page, right after the text in find or at x and y. remove: takes away the note or mark with this id. fill: puts value into a form field. move_pages, rotate_pages, delete_pages: the pages. insert_pages: pages of another PDF or a picture in file. save_pages: copies pages into a new PDF named in to. replace_text, format_text: the printed text in find. place_picture, replace_picture, delete_picture: the picture with number on page. redact: takes away what is in find or in the place given. header_footer: with {page}, {pages} and {date}. remove_bands: takes headers, footers and the watermark away. protect: with a password to open it, one for the owner, or both."
+		},
+		"find": {
+			"type": "string",
+			"description": "The words on the page. Without page, all pages are searched."
+		},
+		"page": {
+			"type": "integer",
+			"description": "The page to mark or write on."
+		},
+		"nth": {
+			"type": "integer",
+			"description": "Which of several places with these words, from 1."
+		},
+		"all": {
+			"type": "boolean",
+			"description": "Mark every place with these words."
+		},
+		"match_case": {
+			"type": "boolean"
+		},
+		"comment": {
+			"type": "string",
+			"description": "A comment on a highlight, underline or strike."
+		},
+		"text": {
+			"type": "string",
+			"description": "The note, or what is written on the page. Line breaks are kept."
+		},
+		"color": {
+			"type": "string",
+			"description": "yellow, green, blue, pink, orange, purple, red, black or #rrggbb."
+		},
+		"size": {
+			"type": "number",
+			"description": "The font size in points."
+		},
+		"x": {
+			"type": "number",
+			"description": "Points from the left edge of the page as it is seen; an A4 page is 595 wide."
+		},
+		"y": {
+			"type": "number",
+			"description": "Points from the top edge; an A4 page is 842 high."
+		},
+		"id": {
+			"type": "string",
+			"description": "The id that office_read gives for a note or mark."
+		},
+		"field": {
+			"type": "string",
+			"description": "The name of the form field."
+		},
+		"value": {
+			"description": "The text, one of the choices, a list of choices, or true and false for a checkbox.",
+			"anyOf": [
+				{
+					"type": "string"
+				},
+				{
+					"type": "boolean"
+				},
+				{
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			]
+		},
+		"pages": {
+			"type": "string",
+			"description": "Pages such as 2 or 1,4-6 or 7-. With insert_pages, the pages of the other file; all of them when left out. Also for crop_pages, header_footer and watermark."
+		},
+		"before": {
+			"type": "integer",
+			"description": "move_pages and insert_pages: the page they go before. At the end when left out."
+		},
+		"by": {
+			"type": "integer",
+			"enum": [
+				90,
+				180,
+				270
+			],
+			"description": "rotate_pages: degrees clockwise."
+		},
+		"file": {
+			"type": "string",
+			"description": "insert_pages: the PDF, PNG or JPEG to take. Pictures: a png or jpg."
+		},
+		"to": {
+			"type": "string",
+			"description": "save_pages: the new file, which must not exist yet."
+		},
+		"with": {
+			"type": "string",
+			"description": "replace_text: the new words; empty deletes."
+		},
+		"bold": {
+			"type": "boolean"
+		},
+		"italic": {
+			"type": "boolean"
+		},
+		"move_right": {
+			"type": "number",
+			"description": "format_text: points."
+		},
+		"move_down": {
+			"type": "number"
+		},
+		"number": {
+			"type": "integer",
+			"description": "Which picture of the page, from 1."
+		},
+		"left": {
+			"type": "number",
+			"description": "Points from the left edge of the page as it is seen. crop_pages: how much to cut off."
+		},
+		"top": {
+			"type": "number"
+		},
+		"width": {
+			"type": "number"
+		},
+		"height": {
+			"type": "number"
+		},
+		"right": {
+			"type": "number",
+			"description": "crop_pages"
+		},
+		"bottom": {
+			"type": "number"
+		},
+		"top_left": {
+			"type": "string"
+		},
+		"top_middle": {
+			"type": "string"
+		},
+		"top_right": {
+			"type": "string"
+		},
+		"bottom_left": {
+			"type": "string"
+		},
+		"bottom_middle": {
+			"type": "string"
+		},
+		"bottom_right": {
+			"type": "string"
+		},
+		"first_number": {
+			"type": "integer"
+		},
+		"angle": {
+			"type": "number",
+			"description": "watermark"
+		},
+		"transparency": {
+			"type": "number",
+			"description": "watermark: 0 to 95."
+		},
+		"behind": {
+			"type": "boolean",
+			"description": "watermark: under the text."
+		},
+		"kind": {
+			"type": "string",
+			"description": "shape",
+			"enum": [
+				"rectangle",
+				"ellipse",
+				"line",
+				"arrow"
+			]
+		},
+		"line_width": {
+			"type": "number"
+		},
+		"fill": {
+			"type": "string",
+			"description": "shape: a color."
+		},
+		"open_password": {
+			"type": "string"
+		},
+		"owner_password": {
+			"type": "string"
+		},
+		"allow": {
+			"type": "string",
+			"description": "protect: what readers may do: printing, changing, copying, notes, filling, or nothing."
+		}
+	}
+}

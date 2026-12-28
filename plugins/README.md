@@ -59,6 +59,7 @@ A Breezell plugin is a VS Code extension with a `breezell` object in its `packag
 | **Screens** | Buttons, pages, restyled parts, drawn code fences and modes in Breezell's own screens | [Desk Pet](examples/pet) | — |
 | **Companion** | A pet on the chat box that follows what the AI is doing | [Desk Pet](examples/pet) | — |
 | **Long-running** | Keeps a conversation going until something is done, with limits and a page of its own | [Goal](examples/goal) | — |
+| **Files** | Editors for kinds of files, which the system can also open in a window of the plugin's own ([Windows](docs/windows.md)) | [Breezell Office](examples/office) | — |
 | **Agent** | Answers conversations with an agent of its own (a command-line agent the user signed in to), from a tile on Box › Models › Sign in, with Breezell's terminal, edits and review for it | [Agent Bridge](examples/agent-bridge) | — |
 | **Phone** | A theme or a file preview for the Breezell phone app, written as data: the app draws it, no code runs ([Phone plugins](docs/phone.md)) | [Solarized](examples/phone/solarized) | `init --template phone` |
 

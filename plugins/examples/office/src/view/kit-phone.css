@@ -1,0 +1,48 @@
+html, body { overflow: hidden; overscroll-behavior: none; }
+body { font-size: 15px; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; touch-action: pan-x pan-y; }
+/* an iPhone lets nobody type into a field where words cannot be selected */
+input, textarea, [contenteditable="true"] { user-select: text; }
+
+.bar { flex-wrap: nowrap; gap: 0; padding: 0 6px 0 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.bar::-webkit-scrollbar { display: none; }
+.bar > * { flex: none; }
+.bar .gap { flex: 0 0 4px; }
+.bar .rule { height: 20px; margin: 0 5px; }
+.bar .lead { position: sticky; left: 0; z-index: 2; display: flex; padding-left: 4px; background: var(--vscode-editor-background); box-shadow: 6px 0 8px -4px var(--vscode-editor-background); }
+.tool { min-width: 42px; height: 44px; padding: 0 9px; border-radius: 9px; }
+.tool svg { width: 20px; height: 20px; }
+.tool .more { width: 9px; height: 9px; }
+.tool .ink { width: 18px; }
+.tool.words { padding: 0 11px; }
+.tool.chat { height: 36px; align-self: center; margin: 0 4px; border-radius: 18px; }
+.tool.save.edited { color: var(--accent); }
+.pick, .field { height: 42px; font-size: 16px; border-radius: 8px; padding: 0 9px; }
+.bar .pick, .bar .field { height: 34px; font-size: 14px; }
+.pick { max-width: 148px; }
+
+.menu, .panel { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto !important; min-width: 0; max-width: 560px; margin: 0 auto; max-height: min(72vh, 620px); padding: 8px 8px calc(10px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 18px 18px 0 0; overscroll-behavior: contain; }
+.behind { position: fixed; inset: 0; z-index: 49; background: #0007; }
+.name-of { position: fixed; z-index: 60; max-width: calc(100vw - 16px); padding: 7px 12px; border-radius: 9px; background: var(--vscode-editor-foreground); color: var(--vscode-editor-background); font-size: 14px; pointer-events: none; }
+.menu button { min-height: 48px; padding: 6px 14px; gap: 14px; border-radius: 10px; font-size: 16px; }
+.menu button svg { width: 20px; height: 20px; }
+.menu button .key { display: none; }
+.menu:not(.plain) button > :first-child:not(svg) { margin-left: 34px; }
+.menu hr { margin: 6px 14px; }
+.panel { padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+.panel .row { gap: 10px; margin-top: 12px; }
+.panel .row > .field { flex: 1; min-width: 0; }
+.do { height: 42px; padding: 0 18px; border-radius: 10px; font-size: 15px; }
+.swatches { grid-template-columns: repeat(8, 1fr); gap: 7px; padding: 10px 0; }
+.swatches button { width: 100%; height: auto; aspect-ratio: 1; border-radius: 7px; }
+input[type="color"] { width: 56px !important; height: 42px !important; }
+input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; accent-color: var(--accent); }
+
+.note { flex-wrap: wrap; row-gap: 0; padding: 9px 14px; font-size: 14px; }
+/* what it says keeps a line of its own where the buttons do not leave it room */
+.note > .dot + * { flex: 1 1 210px; }
+.note .gap { display: none; }
+.note .link { padding: 8px 6px; }
+.find { left: 0; right: 0; top: 0; padding: 8px; border-width: 0 0 1px; border-radius: 0; }
+.find .field { flex: 1; width: auto; min-width: 0; }
+.foot { height: 40px; }
+.state { gap: 16px; }

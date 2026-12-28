@@ -1766,6 +1766,35 @@ function readZip(buffer) {
 // package.json checks
 // ---------------------------------------------------------------------------
 
+/** A window with a script of its own ("host"), and the kinds of files the system may open in it ("files"). */
+function hostedWindowErrors(w) {
+	const errors = [], inside = (v, ending) => typeof v === 'string' && ending.test(v) && !v.startsWith('/') && !v.split(/[\\/]/).includes('..');
+	if (w?.host !== undefined && (!inside(w.host, /\.[cm]?js$/i) || w.requiresEditor !== false)) {
+		errors.push('"host" must be a .js file inside the plugin, for a window with "requiresEditor": false');
+	}
+	if (w?.files === undefined) {
+		return errors;
+	}
+	if (!Array.isArray(w.files)) {
+		return [...errors, '"files" must be an array'];
+	}
+	if (w.host === undefined) {
+		errors.push('"files" needs a "host" that opens them');
+	}
+	const ids = new Set();
+	for (const f of w.files) {
+		if (typeof f?.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(f.id) || ids.has(f.id)) {
+			errors.push('"files": an entry needs its own "id" (lowercase letters, digits, dashes)');
+		} else if (!Array.isArray(f.extensions) || !f.extensions.length || !f.extensions.every(e => typeof e === 'string' && /^\.?[a-z0-9][a-z0-9_-]{0,15}$/i.test(e.trim()))) {
+			errors.push(`"files": ${JSON.stringify(f.id)} needs "extensions", such as ["xlsx", "csv"]`);
+		} else if (f.icon !== undefined && !inside(f.icon, /\.png$/i)) {
+			errors.push(`"files": ${JSON.stringify(f.id)}: "icon" must be a .png file inside the plugin`);
+		}
+		ids.add(f?.id);
+	}
+	return errors;
+}
+
 function checkPackage(pkg, { forMarket = false, nls, dir, requireBreezellVersions = false } = {}) {
 	const errors = [];
 	const warnings = [];
@@ -1799,6 +1828,7 @@ function checkPackage(pkg, { forMarket = false, nls, dir, requireBreezellVersion
 			if (w?.kind !== undefined && w.kind !== 'overlay') {
 				errors.push(`"contributes.breezell.windows": ${JSON.stringify(w?.id)}: "kind" is "overlay" or left out`);
 			}
+			errors.push(...hostedWindowErrors(w).map(e => `"contributes.breezell.windows": ${JSON.stringify(w?.id)}: ${e}`));
 		}
 		const windowPermissions = [...(pkg.breezell?.permissions ?? []), ...(pkg.breezell?.optionalPermissions ?? [])];
 		if ((declared.windows ?? []).some(w => w?.kind === 'overlay') && !windowPermissions.includes('ui.overlay')) {

@@ -1,0 +1,20 @@
+{
+	"displayName": "Breezell Office",
+	"description": "Таблицы, документы Word, презентации, PDF и изображения: открывайте в Breezell или прямо с компьютера, правьте вручную и обсуждайте в чате.",
+	"editor.sheet": "Таблица",
+	"editor.document": "Документ",
+	"editor.pdf": "PDF",
+	"editor.slides": "Презентация",
+	"editor.picture": "Изображение",
+	"command.open": "Открыть в Breezell Office",
+	"command.openAsText": "Открыть как текст",
+	"command.openInWindow": "Открыть в отдельном окне",
+	"command.askInChat": "Спросить в чате о выделенном",
+	"command.newSheet": "Новая книга",
+	"command.newDocument": "Новый документ Word",
+	"command.newSlides": "Новая презентация",
+	"command.fromSystem": "Открывать файлы из системы в Breezell Office…",
+	"tool.read": "Чтение офисного файла",
+	"tool.create": "Создание офисного файла",
+	"tool.edit": "Правка офисного файла"
+}

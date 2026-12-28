@@ -1,0 +1,58 @@
+/* reading: the text is as wide as the screen; drawn larger, it has shorter lines */
+.paper { --zoom: 1; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.flowing .roll { overflow-x: hidden; }
+.flowing .sizer { height: 100%; }
+.flowing .sizer > .paper { position: absolute; top: 0; left: max(0px, calc((100% - var(--most) * var(--zoom)) / 2)); width: calc(100% / var(--zoom)); max-width: var(--most); min-height: calc(100% / var(--zoom)); padding: calc(14px / var(--zoom)) calc(18px / var(--zoom)) calc(96px / var(--zoom)); transform-origin: 0 0; }
+.flowing .pic, .flowing .bit.shape:not(.box), .flowing .bit.chart { height: auto !important; }
+.flowing .ProseMirror > .tableWrapper { overscroll-behavior-x: contain; padding-right: 1px; }
+.lifted { opacity: .85; outline: 2px solid var(--accent); outline-offset: 3px; } .carried { opacity: .4; pointer-events: none; }
+.size-label { position: absolute; z-index: 7; padding: 2px 8px; border-radius: 6px; font: 13px/1.6 var(--vscode-font-family, sans-serif); background: var(--accent); color: #fff; transform: scale(calc(1 / var(--zoom))) translate(6px, 6px); transform-origin: 0 0; pointer-events: none; }
+.drop-line { position: absolute; z-index: 7; width: 0; margin-left: calc(-1px / var(--zoom)); border-left: calc(3px / var(--zoom)) solid var(--accent); pointer-events: none; }
+
+/* the bar: other things for who reads and who writes */
+body:not(.editing) .bar > .writes, .editing .bar > .reads { display: none !important; }
+.paged .bar .as-pages { background: var(--vscode-inputOption-activeBackground, #3794ff33); }
+.bar .chat { width: 42px; padding: 0; font-size: 0; justify-content: center; }
+.bar .tool.words:not(.chat) { padding: 0 9px; } .bar .pick.style { width: 104px; max-width: 104px; } .bar .pick.font { width: 112px; } .bar .pick.size { width: 60px; }
+.bar .done { position: sticky; right: -6px; z-index: 2; margin-right: -6px; min-width: 50px; height: 50px; border-radius: 0; color: var(--accent); background: var(--vscode-editor-background); box-shadow: -6px 0 8px -4px var(--vscode-editor-background); }
+.pen { position: absolute; right: 16px; bottom: 16px; z-index: 5; display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; padding: 0; border-radius: 18px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); box-shadow: 0 3px 12px #0006; } .pen svg { width: 24px; height: 24px; } .editing .pen, .sided .pen { display: none; }
+.foot, .strip-low { height: 46px; } .foot .zoom { min-width: 48px; height: 100%; padding: 0 10px; } .foot .info { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip-low { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 0 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; border-top: 1px solid var(--vscode-panel-border, #8884); } .strip-low::-webkit-scrollbar { display: none; } .strip-low .tool { flex: none; } body:not(.editing) .strip-low { justify-content: space-evenly; }
+
+/* what a finger holds is as large at every size of the paper */
+.paper .grip { width: calc(18px / var(--zoom)); height: calc(18px / var(--zoom)); right: calc(-9px / var(--zoom)); bottom: calc(-9px / var(--zoom)); border-width: calc(2px / var(--zoom)); border-radius: 50%; touch-action: none; }
+.paper .grip::after { content: ''; position: absolute; inset: calc(-15px / var(--zoom)); }
+.paper .pic .grip.l, .paper .pic .grip.r { width: calc(10px / var(--zoom)); height: calc(36px / var(--zoom)); top: calc(50% - 18px / var(--zoom)); border-radius: calc(5px / var(--zoom)); } .paper .pic .grip.l { left: calc(-5px / var(--zoom)); } .paper .pic .grip.r { right: calc(-5px / var(--zoom)); }
+.paper .pic .grip.t, .paper .pic .grip.b { width: calc(36px / var(--zoom)); height: calc(10px / var(--zoom)); left: calc(50% - 18px / var(--zoom)); border-radius: calc(5px / var(--zoom)); } .paper .pic .grip.t { top: calc(-5px / var(--zoom)); } .paper .pic .grip.b { bottom: calc(-5px / var(--zoom)); }
+body:not(.editing) .paper .grip { display: none !important; }
+.cell-hands { position: absolute; z-index: 4; box-sizing: border-box; outline: calc(2px / var(--zoom)) solid var(--accent); outline-offset: calc(-1px / var(--zoom)); pointer-events: none; }
+.cell-hands i { position: absolute; pointer-events: auto; touch-action: none; background: var(--accent); border: calc(2px / var(--zoom)) solid var(--paper); box-sizing: border-box; } .cell-hands i::after { content: ''; position: absolute; }
+/* the corners are held from outside: in a low row they would lie on the bar at the side */
+.cell-hands .first::after { inset: calc(-24px / var(--zoom)) calc(-5px / var(--zoom)) calc(-5px / var(--zoom)) calc(-24px / var(--zoom)); } .cell-hands .last::after { inset: calc(-5px / var(--zoom)) calc(-24px / var(--zoom)) calc(-24px / var(--zoom)) calc(-5px / var(--zoom)); } .cell-hands .side-edge::after { inset: calc(-10px / var(--zoom)) calc(-17px / var(--zoom)); } .cell-hands .low-edge::after { inset: calc(-17px / var(--zoom)) calc(-10px / var(--zoom)); }
+.cell-hands .knob { width: calc(16px / var(--zoom)); height: calc(16px / var(--zoom)); border-radius: 50%; } .cell-hands .first { left: calc(-8px / var(--zoom)); top: calc(-8px / var(--zoom)); } .cell-hands .last { right: calc(-8px / var(--zoom)); bottom: calc(-8px / var(--zoom)); }
+.cell-hands .side-edge { width: calc(10px / var(--zoom)); height: calc(24px / var(--zoom)); right: calc(-5px / var(--zoom)); top: calc(50% - 12px / var(--zoom)); border-radius: calc(5px / var(--zoom)); } .cell-hands .low-edge { width: calc(24px / var(--zoom)); height: calc(10px / var(--zoom)); left: calc(50% - 12px / var(--zoom)); bottom: calc(-5px / var(--zoom)); border-radius: calc(5px / var(--zoom)); }
+.cell-hands.more .first, .cell-hands.goes-on .last, .cell-hands.goes-on .side-edge { display: none; }
+.guide { border-left-width: calc(2px / var(--zoom)); } .guide.low { border-left: 0; border-top-width: calc(2px / var(--zoom)); }
+.writing { outline-width: calc(1px / var(--zoom)); } .desk > .strip { top: 0; left: 0; right: 0; z-index: 7; padding: 0 4px 0 16px; border-width: 0 0 1px; border-radius: 0; font-size: 15px; line-height: 44px; } .desk > .strip span { flex: 1; } .desk > .strip .tool { height: 44px; min-width: 44px; }
+
+/* headings, comments and changes come from below; beside the text where the phone lies on its side */
+.across { flex-direction: column; }
+.side { width: auto; height: 56%; min-height: min(290px, 100%); border-left: 0; border-top: 1px solid var(--vscode-panel-border, #8884); border-radius: 16px 16px 0 0; position: relative; margin-top: -14px; z-index: 8; box-shadow: 0 -3px 14px #0004; overflow: hidden; inset: auto; }
+.side .head { padding: 6px 6px 4px 18px; font-size: 16px; } .side .body { padding: 2px 12px 18px; gap: 10px; overscroll-behavior: contain; } .side .body:has(> .heading) { padding: 0 8px 18px; }
+.heading { flex: none; min-height: 44px; font-size: 16px; }
+.card { padding: 10px 12px; font-size: 15px; } .who .tool { width: 40px; height: 40px; padding: 8px; } .who { min-height: 40px; } .who .time { font-size: 12px; } .reply, .me { min-height: 40px; } .me svg { width: 18px; height: 18px; } .side .row { flex-wrap: wrap; } .writing-one textarea { font-size: 16px; padding: 9px; min-height: 74px; }
+/* above the keyboard it takes all the room there is */
+@media (max-height: 520px) { .side { height: 100%; margin-top: 0; border-radius: 0; } }
+@media (min-aspect-ratio: 5/4) { .across { flex-direction: row; } .side { width: min(320px, 46%); height: auto; min-height: 0; margin: 0; border-radius: 0; border-top: 0; border-left: 1px solid var(--vscode-panel-border, #8884); } }
+
+/* panels */
+.find > div { gap: 2px; } .find .count { min-width: 52px; padding: 0 2px; text-align: center; } .find .tool { min-width: 40px; padding: 0 6px; }
+.squares { grid-template-columns: repeat(8, 1fr); gap: 5px; touch-action: none; } .squares button { width: 100%; height: auto; aspect-ratio: 1; border-radius: 5px; }
+.signs { grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); max-width: 560px; } .signs button { height: 44px; font-size: 20px; }
+.form .row > span:first-child { min-width: 84px; } .form .row .field { width: 96px; } .form .row .pick { max-width: 58%; } .form .check { min-height: 44px; gap: 12px; } .form > .field.wide, .form textarea.field { width: 100%; font-size: 16px; } .form textarea.field { padding: 9px; } .form small { margin-top: 16px; } .form .row { min-height: 44px; }
+.hue { width: 60px; height: 40px; } .edges { display: grid; grid-template-columns: repeat(4, 1fr); justify-items: center; } .place { min-height: 44px; } .phone .panel .paper { position: static; background: var(--paper); max-height: 46vh; overflow: auto; margin: 0 0 4px; min-height: 0; } .phone .panel .paper:not(.white) { background: none; } .panel .paper.white { padding: 10px; border-radius: 8px; }
+
+/* engines before Chromium 111 do not know `:nth-child(odd of …)`, and a table would lose its bands */
+@supports not selector(:nth-child(1 of a)) {
+	.paper table.band > tbody > :nth-child(odd):not(.gap) > td { background: var(--band); } .paper table.band.odd > tbody > :nth-child(odd):not(.gap) > td { background: var(--all, none); } .paper table.band.odd > tbody > :nth-child(even):not(.gap) > td { background: var(--band); }
+}

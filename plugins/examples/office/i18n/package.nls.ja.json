@@ -1,0 +1,20 @@
+{
+	"displayName": "Breezell Office",
+	"description": "スプレッドシート、Word 文書、プレゼンテーション、PDF、画像を、Breezell の中でもパソコンから直接でも開き、手で編集し、チャットで相談できます。",
+	"editor.sheet": "スプレッドシート",
+	"editor.document": "文書",
+	"editor.pdf": "PDF",
+	"editor.slides": "プレゼンテーション",
+	"editor.picture": "画像",
+	"command.open": "Breezell Office で開く",
+	"command.openAsText": "テキストとして開く",
+	"command.openInWindow": "別のウィンドウで開く",
+	"command.askInChat": "選択範囲についてチャットで質問",
+	"command.newSheet": "新しいブック",
+	"command.newDocument": "新しい Word 文書",
+	"command.newSlides": "新しいプレゼンテーション",
+	"command.fromSystem": "システムのファイルを Breezell Office で開く…",
+	"tool.read": "Office ファイルを読む",
+	"tool.create": "Office ファイルを作成",
+	"tool.edit": "オフィスファイルを編集"
+}

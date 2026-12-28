@@ -36,6 +36,41 @@ Launchpad and Spotlight find), with
 It still needs a signed-in Breezell account; otherwise Breezell opens as usual. A window opened on its own
 has no editor to relay messages: `window.breezell.connected` is `false` and `postMessage` resolves to `false`.
 
+## Windows that open files
+
+From Breezell 1.4.775 a window can show a file, opened with a double click in the system's file manager, without
+an editor window:
+
+```json
+"windows": [{
+	"id": "file", "title": "Office", "entry": "window/index.html", "requiresEditor": false,
+	"host": "dist/window-host.js",
+	"files": [
+		{ "id": "sheet", "title": "Spreadsheet", "extensions": ["xlsx", "csv"], "mimeTypes": ["text/csv"], "icon": "media/sheet.png" }
+	]
+}]
+```
+
+- `host` is a script of the plugin that exports `open(window)`. It runs in a Node process of the plugin's own, one
+  for all its windows, without the `vscode` module. `window` (`HostedWindow` in `types/breezell.d.ts`) gives the
+  file, talks to the page (`postMessage`, `onMessage`: structured data of any size), and asks the user:
+  `confirm`, `pickFiles`, `pickSavePlace`, `print`.
+- `mayClose` is asked before the window closes: ask there about unsaved changes. If the process stops, the page
+  stays, a new process opens the window again with `recovered: true`: keep what is not saved in `storage`.
+- `show({ file, name, edited })` says which file the window shows and whether it has unsaved changes. The same
+  file opened again brings its window to the front.
+- The window and its taskbar button show the plugin's own icon (`icon` in package.json) and its name; the `icon` of a
+  kind is how such files look in the system: draw it so that it shows on a light and on a dark background. PNG, up to
+  256 x 256. An update of the plugin brings new names and icons to the system when its window opens next.
+- The page takes the editor's colors from `/__breezell/theme.css`; `breezelltheme` on `window` says they changed.
+- `openInEditor(file, reference)` opens the file in an editor window; with `reference` it is also put into the
+  message box, to ask about.
+- **Nothing opens from the system until the user chooses it.** `windows.chooseFileKinds('file')` in the plugin's code
+  shows the kinds to choose from, `chooseFileKinds(ids)` in the host asks the user to confirm yours. Programs and
+  files that change the system cannot be declared. Windows shows its settings for default apps where another program
+  opens the kind; there the user makes it the default. The choice is taken back when the plugin is removed.
+- A window opened with nobody signed in, or with the plugin turned off, opens the file in the editor instead.
+
 ## Overlay windows
 
 A window declared with `"kind": "overlay"` is small, borderless and see-through, stays above every app,

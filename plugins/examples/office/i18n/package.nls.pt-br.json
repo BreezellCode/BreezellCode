@@ -1,0 +1,20 @@
+{
+	"displayName": "Breezell Office",
+	"description": "Planilhas, documentos do Word, apresentações, PDF e imagens: abra no Breezell ou direto do computador, edite à mão e converse sobre eles no chat.",
+	"editor.sheet": "Planilha",
+	"editor.document": "Documento",
+	"editor.pdf": "PDF",
+	"editor.slides": "Apresentação",
+	"editor.picture": "Imagem",
+	"command.open": "Abrir no Breezell Office",
+	"command.openAsText": "Abrir como texto",
+	"command.openInWindow": "Abrir em uma janela própria",
+	"command.askInChat": "Perguntar no chat sobre a seleção",
+	"command.newSheet": "Nova pasta de trabalho",
+	"command.newDocument": "Novo documento do Word",
+	"command.newSlides": "Nova apresentação",
+	"command.fromSystem": "Abrir arquivos do sistema com o Breezell Office…",
+	"tool.read": "Ler um arquivo do Office",
+	"tool.create": "Criar um arquivo do Office",
+	"tool.edit": "Editar um arquivo do escritório"
+}

@@ -732,6 +732,16 @@ declare module 'vscode' {
 			readonly code?: string;
 		}
 
+		/** A file `chat.addReference` puts into the message box. */
+		export interface ChatReference {
+			readonly uri: Uri;
+			/**
+			 * The part of it that is meant, in a file without lines: what it is called there (`Sheet1!A1:C10`; at most
+			 * 120 characters, shown after the file's name), and its text for the AI (at most 20,000 characters).
+			 */
+			readonly part?: { readonly label: string; readonly text?: string };
+		}
+
 		/** The chat box, as `chat.readInput` gives it. */
 		export interface ChatInput {
 			/** What is in the box. */
@@ -747,6 +757,13 @@ declare module 'vscode' {
 			export const onDidFinishTurn: Event<TurnFinishEvent>;
 			/** The chat box (`chat.input`): the one with the focus, else the first there is. */
 			export function readInput(): Thenable<ChatInput>;
+			/**
+			 * Puts a file, or a part of it, into the message box of the conversation the user is looking at, as
+			 * Breezell's own reference to a file: shown there, taken out as any other, and read by the AI with the
+			 * message they send (`ui.contribute`; Breezell newer than 1.4.774). It brings the chat up: call it for
+			 * something the user did, such as your "Ask in chat".
+			 */
+			export function addReference(reference: ChatReference): Thenable<void>;
 			/**
 			 * Each message before it is sent (`chat.intercept`): change it or stop it. An answer later than
 			 * three seconds, or a failure, passes the message on as it was. One handler per plugin.
@@ -1142,6 +1159,79 @@ declare module 'vscode' {
 			export function list(): Thenable<ProviderSummary[]>;
 		}
 
+		export interface FileKinds {
+			readonly kinds: readonly { readonly id: string; readonly title: string; readonly extensions: readonly string[] }[];
+			readonly chosen: readonly string[];
+		}
+
+		/**
+		 * A page to print: HTML with its style in it (`@page` rules say the paper), pictures and fonts
+		 * as `data:`. It runs no scripts and loads nothing.
+		 */
+		export interface PrintJob {
+			readonly title: string;
+			readonly html: string;
+			/** The paper of the first page in points: what the print dialog starts with. */
+			readonly page?: { readonly width: number; readonly height: number };
+		}
+
+		/** Printing on the user's computer (Breezell 1.4.775). Needs no permission: the user prints, in the system's dialog. */
+		export namespace printing {
+			/** Shows the system's print dialog; false when the user cancelled. */
+			export function print(job: PrintJob): Thenable<boolean>;
+			export function toPdf(job: PrintJob): Thenable<Uint8Array>;
+		}
+
+		/**
+		 * The script a window names as its `"host"` (Breezell 1.4.775) exports `open(window)`. It runs in
+		 * a Node process of the plugin's own, one for all its windows, without the `vscode` module and
+		 * without an editor window: for a window that shows a file (`"files": [{ "id", "title",
+		 * "extensions", "mimeTypes", "icon" }]`), opened from the system or on its own. Its page talks to it with
+		 * `window.breezell.postMessage` and `onMessage` (structured data of any size) and takes the
+		 * editor's colours from the style sheet `/__breezell/theme.css`; `breezelltheme` on `window` says they changed.
+		 */
+		export interface HostedWindow {
+			readonly id: number;
+			/** The id in the manifest. */
+			readonly windowId: string;
+			/** The file to show; without one the window was opened by itself. */
+			readonly file?: string;
+			readonly language: string;
+			/** The process stopped with this window open, and this is a new one. */
+			readonly recovered: boolean;
+			readonly pluginRoot: string;
+			/** The folder the extension knows as `globalStorageUri`; it may not be there yet. */
+			readonly storage: string;
+			postMessage(message: unknown): void;
+			onMessage(listener: (message: any) => unknown): Disposable;
+			/** The process stays until the promise of each listener is done, for a few seconds. */
+			onDidClose(listener: () => unknown): Disposable;
+			/** Asked before the window closes; `false` keeps it open and stops Breezell from quitting. */
+			mayClose: () => boolean | Promise<boolean>;
+			/** The file it shows now (empty for none on the disk yet), its name in the title, and whether it has unsaved changes. */
+			show(state: { readonly file?: string; readonly name?: string; readonly edited?: boolean }): Promise<void>;
+			/** The number of the button; `cancel` (the last one unless given) also when the dialog is closed. */
+			confirm(options: { readonly message: string; readonly detail?: string; readonly type?: 'info' | 'warning' | 'error' | 'question'; readonly buttons: readonly string[]; readonly cancel?: number }): Promise<number>;
+			pickFiles(options?: { readonly many?: boolean; readonly folder?: string; readonly filters?: readonly { readonly name: string; readonly extensions: readonly string[] }[] }): Promise<string[]>;
+			pickSavePlace(options?: { readonly path?: string; readonly filters?: readonly { readonly name: string; readonly extensions: readonly string[] }[] }): Promise<string | undefined>;
+			openExternal(url: string): Promise<void>;
+			revealFile(file: string): Promise<void>;
+			trashFile(file: string): Promise<void>;
+			/** Another file in a window of its own; without one an empty window. */
+			openFile(file?: string): Promise<void>;
+			/** The file in an editor window; with `reference` it is also at the message box there, to ask about: the part it names, or without a label the whole file. */
+			openInEditor(file: string, reference?: { readonly label?: string; readonly text?: string }): Promise<void>;
+			readClipboard(): Promise<string>;
+			writeClipboard(data: { readonly text?: string; readonly html?: string; readonly png?: Uint8Array }): Promise<void>;
+			setFullScreen(on: boolean): Promise<void>;
+			print(job: PrintJob): Promise<boolean>;
+			toPdf(job: PrintJob): Promise<Uint8Array>;
+			fileKinds(): Promise<FileKinds>;
+			/** The user confirms what is new; `false` when they did not. */
+			chooseFileKinds(ids: readonly string[]): Promise<boolean>;
+			close(): Promise<void>;
+		}
+
 		export namespace windows {
 			/**
 			 * Opens a declared window, or returns it when it is open. A window declared with
@@ -1154,6 +1244,14 @@ declare module 'vscode' {
 			export function overlaySupported(): Thenable<boolean>;
 			/** The work area (the screen less the taskbar or menu bar) of the screen this editor window is on. */
 			export function workArea(): Thenable<ScreenRect>;
+			/** The kinds of files a window opens (its `"files"`) and which of them the system opens there (Breezell 1.4.775). */
+			export function fileKinds(windowId: string): Thenable<FileKinds>;
+			/**
+			 * Lets the user choose which of them open there from the system (a double click in the file
+			 * manager), without an editor window; `undefined` when they left it as it was. Windows
+			 * then shows its settings for default apps, where they make it the default.
+			 */
+			export function chooseFileKinds(windowId: string): Thenable<readonly string[] | undefined>;
 			/**
 			 * Brings this editor window, or another by its id (app.focus().windowId of the plugin there),
 			 * to the front, restored when minimized: for a click on the plugin's overlay (only while it has one open).
@@ -1214,9 +1312,21 @@ declare module 'vscode' {
 			 * Runs one call. `input` is what the agent passed, checked against the tool's
 			 * `inputSchema` (required properties present; undeclared ones removed unless the schema
 			 * allows additionalProperties). `token` is
-			 * cancelled when the user stops the agent or the call takes over 5 minutes.
+			 * cancelled when the user stops the agent or the call takes over 5 minutes. Paths in
+			 * `input` go through `context.file` before anything is read or written.
 			 */
-			invoke(input: { readonly [name: string]: unknown }, token: CancellationToken): ToolResult | Thenable<ToolResult>;
+			invoke(input: { readonly [name: string]: unknown }, token: CancellationToken, context: ToolContext): ToolResult | Thenable<ToolResult>;
+		}
+
+		/** What a tool may do for the agent while one of its calls runs. */
+		export interface ToolContext {
+			/**
+			 * The file a path from `input` names, found and allowed as for Breezell's own file tools: a
+			 * relative path starts in the conversation's folder, and a file outside of the workspace
+			 * fails (the message is for the agent: return it) unless the user allows such files in Box.
+			 * `access` is `"write"` to create or change it, `"read"` otherwise. Breezell 1.4.775 and newer.
+			 */
+			file(path: string, access: 'read' | 'write'): Thenable<Uri>;
 		}
 
 		/**

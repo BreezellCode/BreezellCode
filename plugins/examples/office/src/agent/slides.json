@@ -1,0 +1,388 @@
+{
+	"about": "Changes a presentation (pptx; ppt too, which is then saved as a new pptx) in the open editor: text and its look, shapes, lines, pictures, tables, charts, layouts, theme, backgrounds, transitions and animations, and the slides themselves. Read the slides with office_read first, it gives each shape's number; to look at a slide you made, ask the user. set_text keeps the look of the text that was there, so send all lines the shape shall have. replace changes words everywhere without touching anything else. Slide numbers count as the slides lie after the edits before it in the same call; a shape made in the call can be spoken of by the name you give it. Diagrams (SmartArt) can only be read.",
+	"needs": [
+		"action"
+	],
+	"fields": {
+		"action": {
+			"type": "string",
+			"enum": [
+				"set_text",
+				"replace",
+				"format",
+				"notes",
+				"place",
+				"delete_shape",
+				"add_text",
+				"add_slide",
+				"copy_slide",
+				"move_slides",
+				"delete_slides",
+				"hide_slides",
+				"show_slides",
+				"add_shape",
+				"style",
+				"add_picture",
+				"replace_picture",
+				"describe",
+				"add_table",
+				"table_rows",
+				"table_columns",
+				"merge_cells",
+				"split_cell",
+				"style_cells",
+				"add_chart",
+				"edit_chart",
+				"link",
+				"group",
+				"ungroup",
+				"order",
+				"align",
+				"background",
+				"set_layout",
+				"theme",
+				"slide_size",
+				"footer",
+				"sections",
+				"transition",
+				"animate",
+				"clear_animations"
+			],
+			"description": "format: the look of text. style: fill, line and shadow of shapes. add_shape with kind line, arrow, elbow or curve and from and to joins two shapes. table_rows, table_columns: puts count of them in at at, or takes them out when count is negative. describe: the text for people who cannot see it. sections: names parts of the presentation."
+		},
+		"slide": {
+			"type": [
+				"integer",
+				"string"
+			],
+			"description": "A slide number from 1; for move_slides, delete_slides, hide_slides, show_slides and replace also several, such as 2,5-7."
+		},
+		"shape": {
+			"type": [
+				"integer",
+				"string"
+			],
+			"description": "The shape's number after # as office_read gives it, or its name."
+		},
+		"cell": {
+			"type": "string",
+			"description": "A cell of a table as row,column, from 1."
+		},
+		"text": {
+			"type": "string",
+			"description": "set_text, notes, add_text: the whole new text. add_slide: text for the main part. One paragraph a line; a tab in front of a line is its level. add_shape, footer: the text."
+		},
+		"title": {
+			"type": "string",
+			"description": "add_slide, add_chart, edit_chart."
+		},
+		"find": {
+			"type": "string"
+		},
+		"with": {
+			"type": "string",
+			"description": "replace."
+		},
+		"match_case": {
+			"type": "boolean"
+		},
+		"bold": {
+			"type": "boolean"
+		},
+		"italic": {
+			"type": "boolean"
+		},
+		"underline": {
+			"type": "boolean"
+		},
+		"size": {
+			"type": "number",
+			"description": "Points."
+		},
+		"color": {
+			"type": "string",
+			"description": "#rrggbb, or a theme color such as accent1, tx1, bg2, accent1+40 (lighter)."
+		},
+		"align": {
+			"type": "string",
+			"enum": [
+				"left",
+				"center",
+				"right",
+				"justify"
+			]
+		},
+		"left": {
+			"type": "number",
+			"description": "Points from the slide's left edge; top from its upper edge."
+		},
+		"top": {
+			"type": "number"
+		},
+		"width": {
+			"type": "number"
+		},
+		"height": {
+			"type": "number"
+		},
+		"after": {
+			"type": "integer",
+			"description": "add_slide: the slide before it; 0 puts it first, nothing puts it last."
+		},
+		"layout": {
+			"type": "string",
+			"description": "add_slide, set_layout: the name of a layout."
+		},
+		"to": {
+			"type": [
+				"integer",
+				"string"
+			],
+			"description": "move_slides: the number the first of them shall have. add_shape: the shape a connector ends at."
+		},
+		"name": {
+			"type": "string",
+			"description": "Names a new shape; describe, sections too."
+		},
+		"shapes": {
+			"type": "array",
+			"items": {
+				"type": [
+					"integer",
+					"string"
+				]
+			},
+			"description": "style, group, order, align: several shapes of the slide."
+		},
+		"kind": {
+			"type": "string",
+			"description": "add_shape, style: rectangle, rounded_rectangle, oval, arrow_right, star, callout, line, arrow, elbow, curve or PowerPoint's name such as hexagon. add_chart, edit_chart: column, stacked_column, bar, line, area, pie, doughnut, scatter or radar."
+		},
+		"fill": {
+			"type": "string",
+			"description": "A color, several with commas for a gradient, or none. background: \"layout\" for the one of the layout."
+		},
+		"transparency": {
+			"type": "number",
+			"description": "0 to 100."
+		},
+		"line_color": {
+			"type": "string"
+		},
+		"line_width": {
+			"type": "number"
+		},
+		"line_dash": {
+			"type": "string",
+			"enum": [
+				"solid",
+				"dash",
+				"dot",
+				"dash_dot",
+				"long_dash"
+			]
+		},
+		"arrow_start": {
+			"type": "boolean"
+		},
+		"arrow_end": {
+			"type": "boolean"
+		},
+		"shadow": {
+			"type": "boolean"
+		},
+		"rotation": {
+			"type": "number",
+			"description": "place: degrees."
+		},
+		"flip": {
+			"type": "string",
+			"description": "place",
+			"enum": [
+				"horizontal",
+				"vertical",
+				"none"
+			]
+		},
+		"file": {
+			"type": "string",
+			"description": "A png, jpg or gif."
+		},
+		"alt": {
+			"type": "string"
+		},
+		"data": {
+			"type": "array",
+			"items": {
+				"type": "array",
+				"items": {
+					"type": [
+						"string",
+						"number",
+						"null"
+					]
+				}
+			},
+			"description": "Rows. For a chart the first row names the series and the first column the categories: [[\"\",\"2025\"],[\"Q1\",3]]."
+		},
+		"style": {
+			"type": "string",
+			"description": "add_table, style_cells: accent1 to accent6, grid or plain."
+		},
+		"at": {
+			"type": "integer"
+		},
+		"count": {
+			"type": "integer"
+		},
+		"to_cell": {
+			"type": "string",
+			"description": "merge_cells, style_cells: the opposite corner."
+		},
+		"rows": {
+			"type": "integer"
+		},
+		"columns": {
+			"type": "integer",
+			"description": "split_cell; format: columns of text."
+		},
+		"legend": {
+			"type": "string"
+		},
+		"labels": {
+			"type": "boolean"
+		},
+		"x_title": {
+			"type": "string"
+		},
+		"y_title": {
+			"type": "string"
+		},
+		"url": {
+			"type": "string"
+		},
+		"to_slide": {
+			"type": "integer"
+		},
+		"where": {
+			"type": "string",
+			"description": "order: front, back, forward, backward. align: left, center, right, top, middle, bottom, distribute_horizontally, distribute_vertically."
+		},
+		"colors": {
+			"type": "object",
+			"description": "theme: text, background, text2, background2, accent1 to accent6, link."
+		},
+		"title_font": {
+			"type": "string"
+		},
+		"text_font": {
+			"type": "string"
+		},
+		"asian_font": {
+			"type": "string"
+		},
+		"number": {
+			"type": "boolean",
+			"description": "footer: the slide's number."
+		},
+		"date": {
+			"type": "string",
+			"description": "footer: auto, none or a text."
+		},
+		"sections": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"properties": {
+					"name": {
+						"type": "string"
+					},
+					"first": {
+						"type": "integer"
+					}
+				}
+			}
+		},
+		"effect": {
+			"type": "string",
+			"description": "transition: none, fade, push, wipe, split, cover, pull, zoom, flip, black, cut. animate: appear, fade, fly, float, wipe, zoom, pulse, spin, grow, move."
+		},
+		"seconds": {
+			"type": "number"
+		},
+		"direction": {
+			"type": "string",
+			"enum": [
+				"left",
+				"right",
+				"up",
+				"down"
+			]
+		},
+		"advance_after": {
+			"type": "number",
+			"description": "transition: seconds until the next slide."
+		},
+		"exit": {
+			"type": "boolean",
+			"description": "animate: goes instead of comes."
+		},
+		"start": {
+			"type": "string",
+			"enum": [
+				"click",
+				"with",
+				"after"
+			]
+		},
+		"delay": {
+			"type": "number"
+		},
+		"by_paragraph": {
+			"type": "boolean"
+		},
+		"font": {
+			"type": "string"
+		},
+		"strike": {
+			"type": "boolean"
+		},
+		"highlight": {
+			"type": "string"
+		},
+		"bullets": {
+			"type": "string",
+			"enum": [
+				"none",
+				"bullet",
+				"number"
+			]
+		},
+		"line_spacing": {
+			"type": "number",
+			"description": "1 is single."
+		},
+		"space_before": {
+			"type": "number"
+		},
+		"space_after": {
+			"type": "number"
+		},
+		"anchor": {
+			"type": "string",
+			"description": "format",
+			"enum": [
+				"top",
+				"middle",
+				"bottom"
+			]
+		},
+		"from": {
+			"type": [
+				"integer",
+				"string"
+			],
+			"description": "add_shape: the shape a connector starts at."
+		}
+	}
+}

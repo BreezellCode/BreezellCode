@@ -1,0 +1,22 @@
+.slide { position: relative; background: #fff; color: #000; overflow: hidden; line-height: 1.2; }
+.slide .back { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.item { position: absolute; pointer-events: none; }
+.item .out { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.kids { position: absolute; inset: 0; }
+.pic { position: absolute; inset: 0; overflow: hidden; }
+.pic img { position: absolute; max-width: none; }
+.stand { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 8px; text-align: center; border: 1.5px dashed #8a8a8a; border-radius: 4px; background: #f3f3f3e0; color: #555; font-size: 16px; overflow: hidden; }
+.stand svg { width: 34px; height: 34px; flex: none; }
+.tx { position: absolute; display: flex; flex-direction: column; }
+.tx.in { position: static; }
+.tx.free .body { white-space: pre; }
+.tx.free .p { white-space: pre; }
+.tx:not(.free):not(.vert) .body { width: 100%; }
+.tx.vert .body { height: 100%; }
+.body { outline: none; min-width: 4px; }
+.p { white-space: pre-wrap; overflow-wrap: break-word; }
+.p[data-b]::before { content: attr(data-b); display: inline-block; min-width: var(--bw); text-indent: 0; font-size: calc(1em * var(--bs, 1)); color: var(--bc, inherit); font-family: var(--bf, inherit); white-space: pre; }
+.p.void::before { visibility: hidden; }
+table { position: absolute; border-collapse: collapse; table-layout: fixed; }
+td { padding: 0; overflow: hidden; }
+.graph { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }

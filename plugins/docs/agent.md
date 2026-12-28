@@ -92,6 +92,11 @@ context.subscriptions.push(vscode.breezell.tools.register('get_weather', {
   tools" auto-approve setting applies to their calls. `input` is checked against `inputSchema`
   first (required properties present; undeclared ones removed unless the schema allows
   `additionalProperties`).
+- A tool that works with files takes them through its third argument (Breezell 1.4.775 and newer):
+  `const uri = await context.file(String(input.path), 'read')`, or `'write'` to create or change one.
+  It finds a path as Breezell's own file tools do (a relative one starts in the conversation's folder)
+  and fails for a file outside of the workspace unless the user allows such files in Box. Do this for
+  every path from `input`, the ones inside of lists too: the agent can be talked into any path.
 - `invoke` returns text, or `{ text, isError: true }` for a failure the agent should see as one; a
   thrown error is a failure too. Results longer than 400,000 characters are cut. `token` is
   cancelled when the user stops the agent or after 5 minutes.

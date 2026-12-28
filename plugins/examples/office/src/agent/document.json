@@ -1,0 +1,347 @@
+{
+	"about": "Edits a Word document (docx, docm; doc, rtf and odt too, which are then saved as a new docx) in the open editor. Everything that is not edited keeps its styles, pictures, comments, fields and recorded changes. Places are the paragraph numbers of office_read; within one call they are the numbers from before the call, also after edits that move them. Text inside table cells has paragraph numbers too. Prefer replace_text and set_text, which keep the look of the text, to replacing whole paragraphs. If changes are being recorded (office_read says so), edits of the text are recorded as those of Breezell; formats, page setup and comments are not. The overview of office_read lists pages, headers, comments, changes, bookmarks and their numbers.",
+	"needs": [
+		"action"
+	],
+	"fields": {
+		"action": {
+			"type": "string",
+			"enum": [
+				"replace_text",
+				"set_text",
+				"insert",
+				"replace",
+				"delete",
+				"format",
+				"insert_row",
+				"delete_row",
+				"insert_column",
+				"delete_column",
+				"delete_table",
+				"page_setup",
+				"break",
+				"header",
+				"footer",
+				"format_table",
+				"merge_cells",
+				"split_cell",
+				"sort_table",
+				"add_picture",
+				"format_picture",
+				"text_box",
+				"equation",
+				"footnote",
+				"endnote",
+				"caption",
+				"contents",
+				"refresh",
+				"bookmark",
+				"comment",
+				"edit_comment",
+				"resolve_comment",
+				"delete_comment",
+				"track_changes",
+				"accept",
+				"reject"
+			],
+			"description": "replace_text: find and with, everywhere or between from and to. set_text: new text for one paragraph, which keeps its style. insert: markdown after or before a paragraph, at the end without either. replace: paragraphs from..to by markdown. delete: paragraphs from..to. format: letters and paragraphs. break: a new page, column or section before a paragraph. header, footer: text for all pages, in place of what is there. format_table, merge_cells: the cells row..to_row, column..to_column, or all of them. split_cell: a joined cell back into its cells, or one cell into columns and rows. add_picture: from a file, after or before a paragraph. format_picture: size, place or text of a picture, box or chart. text_box: beside a paragraph. footnote, endnote, comment, bookmark: at the text find, or at a paragraph. comment with a comment number answers it. caption: under or over a paragraph or table, counted by itself. contents: a table of contents of the headings, or with label of the captions. refresh: counts captions and makes the tables of contents anew. accept, reject: one change, those in from..to, or all."
+		},
+		"find": {
+			"type": "string",
+			"description": "The exact text, within one paragraph."
+		},
+		"with": {
+			"type": "string"
+		},
+		"all": {
+			"type": "boolean",
+			"description": "replace_text: false replaces only the first one."
+		},
+		"match_case": {
+			"type": "boolean",
+			"description": "On unless false."
+		},
+		"paragraph": {
+			"type": "integer",
+			"description": "One paragraph, from 1."
+		},
+		"from": {
+			"type": "integer",
+			"description": "First paragraph."
+		},
+		"to": {
+			"type": "integer",
+			"description": "Last paragraph."
+		},
+		"text": {
+			"type": "string",
+			"description": "The new text; **bold**, *italic* and [links](https://..., or #bookmark) are understood in paragraphs, headers and footers. header, footer: {page} and {pages} become the numbers. equation: as typed, such as x = (-b +- sqrt(b^2 - 4ac))/(2a)."
+		},
+		"after": {
+			"type": "integer",
+			"description": "After this paragraph; 0 is the beginning."
+		},
+		"before": {
+			"type": "integer",
+			"description": "Before this paragraph."
+		},
+		"markdown": {
+			"type": "string",
+			"description": "Paragraphs, # headings, - and 1. lists, | tables |, > quotes, **bold**, *italic*, links."
+		},
+		"bold": {
+			"type": "boolean"
+		},
+		"italic": {
+			"type": "boolean"
+		},
+		"underline": {
+			"type": "boolean"
+		},
+		"strike": {
+			"type": "boolean"
+		},
+		"color": {
+			"type": "string",
+			"description": "#rrggbb, or none; format_table: of the borders."
+		},
+		"highlight": {
+			"type": "string",
+			"description": "#rrggbb, or none."
+		},
+		"size": {
+			"type": "number",
+			"description": "Points."
+		},
+		"font": {
+			"type": "string"
+		},
+		"clear": {
+			"type": "boolean",
+			"description": "Takes away the formatting of the letters."
+		},
+		"style": {
+			"type": "string",
+			"description": "A paragraph style by name, such as Heading 2 or Normal; format_table: a table style."
+		},
+		"align": {
+			"type": "string",
+			"enum": [
+				"left",
+				"center",
+				"right",
+				"justify"
+			],
+			"description": "Of paragraphs; of a table, picture or box beside the text on the page."
+		},
+		"list": {
+			"type": "string",
+			"enum": [
+				"bullet",
+				"number",
+				"none"
+			]
+		},
+		"level": {
+			"type": "integer",
+			"description": "List level, from 1."
+		},
+		"space_before": {
+			"type": "number",
+			"description": "Points."
+		},
+		"space_after": {
+			"type": "number",
+			"description": "Points."
+		},
+		"line_spacing": {
+			"type": "number",
+			"description": "1 is single."
+		},
+		"indent": {
+			"type": "number",
+			"description": "Space at the left in points."
+		},
+		"first_line": {
+			"type": "number",
+			"description": "Indent of the first line in points; negative hangs."
+		},
+		"table": {
+			"type": "integer",
+			"description": "Table number, from 1."
+		},
+		"row": {
+			"type": "integer",
+			"description": "From 1. insert_row: after this row, 0 is the top."
+		},
+		"column": {
+			"type": "integer",
+			"description": "From 1. insert_column: after this column, 0 is the left. sort_table: by this column."
+		},
+		"values": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			},
+			"description": "Texts for the new row or column."
+		},
+		"to_row": {
+			"type": "integer"
+		},
+		"to_column": {
+			"type": "integer"
+		},
+		"section": {
+			"type": "integer",
+			"description": "page_setup, header, footer: only this section, from 1."
+		},
+		"paper": {
+			"type": "string",
+			"description": "A3, A4, A5, A6, B4, B5, Letter, Legal, Tabloid or Executive."
+		},
+		"landscape": {
+			"type": "boolean"
+		},
+		"margins": {
+			"type": "array",
+			"items": {
+				"type": "number"
+			},
+			"description": "Points: top, right, bottom, left."
+		},
+		"columns": {
+			"type": "integer",
+			"description": "page_setup: columns of text. split_cell: how many beside each other."
+		},
+		"rows": {
+			"type": "integer",
+			"description": "split_cell: how many below each other."
+		},
+		"first_number": {
+			"type": "integer",
+			"description": "page_setup: the number of the first page."
+		},
+		"first_different": {
+			"type": "boolean",
+			"description": "page_setup: the first page has a header and footer of its own."
+		},
+		"pages": {
+			"type": "string",
+			"enum": [
+				"default",
+				"first",
+				"even"
+			],
+			"description": "header, footer: for which pages; default is all without one of their own."
+		},
+		"kind": {
+			"type": "string",
+			"enum": [
+				"page",
+				"column",
+				"section",
+				"section_here"
+			],
+			"description": "break: section begins on a new page, section_here on the same."
+		},
+		"borders": {
+			"type": "string",
+			"enum": [
+				"all",
+				"outside",
+				"inside",
+				"top",
+				"bottom",
+				"left",
+				"right",
+				"none"
+			],
+			"description": "format_table: which lines are drawn; none takes them all away."
+		},
+		"border_width": {
+			"type": "number",
+			"description": "Points."
+		},
+		"fill": {
+			"type": "string",
+			"description": "format_table: #rrggbb behind the cells, or none."
+		},
+		"widths": {
+			"type": "array",
+			"items": {
+				"type": "number"
+			},
+			"description": "format_table: the width of each column in points."
+		},
+		"header_row": {
+			"type": "boolean",
+			"description": "The first row is a heading: shown again on every page, not sorted."
+		},
+		"descending": {
+			"type": "boolean"
+		},
+		"picture": {
+			"type": "integer",
+			"description": "format_picture: the number in [picture 3]."
+		},
+		"file": {
+			"type": "string",
+			"description": "add_picture: a png, jpg or gif."
+		},
+		"width": {
+			"type": "number",
+			"description": "Points; one of width and height keeps the proportions."
+		},
+		"height": {
+			"type": "number",
+			"description": "Points."
+		},
+		"wrap": {
+			"type": "string",
+			"enum": [
+				"line",
+				"square",
+				"top",
+				"front",
+				"behind"
+			],
+			"description": "line: like a letter; square: text beside it; top: text above and below."
+		},
+		"alt": {
+			"type": "string",
+			"description": "What a picture shows, for people who cannot see it."
+		},
+		"label": {
+			"type": "string",
+			"description": "caption, contents: the word before the number, such as Figure."
+		},
+		"above": {
+			"type": "boolean",
+			"description": "caption: over it; tables have it so without this."
+		},
+		"title": {
+			"type": "string",
+			"description": "contents: a heading over it."
+		},
+		"levels": {
+			"type": "integer",
+			"description": "contents: headings down to this level, 3 if not given."
+		},
+		"name": {
+			"type": "string",
+			"description": "bookmark."
+		},
+		"comment": {
+			"type": "integer",
+			"description": "The number of a comment."
+		},
+		"change": {
+			"type": "integer",
+			"description": "accept, reject: the number of a change."
+		},
+		"on": {
+			"type": "boolean",
+			"description": "track_changes, resolve_comment: false turns it off or opens it again."
+		}
+	}
+}

@@ -1,0 +1,121 @@
+{
+	"about": "Edits a photo or picture (png, jpg, gif, webp, bmp) in the open editor: turns, mirrors, crops, straightens and resizes it, changes light and color, draws and writes on it, and hides parts under a mosaic. Places and sizes are pixels from the upper left corner of the picture as the edits before in the same call leave it; office_read gives its size. An animated picture stops moving when it is saved. svg, ico, tif and avif can be edited too, and the user then saves them as a new png.",
+	"needs": [
+		"action"
+	],
+	"fields": {
+		"action": {
+			"type": "string",
+			"enum": [
+				"rotate",
+				"flip",
+				"crop",
+				"resize",
+				"adjust",
+				"draw",
+				"reset"
+			],
+			"description": "rotate: by degrees, clockwise; other than quarter turns it also crops the empty corners. flip: mirrors it in direction. crop: to x, y, width and height, or to the largest part in the middle with ratio. resize: to width and height, one of them, or percent. adjust: light and color, each from -100 to 100. draw: puts shape on it. reset: takes back all edits that are not saved in the file."
+		},
+		"degrees": {
+			"type": "number",
+			"description": "rotate: 90, 180, 270 or any angle, such as 2.5 to straighten a photo."
+		},
+		"direction": {
+			"type": "string",
+			"enum": [
+				"horizontal",
+				"vertical"
+			],
+			"description": "flip: horizontal swaps left and right."
+		},
+		"ratio": {
+			"type": "string",
+			"description": "crop: such as 16:9 or 1:1."
+		},
+		"x": {
+			"type": "number",
+			"description": "Pixels from the left edge."
+		},
+		"y": {
+			"type": "number",
+			"description": "Pixels from the top edge."
+		},
+		"width": {
+			"type": "number"
+		},
+		"height": {
+			"type": "number"
+		},
+		"x2": {
+			"type": "number",
+			"description": "draw line and arrow: where it ends; an arrow points there."
+		},
+		"y2": {
+			"type": "number"
+		},
+		"percent": {
+			"type": "number",
+			"description": "resize: 50 is half the size."
+		},
+		"brightness": {
+			"type": "number"
+		},
+		"contrast": {
+			"type": "number"
+		},
+		"saturation": {
+			"type": "number"
+		},
+		"warmth": {
+			"type": "number",
+			"description": "Above 0 is warmer, below 0 is cooler."
+		},
+		"sharpness": {
+			"type": "number",
+			"description": "0 to 100."
+		},
+		"grayscale": {
+			"type": "boolean"
+		},
+		"sepia": {
+			"type": "boolean"
+		},
+		"invert": {
+			"type": "boolean"
+		},
+		"shape": {
+			"type": "string",
+			"enum": [
+				"line",
+				"arrow",
+				"box",
+				"ellipse",
+				"text",
+				"mosaic",
+				"blur"
+			],
+			"description": "draw: mosaic and blur make what is under them unreadable, also in the saved file."
+		},
+		"text": {
+			"type": "string",
+			"description": "draw text: what is written, with its upper left corner at x and y. Line breaks are kept."
+		},
+		"color": {
+			"type": "string",
+			"description": "red, orange, yellow, green, blue, purple, black, white or #rrggbb; red by default."
+		},
+		"stroke": {
+			"type": "number",
+			"description": "draw: how thick the line is, in pixels. It suits the size of the picture when left out."
+		},
+		"size": {
+			"type": "number",
+			"description": "draw text: the height of the letters in pixels. It suits the size of the picture when left out."
+		},
+		"filled": {
+			"type": "boolean",
+			"description": "draw box and ellipse: filled with the color."
+		}
+	}
+}

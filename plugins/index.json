@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-27T19:22:01.800Z",
+	"updatedAt": "2026-12-28T16:43:23.901Z",
 	"plugins": [
 		{
 			"id": "breezell.agent-bridge",
@@ -721,6 +721,92 @@
 			"updatedAt": "2026-12-10T09:59:23.034Z",
 			"breezellVersions": [
 				">=1.4.53"
+			]
+		},
+		{
+			"id": "breezell.office",
+			"displayName": "Breezell Office",
+			"description": "Spreadsheets, Word documents, presentations, PDF and pictures: open them in Breezell or straight from your computer, edit them by hand, and talk about them in the chat.",
+			"version": "1.1.0",
+			"apiVersion": 1,
+			"categories": [
+				"Data Science",
+				"Visualization"
+			],
+			"tags": [
+				"office",
+				"excel",
+				"spreadsheet",
+				"xlsx",
+				"csv",
+				"word",
+				"docx",
+				"pdf",
+				"powerpoint",
+				"pptx",
+				"image",
+				"photo"
+			],
+			"permissions": [
+				"ui.contribute",
+				"agent.tools"
+			],
+			"source": "open",
+			"repository": "https://github.com/BreezellCode/BreezellCode/tree/main/plugins/examples/office",
+			"author": {
+				"name": "Breezell",
+				"url": "https://breezell.com"
+			},
+			"license": "MIT",
+			"icon": "packages/breezell.office/icon.png",
+			"readme": "packages/breezell.office/README.md",
+			"readmes": {
+				"zh-CN": "packages/breezell.office/i18n/README.zh-CN.md",
+				"zh-TW": "packages/breezell.office/i18n/README.zh-TW.md",
+				"ja": "packages/breezell.office/i18n/README.ja.md",
+				"ko": "packages/breezell.office/i18n/README.ko.md",
+				"ru": "packages/breezell.office/i18n/README.ru.md",
+				"es": "packages/breezell.office/i18n/README.es.md",
+				"pt-BR": "packages/breezell.office/i18n/README.pt-BR.md"
+			},
+			"l10n": {
+				"zh-CN": {
+					"displayName": "Breezell Office",
+					"description": "表格、Word 文档、演示文稿、PDF 和图片：在 Breezell 里或直接从电脑打开，亲手编辑，也能在对话中讨论。"
+				},
+				"zh-TW": {
+					"displayName": "Breezell Office",
+					"description": "試算表、Word 文件、簡報、PDF 和圖片：在 Breezell 裡或直接從電腦開啟，親手編輯，也能在對話中討論。"
+				},
+				"ja": {
+					"displayName": "Breezell Office",
+					"description": "スプレッドシート、Word 文書、プレゼンテーション、PDF、画像を、Breezell の中でもパソコンから直接でも開き、手で編集し、チャットで相談できます。"
+				},
+				"ko": {
+					"displayName": "Breezell Office",
+					"description": "스프레드시트, Word 문서, 프레젠테이션, PDF, 그림을 Breezell에서 또는 컴퓨터에서 바로 열고, 직접 편집하며 채팅에서 이야기할 수 있습니다."
+				},
+				"ru": {
+					"displayName": "Breezell Office",
+					"description": "Таблицы, документы Word, презентации, PDF и изображения: открывайте в Breezell или прямо с компьютера, правьте вручную и обсуждайте в чате."
+				},
+				"es": {
+					"displayName": "Breezell Office",
+					"description": "Hojas de cálculo, documentos de Word, presentaciones, PDF e imágenes: ábrelos en Breezell o directamente desde tu equipo, edítalos a mano y coméntalos en el chat."
+				},
+				"pt-BR": {
+					"displayName": "Breezell Office",
+					"description": "Planilhas, documentos do Word, apresentações, PDF e imagens: abra no Breezell ou direto do computador, edite à mão e converse sobre eles no chat."
+				}
+			},
+			"package": {
+				"path": "packages/breezell.office/1.1.0/breezell.office-1.1.0.vsix",
+				"sha256": "dd178ca27fe11d88014b3d5d80dd43307f4315bdbac8d366be4d8577e9bbcefe",
+				"size": 6520399
+			},
+			"updatedAt": "2026-12-28T16:43:23.901Z",
+			"breezellVersions": [
+				">=1.4.775"
 			]
 		},
 		{

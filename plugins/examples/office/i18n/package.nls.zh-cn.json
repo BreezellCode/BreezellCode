@@ -1,0 +1,20 @@
+{
+	"displayName": "Breezell Office",
+	"description": "表格、Word 文档、演示文稿、PDF 和图片：在 Breezell 里或直接从电脑打开，亲手编辑，也能在对话中讨论。",
+	"editor.sheet": "表格",
+	"editor.document": "文档",
+	"editor.pdf": "PDF",
+	"editor.slides": "演示文稿",
+	"editor.picture": "图片",
+	"command.open": "用 Breezell Office 打开",
+	"command.openAsText": "以文本打开",
+	"command.openInWindow": "在独立窗口打开",
+	"command.askInChat": "到对话中询问选中的内容",
+	"command.newSheet": "新建工作簿",
+	"command.newDocument": "新建 Word 文档",
+	"command.newSlides": "新建演示文稿",
+	"command.fromSystem": "从系统用 Breezell Office 打开文件…",
+	"tool.read": "读取办公文件",
+	"tool.create": "创建办公文件",
+	"tool.edit": "编辑办公文件"
+}

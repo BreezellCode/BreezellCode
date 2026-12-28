@@ -1,0 +1,42 @@
+.show { position: fixed; inset: 0; z-index: 40; display: flex; background: #000; color: #eee; outline: none; user-select: none; }
+.show .field2 { position: relative; flex: 1; min-width: 0; display: grid; place-items: center; overflow: hidden; }
+.show .stage { position: relative; overflow: hidden; }
+.show .leaf { position: absolute; inset: 0; overflow: hidden; }
+.show .leaf > .slide { transform-origin: 0 0; }
+.show .leaf.half { inset: auto; }
+.show .slide .item, .show .slide .item :is(.pic, .stand, .body, table) { pointer-events: auto; }
+.show .slide .item > .out path { pointer-events: visiblePainted; }
+.show .slide [data-a] { cursor: pointer; }
+.show .body.empty::after { content: none; }
+.show .stage.over .leaf, .show .stage.over .ink { visibility: hidden; }
+.show .finish { position: absolute; inset: 0; display: grid; place-items: center; font-size: 18px; color: #bbb; }
+.show .ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.show .laser { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle, #fff 0 18%, #ff3b30 40%, #ff3b3000 72%); pointer-events: none; }
+.show .dark { position: absolute; inset: 0; }
+.show .film { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; }
+.show .unplayed { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 10px; background: #000c; color: #fff; font-size: 16px; text-align: center; }
+.show .strip { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #202020d9; opacity: .75; transition: opacity .2s; }
+.show .strip:hover { opacity: 1; }
+.show .strip .tool { color: #eee; min-width: 32px; height: 30px; }
+.show .strip .tool:hover { background: #ffffff26; }
+.show.still .field2, .show.still .field2 * { cursor: none !important; }
+.show.still .strip { opacity: 0; }
+.show[data-hand="laser"] .field2 { cursor: none; }
+.show:is([data-hand="pen"], [data-hand="marker"]) .field2 * { cursor: crosshair !important; }
+.show[data-hand="rubber"] .field2 * { cursor: cell !important; }
+.show .helper { width: min(34vw, 460px); flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px; background: #1b1b1b; border-left: 1px solid #333; }
+.show .cap { font-size: 12px; opacity: .65; }
+.show .coming { position: relative; flex: none; background: #000; min-height: 80px; }
+.show .coming .leaf { position: relative; inset: auto; }
+.show .said { flex: 1; overflow: auto; white-space: pre-wrap; font-size: 18px; line-height: 1.5; user-select: text; }
+.show .clock { display: flex; justify-content: space-between; align-items: baseline; font-variant-numeric: tabular-nums; }
+.show .clock b { font-size: 24px; font-weight: 600; }
+.show .grid { position: absolute; inset: 0; overflow: auto; display: flex; flex-wrap: wrap; align-content: flex-start; justify-content: center; gap: 18px; padding: 24px; background: #141414f5; outline: none; }
+.show .grid button { color: #ddd; padding: 0; line-height: 26px; border-radius: 4px; }
+.show .grid .hold { overflow: hidden; background: #fff; }
+.show .grid .hold .slide { transform-origin: 0 0; pointer-events: none; }
+.show .grid .now .hold, .show .grid button:focus-visible .hold { outline: 3px solid var(--accent); }
+.show .grid button:focus-visible { outline: none; }
+.show .grid .off .hold { opacity: .4; }
+.pens { grid-template-columns: repeat(7, 20px); padding: 6px 8px; }
+.pens .now { outline: 2px solid var(--accent); outline-offset: 1px; }

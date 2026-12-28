@@ -1,0 +1,20 @@
+{
+	"displayName": "Breezell Office",
+	"description": "Spreadsheets, Word documents, presentations, PDF and pictures: open them in Breezell or straight from your computer, edit them by hand, and talk about them in the chat.",
+	"editor.sheet": "Spreadsheet",
+	"editor.document": "Document",
+	"editor.pdf": "PDF",
+	"editor.slides": "Presentation",
+	"editor.picture": "Picture",
+	"command.open": "Open in Breezell Office",
+	"command.openAsText": "Open as Text",
+	"command.openInWindow": "Open in a Window of Its Own",
+	"command.askInChat": "Ask in Chat about the Selection",
+	"command.newSheet": "New Workbook",
+	"command.newDocument": "New Word Document",
+	"command.newSlides": "New Presentation",
+	"command.fromSystem": "Open Files from the System with Breezell Office…",
+	"tool.read": "Read an office file",
+	"tool.create": "Create an office file",
+	"tool.edit": "Edit an office file"
+}

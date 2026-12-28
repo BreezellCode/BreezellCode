@@ -57,6 +57,7 @@ try {
 | `readInput()` | `chat.input` | The chat box: `text`, `before` (before the caret), `recent` (last messages' text) |
 | `registerSendHandler(handler)` | `chat.intercept` | See each message the user sends before it goes: change it, stop it, add context for the AI. One per plugin. See [A message before it is sent](chat.md#a-message-before-it-is-sent) |
 | `send(text, options)` | `chat.send` | Send as the user would: `conversationId` (none: a new one), `automated`, `mode`, `model`, `attachments`. Resolves to `{ conversationId }` once the message is in |
+| `addReference({ uri, part })` | `ui.contribute` | Puts a file, or a named part of it (`part: { label, text }`), into the message box as Breezell's own reference. For something the user did. Breezell 1.4.775 |
 | `stop(id)` | `chat.send` | Stops the reply being written; not the user's Stop |
 | `listSubagents(conversationId)` | `chat.read` | A conversation's subagents, open and closed, oldest first: `id`, `leadConversationId`, `name`, `mode`, `status`, `createdAt`, `startedBy`, `closedBy`. Breezell newer than 1.4.56. See [Subagents](chat.md#subagents-chatread-chatsend) |
 | `startSubagent(conversationId, { name, task, model })` | `chat.send` | Start a subagent of a conversation in Agent or Entanglement mode: a conversation of its own that works on `task` and reports to its lead. Resolves to `{ conversationId }`. Breezell newer than 1.4.56 |
@@ -130,7 +131,15 @@ All need `chat.agent` and a Breezell newer than 1.4.64. See [An agent of your ow
 | `overlaySupported()` | none | Whether overlays can float above other apps here (not on a native Wayland session) |
 | `workArea()` | none | The work area of the screen this editor window is on, in screen pixels at 100% |
 | `focusEditor(windowId?)` | `ui.overlay`, with an overlay open | Brings this editor window, or another by id, to the front |
+| `fileKinds(id)`, `chooseFileKinds(id)` | none (the user chooses) | The kinds of files a window opens, and which of them the system opens there. Breezell 1.4.775. See [Windows that open files](windows.md#windows-that-open-files) |
 | `broadcast(message)`, `onDidReceiveBroadcast` | none | This plugin's copies in the other editor windows: `{ fromWindow, message }`. See [Several editor windows](windows.md#several-editor-windows) |
+
+## `printing`
+
+| Member | Permission | What it is |
+|---|---|---|
+| `print({ title, html, page })` | none (the user prints) | The system's print dialog for a page of the plugin's own: HTML with its styles in it, pictures and fonts as `data:`, no scripts. `false` when the user cancelled. Breezell 1.4.775 |
+| `toPdf({ title, html, page })` | none | The same page as the bytes of a PDF. Breezell 1.4.775 |
 
 ## `activity`
 

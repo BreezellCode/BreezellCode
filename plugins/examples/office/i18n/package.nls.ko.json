@@ -1,0 +1,20 @@
+{
+	"displayName": "Breezell Office",
+	"description": "스프레드시트, Word 문서, 프레젠테이션, PDF, 그림을 Breezell에서 또는 컴퓨터에서 바로 열고, 직접 편집하며 채팅에서 이야기할 수 있습니다.",
+	"editor.sheet": "스프레드시트",
+	"editor.document": "문서",
+	"editor.pdf": "PDF",
+	"editor.slides": "프레젠테이션",
+	"editor.picture": "그림",
+	"command.open": "Breezell Office에서 열기",
+	"command.openAsText": "텍스트로 열기",
+	"command.openInWindow": "별도 창에서 열기",
+	"command.askInChat": "선택 영역에 대해 채팅에서 질문",
+	"command.newSheet": "새 통합 문서",
+	"command.newDocument": "새 Word 문서",
+	"command.newSlides": "새 프레젠테이션",
+	"command.fromSystem": "시스템에서 Breezell Office로 파일 열기…",
+	"tool.read": "Office 파일 읽기",
+	"tool.create": "Office 파일 만들기",
+	"tool.edit": "오피스 파일 편집"
+}

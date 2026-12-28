@@ -1,0 +1,522 @@
+{
+	"about": "Edits a spreadsheet (xlsx, xlsm, csv, tsv; xls, xlsb and ods too, which are then saved as a new xlsx) in the open editor: values, formulas, formats, rows, columns, sorting, filters, sheets, charts, tables, conditional formats, input checks, notes, links, names, page setup and summary tables. Formulas are recalculated and their results reported. Everything else in the file, such as pivot tables, macros and pictures, is kept. Prefer formulas over numbers you worked out yourself.",
+	"needs": [
+		"action"
+	],
+	"fields": {
+		"action": {
+			"type": "string",
+			"enum": [
+				"set",
+				"fill",
+				"copy",
+				"clear",
+				"format",
+				"insert_rows",
+				"delete_rows",
+				"insert_columns",
+				"delete_columns",
+				"sort",
+				"filter",
+				"size",
+				"freeze",
+				"merge",
+				"unmerge",
+				"replace",
+				"add_sheet",
+				"delete_sheet",
+				"rename_sheet",
+				"copy_sheet",
+				"chart",
+				"move_object",
+				"delete_object",
+				"rule",
+				"clear_rules",
+				"validation",
+				"note",
+				"link",
+				"name",
+				"table",
+				"delete_table",
+				"group",
+				"ungroup",
+				"page",
+				"summary",
+				"refresh_summary",
+				"tab_color",
+				"hide_sheet",
+				"show_sheet",
+				"move_sheet",
+				"remove_duplicates",
+				"split_text",
+				"transpose"
+			],
+			"description": "chart: draws range, or changes the chart id; to is where its corners go. rule: a conditional format. validation: what may be typed. name: a name for cells. page: how it prints. summary: groups the rows of range and totals them at to; refresh_summary works it out again. split_text: one column into several."
+		},
+		"sheet": {
+			"type": "string",
+			"description": "The sheet of this edit; for the sheet actions the sheet itself."
+		},
+		"range": {
+			"type": "string",
+			"description": "Cells in A1 notation: B2, A1:D20, whole columns A:C or whole rows 2:5."
+		},
+		"values": {
+			"description": "set: rows of cells, [[1,\"a\"],[2,\"b\"]], written from the top left cell of range; or one value for the whole range. Text starting with = is a formula; one formula for a range is carried on through it as when dragged. null empties a cell. filter: the shown texts to keep, null for all. validation with allow list: the choices. summary: [{\"column\":\"D\",\"by\":\"sum\"}]."
+		},
+		"from": {
+			"type": "string",
+			"description": "fill, copy: the cells to start from."
+		},
+		"to": {
+			"type": "string",
+			"description": "fill: the whole range, start included. copy: the top left cell. chart, move_object: the cells it covers. summary, transpose: the top left cell."
+		},
+		"to_sheet": {
+			"type": "string"
+		},
+		"move": {
+			"type": "boolean",
+			"description": "copy: move instead."
+		},
+		"what": {
+			"type": "string",
+			"enum": [
+				"values",
+				"formats",
+				"all"
+			],
+			"description": "clear: values by default."
+		},
+		"bold": {
+			"type": "boolean"
+		},
+		"italic": {
+			"type": "boolean"
+		},
+		"underline": {
+			"type": "boolean"
+		},
+		"strike": {
+			"type": "boolean"
+		},
+		"wrap": {
+			"type": "boolean"
+		},
+		"color": {
+			"type": [
+				"string",
+				"null"
+			],
+			"description": "Text color #RRGGBB, null for automatic. tab_color: the tab, null for none."
+		},
+		"background": {
+			"type": [
+				"string",
+				"null"
+			],
+			"description": "#RRGGBB, null for none."
+		},
+		"size": {
+			"type": "number",
+			"description": "Font size in points."
+		},
+		"font": {
+			"type": "string"
+		},
+		"align": {
+			"type": "string",
+			"enum": [
+				"left",
+				"center",
+				"right",
+				"justify",
+				"general"
+			]
+		},
+		"valign": {
+			"type": "string",
+			"enum": [
+				"top",
+				"center",
+				"bottom"
+			]
+		},
+		"number_format": {
+			"type": "string",
+			"description": "As in Excel: 0.00, #,##0, 0%, yyyy-mm-dd, @ for text."
+		},
+		"border": {
+			"type": "string",
+			"enum": [
+				"all",
+				"outer",
+				"inner",
+				"top",
+				"bottom",
+				"left",
+				"right",
+				"none"
+			]
+		},
+		"at": {
+			"type": [
+				"string",
+				"integer"
+			],
+			"description": "insert/delete: the first row number or column letter. move_sheet: its new place, from 1."
+		},
+		"count": {
+			"type": "integer"
+		},
+		"by": {
+			"type": "array",
+			"description": "sort: the columns, the most important first. remove_duplicates: the columns that are compared (all without it).",
+			"items": {
+				"type": "object",
+				"properties": {
+					"column": {
+						"type": "string"
+					},
+					"descending": {
+						"type": "boolean"
+					}
+				}
+			}
+		},
+		"header": {
+			"type": "boolean",
+			"description": "sort, remove_duplicates, table: the first row is a heading (default true)."
+		},
+		"column": {
+			"type": "string",
+			"description": "filter: the column letter that is filtered, by values or by rule. Set the filter on a range first."
+		},
+		"width": {
+			"type": "number",
+			"description": "size: in characters, as in Excel."
+		},
+		"height": {
+			"type": "number",
+			"description": "size: in points."
+		},
+		"hidden": {
+			"type": "boolean"
+		},
+		"rows": {
+			"type": "integer",
+			"description": "freeze: how many rows stay."
+		},
+		"columns": {
+			"type": "integer",
+			"description": "freeze: how many columns stay."
+		},
+		"find": {
+			"type": "string"
+		},
+		"with": {
+			"type": "string"
+		},
+		"match_case": {
+			"type": "boolean"
+		},
+		"whole_cell": {
+			"type": "boolean"
+		},
+		"name": {
+			"type": "string",
+			"description": "add_sheet, rename_sheet: the new name. name, table, delete_table: its name."
+		},
+		"id": {
+			"type": "string",
+			"description": "chart, move_object, delete_object: the object, as office_read names it."
+		},
+		"type": {
+			"type": "string",
+			"description": "chart",
+			"enum": [
+				"column",
+				"stacked_column",
+				"percent_column",
+				"bar",
+				"stacked_bar",
+				"percent_bar",
+				"line",
+				"stacked_line",
+				"line_markers",
+				"area",
+				"stacked_area",
+				"percent_area",
+				"pie",
+				"doughnut",
+				"scatter",
+				"scatter_lines",
+				"bubble",
+				"radar"
+			]
+		},
+		"title": {
+			"type": "string",
+			"description": "chart, validation"
+		},
+		"x_title": {
+			"type": "string"
+		},
+		"y_title": {
+			"type": "string"
+		},
+		"legend": {
+			"type": "string",
+			"description": "chart",
+			"enum": [
+				"right",
+				"bottom",
+				"top",
+				"left",
+				"none"
+			]
+		},
+		"labels": {
+			"type": "string",
+			"description": "chart: what stands at the points.",
+			"enum": [
+				"value",
+				"percent",
+				"name",
+				"none"
+			]
+		},
+		"gridlines": {
+			"type": "boolean",
+			"description": "chart, page"
+		},
+		"min": {
+			"type": "number",
+			"description": "chart: where the value axis starts."
+		},
+		"max": {
+			"type": "number"
+		},
+		"colors": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			},
+			"description": "chart: one #RRGGBB for each series. rule color_scale: from low to high."
+		},
+		"series": {
+			"type": "array",
+			"description": "chart: series that differ from type.",
+			"items": {
+				"type": "object",
+				"properties": {
+					"number": {
+						"type": "integer"
+					},
+					"type": {
+						"type": "string"
+					},
+					"second_axis": {
+						"type": "boolean"
+					}
+				}
+			}
+		},
+		"by_rows": {
+			"type": "boolean",
+			"description": "chart: each row is a series."
+		},
+		"rule": {
+			"type": "string",
+			"description": "rule, validation, filter: what is compared with value (and value2). rule alone also: duplicates, unique, errors, formula, color_scale, data_bar, icons.",
+			"enum": [
+				"greater_than",
+				"greater_or_equal",
+				"less_than",
+				"less_or_equal",
+				"equal",
+				"not_equal",
+				"between",
+				"not_between",
+				"contains",
+				"not_contains",
+				"begins_with",
+				"ends_with",
+				"blanks",
+				"not_blanks",
+				"top",
+				"bottom",
+				"above_average",
+				"below_average",
+				"date",
+				"duplicates",
+				"unique",
+				"errors",
+				"formula",
+				"color_scale",
+				"data_bar",
+				"icons"
+			]
+		},
+		"value": {
+			"type": [
+				"string",
+				"number"
+			],
+			"description": "A number, text or a formula with =. top, bottom: how many."
+		},
+		"value2": {
+			"type": [
+				"string",
+				"number"
+			]
+		},
+		"percent": {
+			"type": "boolean",
+			"description": "top, bottom: value is a percentage."
+		},
+		"allow": {
+			"type": "string",
+			"description": "validation",
+			"enum": [
+				"list",
+				"whole",
+				"decimal",
+				"date",
+				"time",
+				"length",
+				"formula",
+				"any"
+			]
+		},
+		"message": {
+			"type": "string",
+			"description": "validation: shown beside the cell."
+		},
+		"error": {
+			"type": "string",
+			"description": "validation: said when it is refused."
+		},
+		"strict": {
+			"type": "boolean",
+			"description": "validation: false only warns."
+		},
+		"text": {
+			"type": [
+				"string",
+				"null"
+			],
+			"description": "note, link: the text; null removes the note."
+		},
+		"url": {
+			"type": [
+				"string",
+				"null"
+			],
+			"description": "link: an address or a place such as Sheet2!A1; null removes it."
+		},
+		"refers_to": {
+			"type": [
+				"string",
+				"null"
+			],
+			"description": "name: cells or a formula; null removes the name."
+		},
+		"style": {
+			"type": "string",
+			"description": "table: such as \"medium 4\"."
+		},
+		"total_row": {
+			"type": "boolean",
+			"description": "table"
+		},
+		"new_name": {
+			"type": "string",
+			"description": "table"
+		},
+		"collapsed": {
+			"type": "boolean",
+			"description": "group"
+		},
+		"paper": {
+			"type": "string",
+			"description": "page: A4, A3, Letter …"
+		},
+		"landscape": {
+			"type": "boolean",
+			"description": "page"
+		},
+		"fit_width": {
+			"type": "integer",
+			"description": "page: on so many pages across."
+		},
+		"fit_height": {
+			"type": "integer"
+		},
+		"scale": {
+			"type": "number",
+			"description": "page: percent."
+		},
+		"header_text": {
+			"type": "string",
+			"description": "page: with &P for the page number, &N for all pages, &A for the sheet."
+		},
+		"footer_text": {
+			"type": "string"
+		},
+		"print_area": {
+			"type": "string",
+			"description": "page"
+		},
+		"repeat_rows": {
+			"type": "string",
+			"description": "page: such as 1:1."
+		},
+		"repeat_columns": {
+			"type": "string"
+		},
+		"break_rows": {
+			"type": "array",
+			"items": {
+				"type": "integer"
+			},
+			"description": "page: a new page starts at these rows."
+		},
+		"break_columns": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			}
+		},
+		"row_fields": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			},
+			"description": "summary: columns whose values make the rows."
+		},
+		"column_fields": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			}
+		},
+		"delimiter": {
+			"type": "string",
+			"description": "split_text"
+		},
+		"indent": {
+			"type": "integer"
+		},
+		"rotation": {
+			"type": "integer",
+			"description": "Degrees."
+		},
+		"border_style": {
+			"type": "string"
+		},
+		"border_color": {
+			"type": "string"
+		}
+	}
+}

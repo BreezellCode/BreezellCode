@@ -1,0 +1,20 @@
+{
+	"displayName": "Breezell Office",
+	"description": "試算表、Word 文件、簡報、PDF 和圖片：在 Breezell 裡或直接從電腦開啟，親手編輯，也能在對話中討論。",
+	"editor.sheet": "試算表",
+	"editor.document": "文件",
+	"editor.pdf": "PDF",
+	"editor.slides": "簡報",
+	"editor.picture": "圖片",
+	"command.open": "用 Breezell Office 開啟",
+	"command.openAsText": "以文字開啟",
+	"command.openInWindow": "在獨立視窗開啟",
+	"command.askInChat": "到對話中詢問選取的內容",
+	"command.newSheet": "新增活頁簿",
+	"command.newDocument": "新增 Word 文件",
+	"command.newSlides": "新增簡報",
+	"command.fromSystem": "從系統用 Breezell Office 開啟檔案…",
+	"tool.read": "讀取辦公檔案",
+	"tool.create": "建立辦公檔案",
+	"tool.edit": "編輯辦公檔案"
+}

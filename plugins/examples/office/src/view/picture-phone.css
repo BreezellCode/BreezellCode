@@ -1,0 +1,88 @@
+.work { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+.stage { overflow: clip; transition: background-color .2s; }
+
+/* a finger leaves its hover behind on what it touched */
+.tool:not(.on):hover:not(:disabled) { background: none; }
+.tool.on:hover:not(:disabled) { background: var(--vscode-inputOption-activeBackground, #3794ff33); }
+.tool:active:not(:disabled) { background: #8883 !important; }
+
+.head, .tail { position: absolute; z-index: 5; right: 0; left: 0; background: var(--vscode-editor-background); transition: transform .22s ease-out, visibility .22s; }
+.head { top: 0; }
+.tail { bottom: 0; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--vscode-panel-border, #8884); }
+.full .bar { display: flex !important; }
+.full .foot { display: flex !important; }
+.full .film:not([hidden]) { display: block !important; }
+.full .head, .full .tail { visibility: hidden; }
+.full .head { transform: translateY(-100%); }
+.full .tail { transform: translateY(100%); }
+.bar { min-height: 45px; }
+.bar .gap { flex: 1; }
+.bar .chat { width: 42px; padding: 0; justify-content: center; font-size: 0; }
+.of { padding: 0 6px; font-size: 13px; }
+
+.foot { height: auto; gap: 0; padding: 4px 6px; border: 0; }
+.foot .named { flex: 1 1 0; min-width: 0; height: 50px; flex-direction: column; gap: 3px; padding: 0 2px; }
+.named svg { width: 22px; height: 22px; }
+.named span { max-width: 100%; overflow: hidden; font-size: 11.5px; line-height: 14px; text-overflow: ellipsis; }
+.film { height: 58px; border: 0; overscroll-behavior-x: contain; scrollbar-width: none; }
+.film::-webkit-scrollbar { display: none; }
+.pages { justify-content: center; padding: 4px 0 0; }
+.pages:empty { display: none; }
+.busy > .tail > .film, .busy > .tail > .pages, .busy > .tail > .foot { display: none !important; }
+
+.info { width: auto; max-height: 46vh; padding: 0 16px 12px; border: 0; overscroll-behavior: contain; }
+.info header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; margin: 0 -10px 4px 0; background: var(--vscode-editor-background); font-weight: 600; }
+.info dl { display: grid; grid-template-columns: auto 1fr; gap: 9px 16px; }
+.info dt { font-size: 14px; }
+.info dd { margin: 0; }
+.info .link { min-height: 44px; margin: -11px 0; }
+
+.strip { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 4px; min-height: 0; padding: 6px 8px; border: 0; background: none; }
+.strip > .rule { display: none; }
+.strip .seg, .strip .inks { display: flex; flex: none; overflow-x: auto; touch-action: pan-x; scrollbar-width: none; }
+.seg::-webkit-scrollbar, .inks::-webkit-scrollbar { display: none; }
+.seg .tool { flex: none; min-width: 44px; }
+.seg .words { padding: 0 12px; }
+.seg small { min-width: 0; color: var(--accent); font-size: 12px; font-variant-numeric: tabular-nums; }
+.seg .rule { flex: none; align-self: center; height: 20px; margin: 0 6px; }
+.slide { gap: 2px; }
+.strip .slide > span { display: none; }
+.strip .slide input { flex: 1; width: auto; min-width: 0; margin: 0 4px; touch-action: none; }
+.strip .slide output { min-width: 46px; font-size: 15px; text-align: right; opacity: 1; }
+input[type=range] { height: 44px; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; }
+input[type=range]::-webkit-slider-thumb { width: 26px; height: 26px; margin-top: -11px; }
+
+.ends { display: flex; align-items: center; justify-content: space-between; gap: 2px; min-height: 46px; }
+.ends .gap { display: none; }
+.ends .quiet { order: -1; }
+.ends .do { flex: none; padding: 0 16px; }
+.ends .about { flex: 1; min-width: 0; padding: 0; font-size: 12px; text-align: center; }
+.ends .tool { min-width: 40px; }
+.hold { touch-action: none; }
+.inks { justify-content: space-between; gap: 0; padding: 0; }
+.dot { position: relative; flex: none; width: 26px; height: 26px; margin: 9px; }
+.dot::after { position: absolute; top: -9px; right: -9px; bottom: -9px; left: -9px; content: ''; }
+.sizes { flex: none; gap: 0; }
+.strip.writing > .seg { display: none; }
+.write { border-radius: 0; }
+
+.export .slide { display: flex; margin-top: 8px; }
+.export .slide input { flex: 1; width: auto; margin: 0 10px; }
+.number { flex: 1; width: 0; min-width: 0; }
+
+@media (max-height: 540px) { .film { display: none !important; } }
+/* wide enough, too: over the keyboard an upright page is no higher than wide */
+@media (orientation: landscape) and (min-width: 520px) and (max-height: 540px) {
+	.dot { margin: 9px 7px; }
+	.head { right: 76px; }
+	.tail { top: 0; left: auto; width: 76px; padding: 0; border-width: 0 0 0 1px; }
+	.busy > .head { right: 300px; }
+	.busy > .tail { width: 300px; overflow: auto; }
+	.full .tail { transform: translateX(100%); }
+	.foot { flex-direction: column; height: 100%; padding: 6px 4px; }
+	.foot .named { width: 100%; }
+	.info { max-height: none; }
+	.strip { min-height: 100%; }
+	.strip .ends { margin-top: auto; }
+}

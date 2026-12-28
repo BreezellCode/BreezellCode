@@ -1,0 +1,18 @@
+body { overflow: auto; }
+.start { width: min(720px, 100%); margin: 0 auto; padding: 36px 28px; display: flex; flex-direction: column; gap: 26px; }
+.bigs { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.big { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 20px 10px; border: 1px solid var(--vscode-panel-border, #8884); border-radius: 8px; }
+.big svg { width: 26px; height: 26px; color: var(--accent); }
+.big:hover, .file:hover { background: var(--vscode-list-hoverBackground, #8882); }
+.title { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+.title h2 { font-size: 13px; font-weight: 600; margin: 0; }
+.title .link { margin-left: auto; color: var(--vscode-textLink-foreground); }
+.file { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 8px; border-radius: 5px; text-align: left; }
+.start img { width: 20px; height: 20px; flex: none; }
+.name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.about { opacity: .65; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.file .about { margin-left: auto; max-width: 55%; direction: ltr; }
+.kind { display: flex; align-items: center; gap: 9px; padding: 5px 8px; }
+.kind .about { margin-left: auto; }
+.start p { margin: 0 0 6px; }
+.start .row { margin-top: 8px; }

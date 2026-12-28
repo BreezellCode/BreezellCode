@@ -1,0 +1,765 @@
+{
+	"name": "office",
+	"publisher": "breezell",
+	"displayName": "%displayName%",
+	"description": "%description%",
+	"version": "1.1.0",
+	"license": "MIT",
+	"author": {
+		"name": "Breezell",
+		"url": "https://breezell.com"
+	},
+	"engines": {
+		"vscode": "^1.90.0"
+	},
+	"extensionKind": [
+		"ui",
+		"workspace"
+	],
+	"main": "./dist/extension.js",
+	"scripts": {
+		"build": "node tools/build.mjs",
+		"typecheck": "tsc -p .",
+		"test": "node tools/build.mjs --test && node --test dist-test/test.js",
+		"validate": "node tools/breezell-plugin.mjs validate",
+		"package:open": "npm run build && node tools/breezell-plugin.mjs pack --open"
+	},
+	"devDependencies": {
+		"@cantoo/pdf-lib": "2.11.1",
+		"@noble/ciphers": "2.5.0",
+		"@noble/hashes": "2.5.1",
+		"@types/node": "24.19.5",
+		"@types/vscode": "1.90.0",
+		"buffer": "6.0.3",
+		"esbuild": "0.28.2",
+		"fflate": "0.8.4",
+		"pdfjs-dist": "6.5.438",
+		"prosemirror-collab": "1.3.1",
+		"prosemirror-commands": "1.7.3",
+		"prosemirror-keymap": "1.2.3",
+		"prosemirror-model": "1.26.0",
+		"prosemirror-schema-list": "1.6.1",
+		"prosemirror-state": "1.4.4",
+		"prosemirror-tables": "1.8.5",
+		"prosemirror-transform": "1.13.1",
+		"prosemirror-view": "1.45.0",
+		"ssf": "0.11.2",
+		"typescript": "5.9.3",
+		"utif2": "4.1.0"
+	},
+	"icon": "media/icon.png",
+	"repository": "https://github.com/BreezellCode/BreezellCode/tree/main/plugins/examples/office",
+	"categories": [
+		"Data Science",
+		"Visualization",
+		"Other"
+	],
+	"keywords": [
+		"office",
+		"excel",
+		"spreadsheet",
+		"xlsx",
+		"csv",
+		"word",
+		"docx",
+		"pdf",
+		"powerpoint",
+		"pptx",
+		"image",
+		"photo"
+	],
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"capabilities": {
+		"untrustedWorkspaces": {
+			"supported": true
+		},
+		"virtualWorkspaces": true
+	},
+	"breezell": {
+		"apiVersion": 1,
+		"permissions": [
+			"ui.contribute",
+			"agent.tools"
+		],
+		"source": "open",
+		"breezellVersions": [
+			">=1.4.775"
+		]
+	},
+	"contributes": {
+		"breezell": {
+			"tools": [
+				{
+					"name": "office_read",
+					"displayName": "%tool.read%",
+					"modes": [
+						"chat",
+						"agent",
+						"entanglement",
+						"analyze",
+						"teams"
+					],
+					"description": "Reads an office file as text: spreadsheets (xlsx, xlsm, xls, xlsb, ods, et, csv, tsv), Word documents (docx, doc, rtf, odt, wps), PDF, presentations (pptx, ppt, dps) and pictures. A file open in the editor is read as it is there, unsaved changes included. Without further input it gives an overview: for a spreadsheet its sheets with their sizes, tables, names and first rows; for a document its headings and size; for a PDF its pages, form fields and notes; for a presentation the text of its slides; for a picture its size, what the camera wrote into it and the edits that are not saved yet (to see the picture itself, use the tool that reads files). Then ask for the part you need. Read before you edit, because office_edit takes the places this tool names.",
+					"inputSchema": {
+						"type": "object",
+						"required": [
+							"path"
+						],
+						"properties": {
+							"path": {
+								"type": "string",
+								"description": "The file: absolute, or relative to the workspace folder."
+							},
+							"sheet": {
+								"type": "string",
+								"description": "Spreadsheet: the sheet name."
+							},
+							"range": {
+								"type": "string",
+								"description": "Spreadsheet: cells such as A1:F40."
+							},
+							"what": {
+								"type": "string",
+								"enum": [
+									"values",
+									"formulas"
+								],
+								"description": "Spreadsheet: formulas shows each formula with its result."
+							},
+							"from": {
+								"type": "integer",
+								"description": "Document: the first paragraph number. PDF and presentation: the first page or slide, from 1."
+							},
+							"to": {
+								"type": "integer",
+								"description": "The last one."
+							},
+							"find": {
+								"type": "string",
+								"description": "Only the places that contain this text."
+							},
+							"max": {
+								"type": "integer",
+								"description": "Spreadsheet: at most this many cells (4000 by default, up to 40000)."
+							},
+							"how": {
+								"type": "boolean",
+								"description": "Gives the actions and fields of office_edit for this kind of file instead of the file's content. The file need not exist."
+							}
+						}
+					}
+				},
+				{
+					"name": "office_create",
+					"displayName": "%tool.create%",
+					"modes": [
+						"agent",
+						"entanglement",
+						"teams"
+					],
+					"description": "Makes a new workbook (xlsx), csv, tsv, Word document (docx), presentation (pptx) or PDF and opens it in the editor. With edits, they are done at once and saved; they have the form of office_edit for that kind. A new workbook has one empty sheet named Sheet1, a new presentation one title slide, a new PDF one empty page. It does not replace a file that is there already.",
+					"inputSchema": {
+						"type": "object",
+						"required": [
+							"path"
+						],
+						"properties": {
+							"path": {
+								"type": "string"
+							},
+							"edits": {
+								"type": "array",
+								"items": {
+									"type": "object"
+								}
+							}
+						}
+					}
+				},
+				{
+					"name": "office_edit",
+					"displayName": "%tool.edit%",
+					"modes": [
+						"agent",
+						"entanglement",
+						"teams"
+					],
+					"description": "Edits an office file in the open editor. Spreadsheets: values, formulas, formats, rows, sorting, filters, charts, tables, conditional formats, input checks, page setup, summaries. Word documents: text, headings, lists, tables, styles. Presentations: text, shapes, pictures, tables, charts, layouts, theme, transitions, animations. PDF: marks, notes, forms, printed text, pictures, black-outs, pages, headers, watermarks, passwords. Pictures: turn, crop, resize, light and color, drawing, mosaic. Each kind has actions and fields of its own: call office_read with how set to true and a file of that kind once in the conversation, before the first edit of the kind. Prefer it to scripts that write such files: everything that is not edited stays as it is. The user sees the change marked at once and can undo it as one step. The file is saved unless the user had unsaved changes in it.",
+					"inputSchema": {
+						"type": "object",
+						"required": [
+							"path",
+							"edits"
+						],
+						"properties": {
+							"path": {
+								"type": "string",
+								"description": "The file: absolute, or relative to the workspace folder."
+							},
+							"sheet": {
+								"type": "string",
+								"description": "Spreadsheet: the sheet the edits are for, when they do not name one."
+							},
+							"edits": {
+								"type": "array",
+								"description": "Done in this order, as one step. Each has an action and its fields.",
+								"items": {
+									"type": "object",
+									"required": [
+										"action"
+									],
+									"properties": {
+										"action": {
+											"type": "string"
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			],
+			"windows": [
+				{
+					"id": "file",
+					"title": "%displayName%",
+					"entry": "window/index.html",
+					"width": 1180,
+					"height": 820,
+					"minWidth": 420,
+					"minHeight": 320,
+					"requiresEditor": false,
+					"host": "dist/window-host.js",
+					"files": [
+						{
+							"id": "spreadsheet",
+							"title": "%editor.sheet%",
+							"extensions": [
+								"xlsx",
+								"xlsm",
+								"xltx",
+								"xltm",
+								"csv",
+								"tsv",
+								"xls",
+								"xlt",
+								"ods",
+								"xlsb",
+								"et",
+								"ett"
+							],
+							"mimeTypes": [
+								"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+								"application/vnd.ms-excel.sheet.macroEnabled.12",
+								"application/vnd.ms-excel",
+								"application/vnd.oasis.opendocument.spreadsheet",
+								"text/csv",
+								"text/tab-separated-values",
+								"application/wps-office.et"
+							],
+							"icon": "media/file-spreadsheet.png"
+						},
+						{
+							"id": "document",
+							"title": "%editor.document%",
+							"extensions": [
+								"docx",
+								"docm",
+								"dotx",
+								"dotm",
+								"doc",
+								"dot",
+								"rtf",
+								"odt",
+								"ott",
+								"fodt",
+								"wps",
+								"wpt"
+							],
+							"mimeTypes": [
+								"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+								"application/vnd.ms-word.document.macroEnabled.12",
+								"application/msword",
+								"application/rtf",
+								"application/vnd.oasis.opendocument.text",
+								"application/wps-office.wps"
+							],
+							"icon": "media/file-document.png"
+						},
+						{
+							"id": "presentation",
+							"title": "%editor.slides%",
+							"extensions": [
+								"pptx",
+								"pptm",
+								"ppsx",
+								"ppsm",
+								"potx",
+								"potm",
+								"ppt",
+								"pps",
+								"dps",
+								"dpt"
+							],
+							"mimeTypes": [
+								"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+								"application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+								"application/vnd.ms-powerpoint.presentation.macroEnabled.12",
+								"application/vnd.ms-powerpoint",
+								"application/wps-office.dps"
+							],
+							"icon": "media/file-presentation.png"
+						},
+						{
+							"id": "pdf",
+							"title": "%editor.pdf%",
+							"extensions": [
+								"pdf"
+							],
+							"mimeTypes": [
+								"application/pdf"
+							],
+							"icon": "media/file-pdf.png"
+						},
+						{
+							"id": "picture",
+							"title": "%editor.picture%",
+							"extensions": [
+								"png",
+								"jpg",
+								"jpeg",
+								"jfif",
+								"gif",
+								"webp",
+								"bmp",
+								"avif",
+								"ico",
+								"tif",
+								"tiff"
+							],
+							"mimeTypes": [
+								"image/png",
+								"image/jpeg",
+								"image/gif",
+								"image/webp",
+								"image/bmp",
+								"image/avif",
+								"image/tiff",
+								"image/vnd.microsoft.icon"
+							],
+							"icon": "media/file-picture.png"
+						}
+					]
+				}
+			]
+		},
+		"languages": [
+			{
+				"id": "office-presentation",
+				"extensions": [
+					".pptx",
+					".pptm",
+					".ppsx",
+					".ppsm",
+					".potx",
+					".potm",
+					".ppt",
+					".pps",
+					".dps",
+					".dpt"
+				],
+				"icon": {
+					"light": "media/presentation-light.svg",
+					"dark": "media/presentation-dark.svg"
+				}
+			},
+			{
+				"id": "office-workbook",
+				"extensions": [
+					".xlsm",
+					".xltx",
+					".xltm",
+					".xlt",
+					".ods",
+					".xlsb",
+					".et",
+					".ett"
+				],
+				"icon": {
+					"light": "media/workbook-light.svg",
+					"dark": "media/workbook-dark.svg"
+				}
+			},
+			{
+				"id": "office-document",
+				"extensions": [
+					".docm",
+					".dotx",
+					".dotm",
+					".rtf",
+					".odt",
+					".ott",
+					".fodt",
+					".wps",
+					".wpt"
+				],
+				"icon": {
+					"light": "media/document-light.svg",
+					"dark": "media/document-dark.svg"
+				}
+			}
+		],
+		"customEditors": [
+			{
+				"viewType": "office.sheet",
+				"displayName": "%editor.sheet%",
+				"selector": [
+					{
+						"filenamePattern": "*.xlsx"
+					},
+					{
+						"filenamePattern": "*.xlsm"
+					},
+					{
+						"filenamePattern": "*.xltx"
+					},
+					{
+						"filenamePattern": "*.xltm"
+					},
+					{
+						"filenamePattern": "*.csv"
+					},
+					{
+						"filenamePattern": "*.tsv"
+					},
+					{
+						"filenamePattern": "*.xls"
+					},
+					{
+						"filenamePattern": "*.xlt"
+					},
+					{
+						"filenamePattern": "*.ods"
+					},
+					{
+						"filenamePattern": "*.xlsb"
+					},
+					{
+						"filenamePattern": "*.et"
+					},
+					{
+						"filenamePattern": "*.ett"
+					}
+				],
+				"priority": "default"
+			},
+			{
+				"viewType": "office.document",
+				"displayName": "%editor.document%",
+				"selector": [
+					{
+						"filenamePattern": "*.docx"
+					},
+					{
+						"filenamePattern": "*.docm"
+					},
+					{
+						"filenamePattern": "*.dotx"
+					},
+					{
+						"filenamePattern": "*.dotm"
+					},
+					{
+						"filenamePattern": "*.doc"
+					},
+					{
+						"filenamePattern": "*.rtf"
+					},
+					{
+						"filenamePattern": "*.odt"
+					},
+					{
+						"filenamePattern": "*.ott"
+					},
+					{
+						"filenamePattern": "*.fodt"
+					},
+					{
+						"filenamePattern": "*.wps"
+					},
+					{
+						"filenamePattern": "*.wpt"
+					}
+				],
+				"priority": "default"
+			},
+			{
+				"viewType": "office.pdf",
+				"displayName": "%editor.pdf%",
+				"selector": [
+					{
+						"filenamePattern": "*.pdf"
+					}
+				],
+				"priority": "default"
+			},
+			{
+				"viewType": "office.slides",
+				"displayName": "%editor.slides%",
+				"selector": [
+					{
+						"filenamePattern": "*.pptx"
+					},
+					{
+						"filenamePattern": "*.pptm"
+					},
+					{
+						"filenamePattern": "*.ppsx"
+					},
+					{
+						"filenamePattern": "*.ppsm"
+					},
+					{
+						"filenamePattern": "*.potx"
+					},
+					{
+						"filenamePattern": "*.potm"
+					},
+					{
+						"filenamePattern": "*.ppt"
+					},
+					{
+						"filenamePattern": "*.pps"
+					},
+					{
+						"filenamePattern": "*.dps"
+					},
+					{
+						"filenamePattern": "*.dpt"
+					}
+				],
+				"priority": "default"
+			},
+			{
+				"viewType": "office.picture",
+				"displayName": "%editor.picture%",
+				"selector": [
+					{
+						"filenamePattern": "*.png"
+					},
+					{
+						"filenamePattern": "*.jpg"
+					},
+					{
+						"filenamePattern": "*.jpeg"
+					},
+					{
+						"filenamePattern": "*.jfif"
+					},
+					{
+						"filenamePattern": "*.gif"
+					},
+					{
+						"filenamePattern": "*.webp"
+					},
+					{
+						"filenamePattern": "*.bmp"
+					},
+					{
+						"filenamePattern": "*.avif"
+					},
+					{
+						"filenamePattern": "*.svg"
+					},
+					{
+						"filenamePattern": "*.ico"
+					},
+					{
+						"filenamePattern": "*.tif"
+					},
+					{
+						"filenamePattern": "*.tiff"
+					}
+				],
+				"priority": "option"
+			}
+		],
+		"commands": [
+			{
+				"command": "office.open",
+				"title": "%command.open%",
+				"category": "Breezell Office",
+				"icon": "$(edit)"
+			},
+			{
+				"command": "office.openAsText",
+				"title": "%command.openAsText%",
+				"category": "Breezell Office",
+				"icon": "$(go-to-file)"
+			},
+			{
+				"command": "office.openInWindow",
+				"title": "%command.openInWindow%",
+				"category": "Breezell Office",
+				"icon": "$(empty-window)"
+			},
+			{
+				"command": "office.askInChat",
+				"title": "%command.askInChat%",
+				"category": "Breezell Office",
+				"icon": "$(comment-discussion)"
+			},
+			{
+				"command": "office.newSheet",
+				"title": "%command.newSheet%",
+				"category": "Breezell Office",
+				"icon": "$(new-file)"
+			},
+			{
+				"command": "office.newDocument",
+				"title": "%command.newDocument%",
+				"category": "Breezell Office",
+				"icon": "$(new-file)"
+			},
+			{
+				"command": "office.newSlides",
+				"title": "%command.newSlides%",
+				"category": "Breezell Office",
+				"icon": "$(new-file)"
+			},
+			{
+				"command": "office.fromSystem",
+				"title": "%command.fromSystem%",
+				"category": "Breezell Office"
+			}
+		],
+		"menus": {
+			"commandPalette": [
+				{
+					"command": "office.openAsText",
+					"when": "activeCustomEditorId =~ /^office\\./"
+				},
+				{
+					"command": "office.askInChat",
+					"when": "activeCustomEditorId =~ /^office\\./"
+				},
+				{
+					"command": "office.openInWindow",
+					"when": "activeCustomEditorId =~ /^office\\./"
+				}
+			],
+			"editor/title": [
+				{
+					"command": "office.openInWindow",
+					"when": "activeCustomEditorId =~ /^office\\./",
+					"group": "navigation@90"
+				},
+				{
+					"command": "office.open",
+					"when": "resourceExtname =~ /^\\.(csv|tsv)$/i && activeEditor == workbench.editors.files.textFileEditor",
+					"group": "navigation@90"
+				},
+				{
+					"command": "office.open",
+					"when": "activeEditor == workbench.editor.breezellPdfPreview",
+					"group": "navigation@90"
+				},
+				{
+					"command": "office.openAsText",
+					"when": "activeCustomEditorId == office.sheet && resourceExtname =~ /^\\.(csv|tsv)$/i",
+					"group": "navigation@91"
+				}
+			],
+			"explorer/context": [
+				{
+					"command": "office.open",
+					"when": "resourceExtname =~ /^\\.(pdf|png|jpg|jpeg|jfif|gif|webp|bmp|avif|svg|ico|tif|tiff)$/i",
+					"group": "navigation@24"
+				},
+				{
+					"command": "office.openInWindow",
+					"when": "resourceExtname =~ /^\\.(xlsx|xlsm|xltx|xltm|csv|tsv|xls|xlt|ods|xlsb|docx|docm|dotx|dotm|doc|dot|rtf|odt|ott|fodt|pdf|pptx|pptm|ppsx|ppsm|potx|potm|ppt|pps|png|jpg|jpeg|jfif|gif|webp|bmp|avif|svg|ico|tif|tiff)$/i",
+					"group": "navigation@25"
+				}
+			],
+			"file/newFile": [
+				{
+					"command": "office.newSheet",
+					"group": "file@20"
+				},
+				{
+					"command": "office.newDocument",
+					"group": "file@21"
+				},
+				{
+					"command": "office.newSlides",
+					"group": "file@22"
+				}
+			]
+		},
+		"configurationDefaults": {
+			"workbench.diffEditorAssociations": {
+				"*.csv": "default",
+				"*.tsv": "default",
+				"*.png": "imagePreview.previewEditor",
+				"*.jpg": "imagePreview.previewEditor",
+				"*.jpeg": "imagePreview.previewEditor",
+				"*.jfif": "imagePreview.previewEditor",
+				"*.gif": "imagePreview.previewEditor",
+				"*.webp": "imagePreview.previewEditor",
+				"*.bmp": "imagePreview.previewEditor",
+				"*.avif": "imagePreview.previewEditor",
+				"*.ico": "imagePreview.previewEditor"
+			},
+			"workbench.editorAssociations": {
+				"*.xlsx": "office.sheet",
+				"*.xlsm": "office.sheet",
+				"*.xltx": "office.sheet",
+				"*.xltm": "office.sheet",
+				"*.csv": "office.sheet",
+				"*.tsv": "office.sheet",
+				"*.xls": "office.sheet",
+				"*.xlt": "office.sheet",
+				"*.ods": "office.sheet",
+				"*.xlsb": "office.sheet",
+				"*.docx": "office.document",
+				"*.docm": "office.document",
+				"*.dotx": "office.document",
+				"*.dotm": "office.document",
+				"*.doc": "office.document",
+				"*.rtf": "office.document",
+				"*.odt": "office.document",
+				"*.ott": "office.document",
+				"*.fodt": "office.document",
+				"*.pdf": "office.pdf",
+				"*.pptx": "office.slides",
+				"*.pptm": "office.slides",
+				"*.ppsx": "office.slides",
+				"*.ppsm": "office.slides",
+				"*.potx": "office.slides",
+				"*.potm": "office.slides",
+				"*.ppt": "office.slides",
+				"*.pps": "office.slides",
+				"*.png": "office.picture",
+				"*.jpg": "office.picture",
+				"*.jpeg": "office.picture",
+				"*.jfif": "office.picture",
+				"*.gif": "office.picture",
+				"*.webp": "office.picture",
+				"*.bmp": "office.picture",
+				"*.avif": "office.picture",
+				"*.ico": "office.picture",
+				"*.tif": "office.picture",
+				"*.tiff": "office.picture",
+				"*.et": "office.sheet",
+				"*.ett": "office.sheet",
+				"*.wps": "office.document",
+				"*.wpt": "office.document",
+				"*.dps": "office.slides",
+				"*.dpt": "office.slides"
+			}
+		}
+	}
+}
