@@ -1,5 +1,5 @@
 import { Value, writable } from '../pdf/model';
-import { ask, el, reportProblem } from './kit';
+import { ask, el, reportProblem, picker, Picker } from './kit';
 import type { View } from './pdf';
 import { placeAt, Note, PIXELS_PER_POINT, Sheet } from './pdf-sheet';
 import { textPicture } from './pdf-files';
@@ -25,7 +25,7 @@ export class Forms {
 			const name = note.fieldName;
 			const box = sheet.rectInView(note.rect);
 			const label = { 'aria-label': name, title: name };
-			let field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+			let field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | Picker;
 			if (note.checkBox || note.radioButton) {
 				const onValue = (note.checkBox ? note.exportValue : note.buttonValue) ?? 'Yes';
 				field = el('input', {
@@ -37,6 +37,14 @@ export class Forms {
 				});
 				field.dataset.on = onValue;
 				field.dataset.id = note.id;
+			} else if (note.fieldType === 'Ch' && note.combo) {
+				field = picker(
+					name,
+					(note.options ?? []).map(option => [option.exportValue, option.displayValue] as const),
+					'',
+					value => this.put(note, value),
+					{ class: 'fill', title: name },
+				);
 			} else if (note.fieldType === 'Ch') {
 				field = el(
 					'select',
@@ -51,9 +59,7 @@ export class Forms {
 					},
 					...(note.options ?? []).map(option => el('option', { value: option.exportValue }, option.displayValue)),
 				);
-				if (!note.combo) {
-					(field as HTMLSelectElement).size = Math.max(2, note.options?.length ?? 2);
-				}
+				field.size = Math.max(2, note.options?.length ?? 2);
 			} else {
 				let timer = 0;
 				const putValue = () => {
@@ -99,7 +105,7 @@ export class Forms {
 	}
 	/** From the keyboard of a phone to the field that is read next; after the last one the keyboard goes. */
 	next(field: HTMLElement): void {
-		const fields = [...this.view.pane.querySelectorAll<HTMLElement>('.fill:not(.tick):not(select):not(:disabled)')];
+		const fields = [...this.view.pane.querySelectorAll<HTMLElement>('.fill:is(input, textarea):not(.tick):not(:disabled)')];
 		const places = fields.map(one => ({ one, box: one.getBoundingClientRect() }));
 		places.sort((a, b) => (Math.abs(a.box.top - b.box.top) > a.box.height / 2 ? a.box.top - b.box.top : a.box.left - b.box.left));
 		const following = places[places.findIndex(({ one }) => one === field) + 1]?.one;
@@ -149,23 +155,25 @@ export class Forms {
 	}
 	values(sheet: Sheet): void {
 		const notesByName = new Map(sheet.notes.map(note => [note.fieldName, note]));
-		sheet.over.querySelectorAll<HTMLInputElement>('.fill').forEach(field => {
+		sheet.over.querySelectorAll<HTMLInputElement | HTMLSelectElement | Picker>('.fill').forEach(field => {
 			const note = notesByName.get(field.dataset.name);
 			if (!note) {
 				return;
 			}
 			const value = this.value(note);
 			field.classList.toggle('fresh', this.view.fresh.fields.includes(field.dataset.name!));
-			if (field.dataset.on !== undefined) {
-				field.checked = value === field.dataset.on;
-				sheet.over.querySelectorAll<HTMLElement>(`canvas[data-of="${field.dataset.id}"]`).forEach(canvas => {
-					canvas.hidden = canvas.dataset.canvasName !== undefined && (canvas.dataset.canvasName === 'checked') !== field.checked;
-				});
+			if ('show' in field) {
+				field.show(String(value));
 			} else if (field instanceof HTMLSelectElement) {
 				const chosen = [value].flat();
 				for (const option of field.options) {
 					option.selected = chosen.includes(option.value);
 				}
+			} else if (field.dataset.on !== undefined) {
+				field.checked = value === field.dataset.on;
+				sheet.over.querySelectorAll<HTMLElement>(`canvas[data-of="${field.dataset.id}"]`).forEach(canvas => {
+					canvas.hidden = canvas.dataset.canvasName !== undefined && (canvas.dataset.canvasName === 'checked') !== field.checked;
+				});
 			} else if (
 				document.activeElement !== field ||
 				(this.view.model.fields[note.fieldName!]?.value !== undefined && Date.now() - this.view.acted > 1600)

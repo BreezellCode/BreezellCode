@@ -15,6 +15,8 @@ interface Line {
 	segs: Segment[];
 	loose?: Node[];
 }
+/** It holds the place of letters that are typed next in a look of their own; it is no letter itself. */
+const PLACE = '\u200b';
 const ZERO_WIDTH = /\u200b/g;
 const sameLook = (first: LetterLook | undefined, second: LetterLook | undefined): boolean =>
 	JSON.stringify(first ?? {}) === JSON.stringify(second ?? {});
@@ -173,8 +175,11 @@ const plainOf = (line: Line): ParaEdit => ({
 export const readBody = (body: HTMLElement): ParaEdit[] => parse(body).map(plainOf);
 /** Names each stretch as it will be named in the file once this text is written, so the next edit fits what is there then. */
 export function markAsWritten(body: HTMLElement): void {
+	keepingCaret(body, () => nameRuns(body));
+}
+/** Whether elements had to be made anew for it. */
+function nameRuns(body: HTMLElement): boolean {
 	const lines = parse(body);
-	const caretBefore = caretOf(body);
 	let isChanged = false;
 	lines.forEach((line, index) => {
 		let element = line.e;
@@ -232,9 +237,7 @@ export function markAsWritten(body: HTMLElement): void {
 			element.querySelectorAll('[data-k]').forEach(span => delete (span as HTMLElement).dataset.k);
 		}
 	});
-	if (isChanged && caretBefore) {
-		setCaret(body, caretBefore);
-	}
+	return isChanged;
 }
 
 export type Spot = [number, number];
@@ -293,6 +296,14 @@ export function caretOf(body: HTMLElement): Caret | undefined {
 	const end = spotAt(body, range.endContainer, range.endOffset);
 	return start && end && { a: start, b: end };
 }
+/** Where in a string a letter stands that is counted as `lengthOf` counts them. */
+function offsetIn(text: string, letters: number): number {
+	let offset = 0;
+	for (let left = letters; left > 0 || text[offset] === PLACE; offset++) {
+		left -= text[offset] === PLACE ? 0 : 1;
+	}
+	return offset;
+}
 function nodeAt(body: HTMLElement, [index, offset]: Spot, end: boolean): [Node, number] {
 	const line = body.children[Math.max(0, Math.min(index, body.children.length - 1))];
 	if (!line) {
@@ -316,12 +327,12 @@ function nodeAt(body: HTMLElement, [index, offset]: Spot, end: boolean): [Node, 
 		if (node.nodeType !== 3) {
 			continue;
 		}
-		const length = node.nodeValue!.length;
+		const length = lengthOf(node);
 		if (left < length || (end && left === length)) {
-			return [node, left];
+			return [node, offsetIn(node.nodeValue!, left)];
 		}
 		left -= length;
-		last = [node, length];
+		last = [node, node.nodeValue!.length];
 	}
 	return last;
 }
@@ -338,6 +349,78 @@ export function setCaret(body: HTMLElement, caretAt: Caret): void {
 	selection?.addRange(rangeOf(body, caretAt));
 }
 
+/** The stretch the caret is in. */
+function spanAtCaret(body: HTMLElement): HTMLElement | null {
+	const node = getSelection()?.anchorNode;
+	const span = (node?.nodeType === 3 ? node.parentElement : (node as HTMLElement | null | undefined))?.closest<HTMLElement>('span[data-k], .p span');
+	return span && body.contains(span) ? span : null;
+}
+/** Whether a stretch waits for letters that are typed next. */
+const isWaiting = (span: HTMLElement): boolean => span.textContent === PLACE;
+/** Opens a stretch at the caret for the letters typed next. */
+function openSpan(body: HTMLElement, span: HTMLElement): void {
+	const selection = getSelection()!;
+	const { startContainer, startOffset } = selection.getRangeAt(0);
+	const near = spanAtCaret(body);
+	span.textContent = PLACE;
+	if (!near) {
+		body.children[caretOf(body)!.a[0]].append(span);
+	} else {
+		if (near.dataset.k) {
+			span.dataset.k = near.dataset.k;
+		}
+		if (startContainer.nodeType === 3) {
+			const rest = (startContainer as Text).splitText(startOffset);
+			const after = near.cloneNode(false) as HTMLElement;
+			near.after(span);
+			if (rest.length || rest.nextSibling) {
+				while (rest.parentNode === near && rest.nextSibling) {
+					after.append(rest.nextSibling);
+				}
+				after.prepend(rest);
+				span.after(after);
+			} else {
+				rest.remove();
+			}
+			if (!near.textContent) {
+				near.remove();
+			}
+		} else if (!near.textContent) {
+			near.replaceWith(span);
+		} else {
+			near.after(span);
+		}
+	}
+	selection.collapse(span.firstChild, 1);
+}
+/** Changes the elements of a text and puts the caret back, with the look that waits there for the letters typed next. */
+export function keepingCaret(body: HTMLElement, change: () => boolean | void): void {
+	const caret = caretOf(body);
+	const span = spanAtCaret(body);
+	const isKept = change() === false;
+	if (!isKept && caret) {
+		setCaret(body, caret);
+		if (span && isWaiting(span) && !body.contains(span)) {
+			openSpan(body, span);
+		}
+	}
+}
+/** Takes away the stretches that wait for letters where the caret is no more; `all`: it is about to go. */
+export function dropWaiting(body: HTMLElement, all = false): void {
+	const caret = caretOf(body);
+	if (!caret) {
+		return;
+	}
+	const current = spanAtCaret(body);
+	for (const span of body.querySelectorAll('span')) {
+		if (isWaiting(span) && (all || span !== current) && lengthOf(body.children[lineOf(body, span)])) {
+			span.remove();
+			if (span === current) {
+				setCaret(body, caret);
+			}
+		}
+	}
+}
 /** Gives the selected letters a look; with none selected, those typed next. */
 export function setLook(body: HTMLElement, look: LetterLook, scale: number): boolean {
 	const selected = caretOf(body);
@@ -345,42 +428,14 @@ export function setLook(body: HTMLElement, look: LetterLook, scale: number): boo
 		return false;
 	}
 	if (selected.a[0] === selected.b[0] && selected.a[1] === selected.b[1]) {
-		const selection = getSelection()!;
-		const range = selection.getRangeAt(0);
-		const near = (
-			range.startContainer.nodeType === 3 ? range.startContainer.parentElement : (range.startContainer as HTMLElement)
-		)?.closest('span[data-k], .p span') as HTMLElement | null;
+		const near = spanAtCaret(body);
+		if (near && isWaiting(near)) {
+			applyLook(near, look, scale);
+			return false;
+		}
 		const span = near ? (near.cloneNode(false) as HTMLElement) : el('span');
 		applyLook(span, look, scale);
-		const zeroWidth = document.createTextNode('\u200b');
-		span.append(zeroWidth);
-		const line = body.children[selected.a[0]] as HTMLElement;
-		if (near && line.contains(near)) {
-			if (range.startContainer.nodeType === 3) {
-				const rest = (range.startContainer as Text).splitText(range.startOffset);
-				const after = near.cloneNode(false) as HTMLElement;
-				near.after(span);
-				if (rest.length || rest.nextSibling) {
-					while (rest.parentNode === near && rest.nextSibling) {
-						after.append(rest.nextSibling);
-					}
-					after.prepend(rest);
-					span.after(after);
-				} else {
-					rest.remove();
-				}
-				if (!near.textContent) {
-					near.remove();
-				}
-			} else if (!near.textContent) {
-				near.replaceWith(span);
-			} else {
-				near.after(span);
-			}
-		} else {
-			line.append(span);
-		}
-		selection.collapse(zeroWidth, 1);
+		openSpan(body, span);
 		return false;
 	}
 	for (let index = selected.a[0]; index <= selected.b[0]; index++) {
@@ -394,8 +449,10 @@ export function setLook(body: HTMLElement, look: LetterLook, scale: number): boo
 			if (node.nodeName === 'BR') {
 				length += (node as HTMLElement).className === 'tail' ? 0 : 1;
 			} else if (node.nodeType === 3) {
+				/* letters are counted, and what only held a place is no letter */
+				node.nodeValue = node.nodeValue!.replace(ZERO_WIDTH, '');
 				texts.push([node as Text, length]);
-				length += node.nodeValue!.length;
+				length += node.nodeValue.length;
 			}
 		}
 		for (const [text, textStart] of texts) {

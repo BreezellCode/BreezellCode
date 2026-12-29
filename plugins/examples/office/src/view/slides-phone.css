@@ -1,7 +1,7 @@
 /* the open slide */
 .main { order: 1; }
 .desk { display: flex; flex-direction: column; }
-.roll { position: relative; inset: auto; flex: 1; min-height: 0; overflow: hidden; touch-action: none; scrollbar-width: none; }
+.roll { position: relative; inset: auto; padding: 0; flex: 1; min-height: 0; overflow: hidden; touch-action: none; scrollbar-width: none; }
 .roll::-webkit-scrollbar { display: none; }
 .near .roll { overflow: auto; touch-action: pan-x pan-y; overscroll-behavior: contain; }
 .find { position: relative; flex: none; }

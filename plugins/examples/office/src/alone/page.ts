@@ -88,7 +88,7 @@ addEventListener('keydown', event => {
 	if (!(mac ? event.metaKey : event.ctrlKey) || event.altKey) {
 		return;
 	}
-	const typing = (event.target as HTMLElement).closest?.('input,textarea');
+	const typing = (event.target as HTMLElement).closest?.('input, textarea:not(.idle)');
 	const action = KEYS[event.shiftKey ? event.key.toUpperCase() : event.key.toLowerCase()];
 	if (!action || (typing && /^[zy]$/i.test(event.key))) {
 		return;

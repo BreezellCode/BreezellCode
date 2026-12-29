@@ -312,18 +312,23 @@ function head(kind: string | undefined, stroke: Stroke, defs: Element): string |
 	);
 	return `url(#${id})`;
 }
+/**
+ * Puts something at its place on the slide. The browser rounds a place to whole pixels before the slide is made larger or smaller,
+ * so what is over goes into the transform: what is moved keeps to the mouse and to its frame, and does not shake.
+ */
+export function placeOnSlide(element: HTMLElement, { x, y, r }: Pick<Item, 'x' | 'y' | 'r'>): void {
+	const left = Math.round(x);
+	const top = Math.round(y);
+	element.style.left = `${left}px`;
+	element.style.top = `${top}px`;
+	element.style.transform = `translate(${x - left}px,${y - top}px)${r ? ` rotate(${r}deg)` : ''}`;
+}
 function outline(item: Item, paths: readonly Path[], pictures: Pictures): SVGElement {
 	const defs = svgElement('defs', {});
-	const root = svgElement(
-		'svg',
-		{
-			class: 'out',
-			width: Math.max(item.w, 1),
-			height: Math.max(item.h, 1),
-			viewBox: `0 0 ${Math.max(item.w, 1)} ${Math.max(item.h, 1)}`,
-		},
-		defs,
-	);
+	/* a size in whole pixels is not rounded either */
+	const width = Math.ceil(Math.max(item.w, 1));
+	const height = Math.ceil(Math.max(item.h, 1));
+	const root = svgElement('svg', { class: 'out', width, height, viewBox: `0 0 ${width} ${height}` }, defs);
 	const color = fill(item.f, defs, pictures, item.w, item.h);
 	const stroke = item.l;
 	const strokeAttributes = stroke
@@ -363,6 +368,7 @@ function outline(item: Item, paths: readonly Path[], pictures: Pictures): SVGEle
 		}
 	}
 	if (item.fx || item.fy) {
+		root.style.transformOrigin = `${item.w / 2}px ${item.h / 2}px`;
 		root.style.transform = `scale(${item.fx ? -1 : 1},${item.fy ? -1 : 1})`;
 	}
 	if (item.sh) {
@@ -490,13 +496,9 @@ function draw(item: Item, pictures: Pictures): HTMLElement {
 	if (item.fixed) {
 		element.classList.add('fixed');
 	}
-	style.left = `${item.x}px`;
-	style.top = `${item.y}px`;
+	placeOnSlide(element, item);
 	style.width = `${item.w}px`;
 	style.height = `${item.h}px`;
-	if (item.r) {
-		style.transform = `rotate(${item.r}deg)`;
-	}
 	if (item.k === 'chart') {
 		element.append(graphOf(item));
 	} else if (item.p) {

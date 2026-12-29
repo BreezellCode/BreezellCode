@@ -1,5 +1,5 @@
 import type { Area } from '../engine/formula';
-import { colors, el, reportProblem, keepTypingInField, t, tool } from './kit';
+import { colors, el, reportProblem, keepTypingInField, t, tool, Choices, picker, Picker } from './kit';
 import type { Grid } from './sheet';
 import { areaName, parseAreas } from './sheet-areas';
 import { followMouse } from './drag';
@@ -115,18 +115,12 @@ export class Side {
 export const labelled = (label: string, ...children: Kid[]): HTMLElement => el('label', { class: 'f' }, el('span', {}, label), ...children);
 export const section = (title: string, ...children: Kid[]): HTMLElement => el('section', {}, el('h4', {}, title), ...children);
 export function choiceField(
-	list: readonly (readonly [string, string])[],
+	list: Choices,
 	value: string,
 	onChange: (v: string) => void,
 	label = '',
-): HTMLSelectElement {
-	const box = el(
-		'select',
-		{ class: 'pick', 'aria-label': label || undefined, onchange: () => onChange(box.value) },
-		...list.map(([id, name]) => el('option', { value: id }, name)),
-	);
-	box.value = value;
-	return box;
+): Picker {
+	return picker(label, list, value, onChange);
 }
 export function checkbox(label: string, value: boolean, onChange: (v: boolean) => void): HTMLElement {
 	const box = el('input', { type: 'checkbox', checked: value, onchange: () => onChange(box.checked) });

@@ -1,6 +1,6 @@
 import type { SlideOp } from '../slides/edit';
 import type { Clip, SlideClip } from '../slides/objects';
-import { ask, call, el, reportProblem, t } from './kit';
+import { ask, call, el, reportProblem, t, FIELDS } from './kit';
 import type { View } from './slides';
 
 const OWN_FORMAT = 'application/x-breezell-slides';
@@ -86,8 +86,7 @@ export class Clips {
 		const active = document.activeElement;
 		return (
 			!this.view.edit &&
-			!(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) &&
-			!active?.closest?.('.menu, .panel')
+			!active?.closest(`${FIELDS}, .menu, .panel`)
 		);
 	}
 	private get slides(): boolean {

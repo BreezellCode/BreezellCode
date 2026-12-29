@@ -19,15 +19,24 @@ button { border: 0; background: none; cursor: pointer; }
 .tool .ink { display: block; width: 14px; height: 3px; border-radius: 1px; margin-top: -2px; }
 .tool.color { flex-direction: column; gap: 1px; }
 .pick, .field { height: 24px; border: 1px solid var(--vscode-input-border, #8884); border-radius: 4px; background: var(--vscode-input-background); color: var(--vscode-input-foreground); padding: 0 6px; }
-.pick { max-width: 130px; padding: 0 2px; background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
+.pick { max-width: 130px; padding: 0 5px 0 6px; background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
+button[role="combobox"] { display: inline-flex; align-items: center; gap: 5px; text-align: left; white-space: nowrap; cursor: default; }
+button[role="combobox"] > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* as wide as the longest of its list, whatever it shows now */
+button[role="combobox"] > span::before { content: attr(data-all); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre; }
+button[role="combobox"] > .more { width: 8px; height: 8px; flex: none; opacity: .7; }
+.pick:disabled { opacity: .5; }
 .field::placeholder { color: var(--vscode-input-placeholderForeground); }
 .menu, .panel { position: fixed; z-index: 50; min-width: 180px; max-width: 360px; max-height: calc(100vh - 16px); overflow: auto; padding: 4px; border-radius: 7px; border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, #8884)); background: var(--vscode-menu-background); color: var(--vscode-menu-foreground); box-shadow: 0 4px 16px var(--vscode-widget-shadow, #0005); }
+.menu, .panel { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, currentColor 30%, transparent) transparent; }
+.menu.choices { min-width: 0; }
+.choices { max-height: min(320px, var(--room, 100vh)); }
 .menu button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 4px 10px; border-radius: 4px; min-height: 26px; }
 .menu button svg { width: 16px; height: 16px; flex: none; opacity: .85; }
 .menu button .key { margin-left: auto; padding-left: 18px; opacity: .65; font-size: 12px; }
-.menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--vscode-menu-selectionBackground); color: var(--vscode-menu-selectionForeground); outline: none; }
+.menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--vscode-menu-selectionBackground); color: var(--vscode-menu-selectionForeground); outline: 1px solid var(--vscode-menu-selectionBorder, transparent); }
 .menu button:disabled { opacity: .45; cursor: default; }
-.menu button.on::after { content: '✓'; margin-left: auto; }
+.menu button.on::after { content: '✓'; margin-left: auto; padding-left: 6px; }
 .menu hr { border: 0; border-top: 1px solid var(--vscode-menu-separatorBackground, #8884); margin: 4px 6px; }
 .panel { padding: 10px; }
 .panel .row { display: flex; gap: 6px; align-items: center; margin-top: 8px; }

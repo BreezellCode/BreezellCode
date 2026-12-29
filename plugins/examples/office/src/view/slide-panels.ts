@@ -1,8 +1,8 @@
 import type { Fill, LineSet } from '../slides/parts';
 import type { Path } from '../slides/shapes';
 import type { Turn } from '../slides/motion';
-import { formButton, AnchorPlace, checkRow, Child, buttonLine, whenEnter, numberInput, panel, row, select, wideField } from './form';
-import { ask, el, keepTypingInField, t } from './kit';
+import { formButton, AnchorPlace, checkRow, Child, buttonLine, whenEnter, numberInput, panel, row, wideField } from './form';
+import { ask, el, keepTypingInField, t, picker } from './kit';
 import { inkOf } from './slide-text';
 import { SVG_NAMESPACE } from './slide-draw';
 import type { View } from './slides';
@@ -168,17 +168,17 @@ export function linePanel(view: View, at: AnchorPlace): void {
 				),
 				row(
 					t('slides.lineDash'),
-					select(t('slides.lineDash'), dashes, 'solid', dash => setLine({ dash })),
+					picker(t('slides.lineDash'), dashes, 'solid', dash => setLine({ dash })),
 				),
 				...(isLine
 					? [
 							row(
 								t('slides.lineFrom'),
-								select(t('slides.lineFrom'), heads, stroke?.head ?? '', head => setLine({ head })),
+								picker(t('slides.lineFrom'), heads, stroke?.head ?? '', head => setLine({ head })),
 							),
 							row(
 								t('slides.lineTo'),
-								select(t('slides.lineTo'), heads, stroke?.tail ?? '', tail => setLine({ tail })),
+								picker(t('slides.lineTo'), heads, stroke?.tail ?? '', tail => setLine({ tail })),
 							),
 						]
 					: []),
@@ -323,7 +323,7 @@ export function boxPanel(view: View, at: AnchorPlace): void {
 		t('slides.boxOptions'),
 		row(
 			t('slides.anchor'),
-			select(
+			picker(
 				t('slides.anchor'),
 				[
 					['top', t('slides.top')],
@@ -337,7 +337,7 @@ export function boxPanel(view: View, at: AnchorPlace): void {
 		!isCell &&
 			row(
 				t('slides.fitText'),
-				select(
+				picker(
 					t('slides.fitText'),
 					[
 						['none', t('slides.fitNone')],
@@ -356,7 +356,7 @@ export function boxPanel(view: View, at: AnchorPlace): void {
 		!isCell &&
 			row(
 				t('slides.direction'),
-				select(
+				picker(
 					t('slides.direction'),
 					[
 						['horz', t('slides.across')],
@@ -379,7 +379,7 @@ export function boxPanel(view: View, at: AnchorPlace): void {
 export function linkPanel(view: View, at: AnchorPlace, current: string | null, done: (to: string | null) => void): void {
 	const isSlide = !!current?.startsWith('#');
 	const url = wideField(t('slides.linkTo'), isSlide ? '' : (current ?? ''));
-	const target = select(
+	const target = picker(
 		t('slides.linkSlide'),
 		[
 			['', ''],
@@ -484,7 +484,7 @@ export function turnPanel(view: View, at: AnchorPlace): void {
 				? [
 						row(
 							t('slides.goes'),
-							select(
+							picker(
 								t('slides.goes'),
 								WAYS[transition.k].map(direction => [direction, t(`slides.fx.${direction}`)] as const),
 								transition.dir ?? 'l',
@@ -514,7 +514,7 @@ export function turnPanel(view: View, at: AnchorPlace): void {
 		t('slides.turn'),
 		row(
 			t('slides.turnKind'),
-			select(
+			picker(
 				t('slides.turnKind'),
 				TURNS.map(kind => [kind, t(`slides.turn.${kind}`)] as const),
 				TURNS.includes(transition.k) ? transition.k : 'fade',

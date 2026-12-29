@@ -19,14 +19,14 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 .pick, .field { height: 42px; font-size: 16px; border-radius: 8px; padding: 0 9px; }
 .bar .pick, .bar .field { height: 34px; font-size: 14px; }
 .pick { max-width: 148px; }
+button[role="combobox"] > .more { width: 10px; height: 10px; }
 
 .menu, .panel { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto !important; min-width: 0; max-width: 560px; margin: 0 auto; max-height: min(72vh, 620px); padding: 8px 8px calc(10px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 18px 18px 0 0; overscroll-behavior: contain; }
-.behind { position: fixed; inset: 0; z-index: 49; background: #0007; }
+.behind { position: fixed; inset: 0; z-index: 50; background: #0007; }
 .name-of { position: fixed; z-index: 60; max-width: calc(100vw - 16px); padding: 7px 12px; border-radius: 9px; background: var(--vscode-editor-foreground); color: var(--vscode-editor-background); font-size: 14px; pointer-events: none; }
 .menu button { min-height: 48px; padding: 6px 14px; gap: 14px; border-radius: 10px; font-size: 16px; }
 .menu button svg { width: 20px; height: 20px; }
 .menu button .key { display: none; }
-.menu:not(.plain) button > :first-child:not(svg) { margin-left: 34px; }
 .menu hr { margin: 6px 14px; }
 .panel { padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
 .panel .row { gap: 10px; margin-top: 12px; }

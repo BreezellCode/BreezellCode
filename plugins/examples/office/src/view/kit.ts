@@ -219,7 +219,7 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 			element.addEventListener(name.slice(2), value as EventListener);
 		} else if (name === 'class') {
 			element.className = String(value);
-		} else if (name in element && name !== 'style' && name !== 'list') {
+		} else if (name in element && name !== 'style') {
 			(element as unknown as Record<string, unknown>)[name] = value;
 		} else {
 			element.setAttribute(name, value === true && !SAYS_FALSE.test(name) ? '' : String(value));
@@ -428,8 +428,8 @@ export const onBack = (close: () => boolean): void => {
 	ways.unshift(close);
 };
 const goBack = (): boolean => {
-	if (closeFloating) {
-		closeFloating();
+	if (floating()) {
+		layers.at(-1)!.close();
 		return true;
 	}
 	return ways.some(close => close());
@@ -668,10 +668,15 @@ export function tool(
 }
 export const divider = (): HTMLElement => el('span', { class: 'rule' });
 
-let closeFloating: (() => void) | undefined;
+interface Layer {
+	box: HTMLElement;
+	behind?: HTMLElement;
+	close: () => void;
+}
+/** What floats now: a menu or a panel, and above a panel the list that was opened from it. */
+const layers: Layer[] = [];
 /** Whether a menu or a panel is open, which the keys then belong to. */
-export const floating = (): boolean => !!closeFloating;
-/** Something that floats by a button or at a point until it is used or left. */
+export const floating = (): boolean => layers.length > 0;
 /** A button that shows a picture alone: its name comes under a resting mouse, and by a finger that stays. */
 const namedOnlyByTitle = (target: HTMLElement): HTMLElement | undefined => {
 	const button = target.closest<HTMLElement>('button[title]');
@@ -687,8 +692,10 @@ function showName(button: HTMLElement, { x }: Point): void {
 	name.style.top = `${bottom + 8 + name.offsetHeight < innerHeight ? bottom + 8 : top - 8 - name.offsetHeight}px`;
 	setTimeout(() => name.remove(), NAME_SHOWN_MS);
 }
+/** Something that floats by a button or at a point until it is used or left. */
 export function openFloating(box: HTMLElement, anchor: { x: number; y: number } | HTMLElement, onClose?: () => void): () => void {
-	closeFloating?.();
+	const under = layers.findIndex(layer => anchor instanceof HTMLElement && layer.box.contains(anchor));
+	layers[under + 1]?.close();
 	/* a finger beside it only closes it: nothing under it is pressed */
 	const behind = onPhone() ? el('div', { class: 'behind', onclick: () => close() }) : undefined;
 	document.body.append(...(behind ? [behind, box] : [box]));
@@ -700,22 +707,25 @@ export function openFloating(box: HTMLElement, anchor: { x: number; y: number } 
 	box.style.left = `${Math.max(4, Math.min(x, innerWidth - width - 4))}px`;
 	box.style.top = `${y + height > innerHeight - 4 ? Math.max(4, (anchorRect ? anchorRect.top - 2 : y) - height) : y}px`;
 	const closeIfOutside = (event: Event) => {
-		if (!box.contains(event.target as Node) && event.target !== behind) {
+		const target = event.target as Node;
+		if (!layers.slice(layers.indexOf(layer)).some(one => one.box.contains(target) || one.behind === target)) {
 			close();
 		}
 	};
 	const closeOnEscape = (event: KeyboardEvent) => {
-		if (event.key === 'Escape' && !event.isComposing) {
+		if (event.key === 'Escape' && !event.isComposing && layers.at(-1) === layer) {
 			event.stopPropagation();
 			event.preventDefault();
 			close();
 		}
 	};
 	const close = () => {
-		if (closeFloating !== close) {
+		const at = layers.indexOf(layer);
+		if (at < 0) {
 			return;
 		}
-		closeFloating = undefined;
+		layers[at + 1]?.close();
+		layers.pop();
 		box.remove();
 		behind?.remove();
 		removeEventListener('mousedown', closeIfOutside, true);
@@ -723,7 +733,8 @@ export function openFloating(box: HTMLElement, anchor: { x: number; y: number } 
 		removeEventListener('keydown', closeOnEscape, true);
 		onClose?.();
 	};
-	closeFloating = close;
+	const layer = { box, behind, close };
+	layers.push(layer);
 	setTimeout(() => {
 		addEventListener('mousedown', closeIfOutside, true);
 		addEventListener('blur', close);
@@ -732,8 +743,43 @@ export function openFloating(box: HTMLElement, anchor: { x: number; y: number } 
 	return close;
 }
 export type Item = { text: string; icon?: string; key?: string; act: () => void; off?: boolean; on?: boolean } | '-';
-export function menu(items: Item[], anchor: { x: number; y: number } | HTMLElement, onClose?: () => void): () => void {
-	const box = el('div', { class: 'menu', role: 'menu' });
+const TYPED_TOGETHER_MS = 800;
+/** Finds a row by the letters it begins with; the same letter again goes on to the next one. */
+function rowFinder(): (key: string, rows: HTMLElement[], focused: number) => HTMLElement | undefined {
+	let typed = '';
+	let typedAt = 0;
+	return (key, rows, focused) => {
+		const now = Date.now();
+		typed = (now - typedAt < TYPED_TOGETHER_MS ? typed : '') + key.toLowerCase();
+		typedAt = now;
+		if (!typed.trim()) {
+			typed = '';
+			return undefined;
+		}
+		const find = (start: string, from: number) =>
+			[...rows.slice(from), ...rows.slice(0, from)].find(row => row.textContent!.toLowerCase().startsWith(start));
+		return (
+			find(typed, Math.max(0, focused + (typed.length > 1 ? 0 : 1))) ??
+			(new Set(typed).size === 1 ? find(typed[0], focused + 1) : undefined)
+		);
+	};
+}
+/** A menu; with a `listName` it is the list of a drop-down, where the row that is on is the current one. */
+export function menu(
+	items: Item[],
+	anchor: { x: number; y: number } | HTMLElement,
+	onClose?: () => void,
+	listName?: string,
+): () => void {
+	const isList = listName !== undefined;
+	const box = el('div', isList ? { class: 'menu choices', role: 'listbox', 'aria-label': listName } : { class: 'menu', role: 'menu' });
+	if (isList && anchor instanceof HTMLElement) {
+		box.style.minWidth = `${anchor.offsetWidth}px`;
+		const { top, bottom } = anchor.getBoundingClientRect();
+		box.style.setProperty('--room', `${Math.max(top, innerHeight - bottom) - 6}px`);
+	}
+	const hasIcons = items.some(item => item !== '-' && item.icon);
+	const findRow = rowFinder();
 	let close = () => {};
 	for (const item of items) {
 		if (item === '-') {
@@ -746,7 +792,8 @@ export function menu(items: Item[], anchor: { x: number; y: number } | HTMLEleme
 			el(
 				'button',
 				{
-					role: 'menuitem',
+					role: isList ? 'option' : 'menuitem',
+					...(isList ? { 'aria-selected': String(!!item.on) } : {}),
 					class: item.on ? 'on' : '',
 					disabled: item.off,
 					onclick: () => {
@@ -754,7 +801,8 @@ export function menu(items: Item[], anchor: { x: number; y: number } | HTMLEleme
 						item.act();
 					},
 				},
-				item.icon && icon(item.icon),
+				/* a row without a picture keeps its place, so that all words begin at the same one */
+				hasIcons && icon(item.icon ?? ''),
 				item.text,
 				item.key && el('span', { class: 'key' }, item.key),
 			),
@@ -763,19 +811,120 @@ export function menu(items: Item[], anchor: { x: number; y: number } | HTMLEleme
 	if (box.lastElementChild?.tagName === 'HR') {
 		box.lastElementChild.remove();
 	}
+	const rowsNow = () => [...box.querySelectorAll<HTMLElement>('button:not(:disabled)')];
 	box.addEventListener('keydown', event => {
-		const buttons = [...box.querySelectorAll('button:not(:disabled)')] as HTMLElement[];
-		const focused = buttons.indexOf(document.activeElement as HTMLElement);
-		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+		if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) {
+			return;
+		}
+		const rows = rowsNow();
+		const focused = rows.indexOf(document.activeElement as HTMLElement);
+		const places: Record<string, number> = { ArrowDown: focused + 1, ArrowUp: Math.max(focused, 0) - 1, Home: 0, End: -1 };
+		if (event.key === 'Tab') {
+			event.stopPropagation();
+			if (isList) {
+				rows[focused]?.click();
+			}
+			close();
+			if (document.activeElement !== anchor) {
+				event.preventDefault();
+			}
+			return;
+		}
+		const found = event.key in places ? rows.at(places[event.key] % rows.length) : event.key.length === 1 && findRow(event.key, rows, focused);
+		if (found) {
 			event.preventDefault();
 			event.stopPropagation();
-			buttons[(focused + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+			found.focus();
 		}
 	});
 	close = openFloating(box, anchor, onClose);
-	(box.querySelector('button:not(:disabled)') as HTMLElement | null)?.focus();
+	((isList && box.querySelector<HTMLElement>('.on')) || rowsNow()[0])?.focus();
 	return close;
 }
+/** What a drop-down offers: the value that is taken, and the words people read. */
+export type Choices = readonly (readonly [value: string, name: string])[];
+export type Picker = HTMLButtonElement & {
+	/** Shows a value that was set elsewhere; it need not be one of the list. */
+	show(value: string, name?: string): void;
+};
+/** A field that takes one thing of a list. With `back` it leaves the caret where it is, as the buttons of a bar do. */
+export function picker(
+	label: string,
+	list: Choices,
+	value: string,
+	onPick: (value: string) => void,
+	options: { class?: string; title?: string; back?: () => void; disabled?: boolean } = {},
+): Picker {
+	const { back } = options;
+	const shown = el('span', { 'data-all': list.map(([, name]) => name).join('\n') });
+	/* the press that closes the list does not open it again */
+	let wasOpen = false;
+	const button = el(
+		'button',
+		{
+			class: options.class ?? 'pick',
+			type: 'button',
+			role: 'combobox',
+			'aria-haspopup': 'listbox',
+			'aria-expanded': 'false',
+			'aria-label': label || undefined,
+			title: options.title,
+			disabled: options.disabled,
+			onpointerdown: () => (wasOpen = button.getAttribute('aria-expanded') === 'true'),
+			onmousedown: (event: Event) => back && event.preventDefault(),
+			onclick: () => {
+				if (!wasOpen) {
+					open();
+				}
+				wasOpen = false;
+			},
+			onkeydown: (event: KeyboardEvent) => {
+				if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+					event.preventDefault();
+					event.stopPropagation();
+					open();
+				}
+			},
+		},
+		shown,
+		menuArrow(),
+	);
+	const show = (id: string, name = list.find(([one]) => one === id)?.[1] ?? id) => {
+		button.value = id;
+		shown.textContent = name;
+	};
+	const open = () => {
+		const rows = [...list];
+		const current = button.value;
+		if (shown.textContent && !rows.some(([id]) => id === current)) {
+			const larger = rows.findIndex(([id]) => Number(id) > Number(current));
+			rows.splice(larger < 0 && Number(current) ? rows.length : Math.max(0, larger), 0, [current, shown.textContent]);
+		}
+		button.setAttribute('aria-expanded', 'true');
+		menu(
+			rows.map(([id, name]) => ({
+				text: name,
+				on: id === current,
+				act: () => {
+					if (id !== current) {
+						show(id, name);
+						onPick(id);
+					}
+				},
+			})),
+			button,
+			() => {
+				button.setAttribute('aria-expanded', 'false');
+				(back ?? (() => button.focus()))();
+			},
+			label,
+		);
+	};
+	show(value);
+	return Object.assign(button, { show });
+}
+/** What the keys belong to while it has the focus. */
+export const FIELDS = 'input, textarea, select, [role="combobox"]';
 /** Asks for a line of text in a small panel. */
 export function prompt(
 	title: string,

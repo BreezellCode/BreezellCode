@@ -15,7 +15,7 @@ import {
 	menu,
 	divider,
 	t,
-	tool,
+	tool, picker,
 } from './kit';
 import {
 	altPanel,
@@ -30,7 +30,7 @@ import {
 	themePanel,
 	turnPanel,
 } from './slide-panels';
-import { numberInput, panel, row, select } from './form';
+import { numberInput, panel, row } from './form';
 import { inkOf } from './slide-text';
 import { editNumbers } from './slide-numbers';
 import { clamp, View } from './slides';
@@ -118,6 +118,8 @@ export const GRAPHS: [
 	['dots', { kind: 'scatter', marks: true }],
 	['radar', { kind: 'radar', marks: true }],
 ];
+/** The kinds with the most tools. */
+const LONGEST = ['slide', 'shape', 'table'] as const;
 type Kind = 'slide' | 'text' | 'shape' | 'line' | 'picture' | 'table' | 'chart' | 'many' | 'other';
 
 /** The tools: a row that is always the same, and one for what is selected. */
@@ -139,7 +141,7 @@ export class Bar {
 			onclick: () => view.zoomTo(view.zoom === undefined ? 1 : undefined),
 		});
 		/* on a phone both are one row */
-		this.boxes = view.readOnly || view.phone ? [this.top] : [this.top, this.own];
+		this.boxes = view.readOnly || view.phone ? [this.top] : [this.top, el('div', { class: 'bars' }, this.own, ...this.spacers())];
 		this.build();
 		this.go.addEventListener('focus', () => this.go.select());
 		this.go.addEventListener('keydown', event => {
@@ -155,6 +157,13 @@ export class Bar {
 			this.go.inputMode = 'numeric';
 			this.go.addEventListener('change', () => this.goTo());
 		}
+	}
+	/** Unseen, below the tools: they give the bar room for the longest rows, so the slide does not move when something else is selected. */
+	private spacers(): HTMLElement[] {
+		const spacers = LONGEST.map(kind => el('div', { class: 'bar two spacer' }, ...this.tools(kind)));
+		this.live = [];
+		this.linkAt = undefined;
+		return spacers;
 	}
 	private goTo(): void {
 		const { view } = this;
@@ -534,6 +543,7 @@ export class Bar {
 					],
 					font,
 					view.back,
+					t('slides.font'),
 				),
 			{ menu: true, class: 'font words' },
 		);
@@ -549,6 +559,7 @@ export class Bar {
 					})),
 					size,
 					view.back,
+					t('slides.size'),
 				),
 			{ menu: true, class: 'size words' },
 		);
@@ -979,7 +990,7 @@ export class Bar {
 						more: [
 							row(
 								t('slides.where'),
-								select(
+								picker(
 									t('slides.where'),
 									[
 										['lrtbhv', t('slides.allLines')],
@@ -1170,7 +1181,7 @@ export class Bar {
 			textField(t('slides.yTitle'), graph.yTitle, 'yTitle'),
 			row(
 				t('slides.legend'),
-				select(
+				picker(
 					t('slides.legend'),
 					[
 						['', t('slides.none')],
@@ -1185,7 +1196,7 @@ export class Bar {
 			),
 			row(
 				t('slides.labels'),
-				select(
+				picker(
 					t('slides.labels'),
 					[
 						['', t('slides.none')],

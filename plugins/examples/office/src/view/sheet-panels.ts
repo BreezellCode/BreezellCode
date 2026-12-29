@@ -1,4 +1,4 @@
-import { Item, menu, onPrint, t, tool } from './kit';
+import { icons, Item, menu, onPrint, t, tool } from './kit';
 import type { Grid } from './sheet';
 import { functionsPanel } from './sheet-functions';
 import { pagePanel, printMenu, printOut } from './sheet-page';
@@ -14,6 +14,10 @@ import { guardPanel } from './sheet-guard';
 import { validPanel } from './sheet-validity';
 import { group } from './sheet-edits';
 
+icons({
+	dedupe: 'M2.500 3h11v3.500h-11zM2.500 10h5v3h-5M10 9.500l3.500 3.500M13.500 9.500 10 13',
+	tag: 'M2.500 2.500h5l6 6-5 5-6-6zM5.200 5.200h.01',
+});
 const PANELS: Record<string, (grid: Grid) => void> = {
 	cells: cellsPanel,
 	link: linkPanel,
@@ -64,8 +68,8 @@ export function panelMenus(grid: Grid): HTMLElement[] {
 		{ text: t('sheet.sortBy'), icon: 'sortUp', act: opener('sort') },
 		{ text: t('sheet.validation'), icon: 'list', act: opener('valid') },
 		{ text: t('sheet.split'), icon: 'split', act: opener('split') },
-		{ text: t('sheet.dedupe'), act: opener('dedupe') },
-		{ text: t('sheet.names'), act: opener('names') },
+		{ text: t('sheet.dedupe'), icon: 'dedupe', act: opener('dedupe') },
+		{ text: t('sheet.names'), icon: 'tag', act: opener('names') },
 		'-',
 		{ text: t('sheet.group'), icon: 'indent', key: 'Alt+Shift+→', act: () => group(grid, 1) },
 		{ text: t('sheet.ungroup'), icon: 'outdent', key: 'Alt+Shift+←', act: () => group(grid, -1) },

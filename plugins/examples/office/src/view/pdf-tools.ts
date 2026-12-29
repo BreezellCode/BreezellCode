@@ -1,8 +1,8 @@
 import type { Info, PicInfo } from '../pdf/change';
 import type { Matrix, Rect } from '../pdf/content';
 import { Band, bounds, PdfOp } from '../pdf/model';
-import { formButton, checkRow, buttonLine, whenEnter, numberInput, panel, row, select, wideField } from './form';
-import { ask, call, el, Failed, reportProblem, keepTypingInField, Item, t, tell, tool } from './kit';
+import { formButton, checkRow, buttonLine, whenEnter, numberInput, panel, row, wideField } from './form';
+import { ask, call, el, Failed, reportProblem, keepTypingInField, Item, t, tell, tool, picker } from './kit';
 import type { View } from './pdf';
 import { bytesOf, COLORS, measureText, sizeOfPicture, asPdfPicture } from './pdf-files';
 import { dragged, placeAt, clamp, newId, Sheet, svgElement } from './pdf-sheet';
@@ -518,7 +518,7 @@ export class Tools {
 			el('p', { class: 'quiet-text' }, t('pdf.cropWhy')),
 			row(
 				t('pdf.tab.pages'),
-				select(
+				picker(
 					t('pdf.tab.pages'),
 					[
 						['here', t('pdf.thisPage')],
@@ -825,7 +825,7 @@ export class Tools {
 			t('pdf.shrink'),
 			row(
 				t('pdf.shrinkFor'),
-				select(
+				picker(
 					t('pdf.shrinkFor'),
 					[
 						['220', t('pdf.shrinkPrint')],

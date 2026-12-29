@@ -5,8 +5,8 @@ import { formatNumber, Line, ParaLook, Tab } from '../word/looks';
 import { Paper, Section, sectionsOf, setSections, setup, Setup } from '../word/section';
 import { nameOf } from './doc-part';
 import type { Page } from './document';
-import { formButton, checkRow, buttonLine, numberInput, panel, row, select, wideField } from './form';
-import { el, openFloating, Item, t, tool } from './kit';
+import { formButton, checkRow, buttonLine, numberInput, panel, row, wideField } from './form';
+import { el, openFloating, Item, t, tool, picker } from './kit';
 
 const POINTS_PER_CM = 72 / 2.54;
 export const PIXELS_PER_CM = 96 / 2.54;
@@ -25,7 +25,7 @@ export const choiceRow = (
 	options: readonly (readonly [string, string])[],
 	value: string,
 	onPick: (value: string) => void,
-): HTMLElement => row(label, select(label, options, value, onPick));
+): HTMLElement => row(label, picker(label, options, value, onPick));
 const amount = (label: string, value: number, onChange: (value: number) => void, limits: Limits): HTMLElement =>
 	row(label, numberInput(label, value, onChange, limits));
 type Limits = Parameters<typeof numberInput>[3];
@@ -306,7 +306,7 @@ function indentRows(look: ParaLook, apply: Shape): HTMLElement[] {
 		lengthRow(t('document.right'), look.right ?? 0, points => apply({ right: points })),
 		row(
 			t('document.firstLine'),
-			select(
+			picker(
 				t('document.firstLine'),
 				[
 					['', t('document.none')],
@@ -338,7 +338,7 @@ function spaceRows(look: ParaLook, apply: Shape): HTMLElement[] {
 		pointsRow(t('document.after'), look.after ?? 0, points => apply({ after: points })),
 		row(
 			t('document.lineHeight'),
-			select(
+			picker(
 				t('document.lineHeight'),
 				['lines', 'least', 'exact'].map(kind => [kind, t(`document.line.${kind}`)] as const),
 				lineKind,
@@ -398,13 +398,13 @@ function tabRow(tabs: Tab[], index: number, apply: (next: Tab[]) => void): HTMLE
 	return row(
 		'',
 		numberInput(t('document.tabs'), toCm(tab.at), centimeters => change({ at: centimeters * POINTS_PER_CM }), { max: 55, step: 0.1 }),
-		select(
+		picker(
 			t('document.tabKind'),
 			TAB_KINDS.map(kind => [kind, t(`document.tab.${kind}`)] as const),
 			tab.kind === 'num' ? 'left' : tab.kind,
 			kind => change({ kind }),
 		),
-		select(
+		picker(
 			t('document.tabLead'),
 			Object.entries(TAB_LEADS).map(([lead, sample]) => [lead, sample || t('document.none')] as const),
 			tab.lead ?? 'none',

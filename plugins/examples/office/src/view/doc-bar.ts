@@ -11,7 +11,7 @@ import { insertItems } from './doc-insert';
 import { editLink } from './doc-link';
 import { selectedThing, pickPicture, pictureItems } from './doc-picture';
 import { countPanel } from './doc-side';
-import { askTool, colors, el, icon, icons, Item, keyText, menu, divider, t, tool } from './kit';
+import { askTool, colors, el, icon, icons, Item, keyText, menu, divider, t, tool, Choices, picker, Picker } from './kit';
 
 const FONTS = [
 	'Calibri',
@@ -50,22 +50,8 @@ export class Bar {
 				menu: true,
 				text: t(`document.${key}`),
 			});
-		const addPicker = (key: string, title: string, options: [string, string][], onPick: (value: string) => void) => {
-			const select = el(
-				'select',
-				{
-					class: `pick ${key}`,
-					title,
-					'aria-label': title,
-					onchange: () => {
-						onPick(select.value);
-						focusText();
-					},
-				},
-				...options.map(([value, label]) => el('option', { value }, label)),
-			);
-			return (this.buttons[key] = select);
-		};
+		const addPicker = (key: string, title: string, list: Choices, onPick: (value: string) => void) =>
+			(this.buttons[key] = picker(title, list, '', onPick, { class: `pick ${key}`, title, back: focusText }));
 		const rankOf = (name: string) =>
 			/^normal$/i.test(name)
 				? 0
@@ -212,15 +198,7 @@ export class Bar {
 		buttons.table.hidden = !isInTable(page.view.state);
 		buttons.picture.hidden = !selectedThing(page);
 		setPressed('brush', !!page.format.picked);
-		const choose = (key: string, value: string, name = value) => {
-			const select = buttons[key] as HTMLSelectElement;
-			if (![...select.options].some(option => option.value === value)) {
-				select.prepend(el('option', { value }, name));
-			}
-			if (select.value !== value) {
-				select.value = value;
-			}
-		};
+		const choose = (key: string, value: string, name?: string) => (buttons[key] as Picker).show(value, name);
 		const styleId = (ppr === undefined ? undefined : page.looks.para(ppr).style) ?? page.looks.sheet.normal ?? '';
 		choose('style', styleId, this.styleName(page.looks.styles[styleId]?.name ?? styleId));
 		choose('font', look.font ?? look.asia ?? 'Times New Roman');

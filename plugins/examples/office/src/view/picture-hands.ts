@@ -1,5 +1,5 @@
 import { clamp } from './geometry';
-import { command, reportProblem, mac, hasMainKey, sentEditsDone } from './kit';
+import { command, reportProblem, mac, hasMainKey, sentEditsDone, FIELDS } from './kit';
 import type { Place } from './picture-draw';
 import type { Drag, Mode } from './picture-edit';
 import { onPhone } from './touch';
@@ -219,7 +219,7 @@ export class Hands {
 		}
 	}
 	private key(event: KeyboardEvent): void {
-		if (event.defaultPrevented || event.isComposing || (event.target as HTMLElement).closest?.('input,textarea,select,.menu,.panel')) {
+		if (event.defaultPrevented || event.isComposing || (event.target as HTMLElement).closest?.(`${FIELDS}, .menu, .panel`)) {
 			return;
 		}
 		const handle = (action: () => void) => {

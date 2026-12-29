@@ -2,7 +2,7 @@ import { ask, colors, el, reportProblem, openFloating, hasMainKey, t, tool } fro
 import { bounds, Mark, MarkKind, arrowHead, writable } from '../pdf/model';
 import { snapLine } from './geometry';
 import type { View } from './pdf';
-import { Card, colorDot, widthSelect } from './pdf-card';
+import { Card, colorDot, widthPicker } from './pdf-card';
 import { COLORS, textPicture, measureText } from './pdf-files';
 import { Letters } from './pdf-letters';
 import {
@@ -1089,7 +1089,7 @@ export class Marks {
 					t('ui.otherColor'),
 				),
 				KINDS_WITH_WIDTH.includes(kind) &&
-					widthSelect(this.penWidth, width => {
+					widthPicker(this.penWidth, width => {
 						this.penWidth = width;
 						close();
 						this.view.keep();

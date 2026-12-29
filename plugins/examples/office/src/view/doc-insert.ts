@@ -19,8 +19,8 @@ import { newBox } from '../word/picture';
 import type { Page } from './document';
 import { followLink } from './doc-link';
 import { boxPanel, selectedThing } from './doc-picture';
-import { formButton, checkRow, buttonLine, whenEnter, panel, row, select, wideField } from './form';
-import { el, Item, t, tool } from './kit';
+import { formButton, checkRow, buttonLine, whenEnter, panel, row, wideField } from './form';
+import { el, Item, t, tool, picker } from './kit';
 
 /** Everything in the menu that is counted, listed or named. */
 export function insertItems(page: Page, button: HTMLElement): Item[] {
@@ -125,7 +125,7 @@ function captionPanel(page: Page, button: HTMLElement): void {
 		t('document.captionMore'),
 		row(
 			t('document.captionWord'),
-			select(
+			picker(
 				t('document.captionWord'),
 				words.map(choice => [choice, choice] as const),
 				word,

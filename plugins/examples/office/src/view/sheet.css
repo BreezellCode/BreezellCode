@@ -31,6 +31,7 @@
 .side textarea.field { height: 60px; padding: 4px 6px; resize: vertical; }
 .side .f { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 8px; margin: 6px 0; }
 .side .f.wide { display: block; }
+.typed-or-taken { position: relative; min-width: 0; } .typed-or-taken > .field { padding-right: 24px; } .typed-or-taken > .tool { position: absolute; inset: 1px 1px 1px auto; height: auto; }
 .side .c { display: flex; align-items: center; gap: 7px; margin: 7px 0; }
 .side .row { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
 .side .row.end { justify-content: flex-end; }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1
+
+- Presentations: the slide stays still while something on it is moved, resized or turned, and what is moved follows the mouse steadily. It no longer jumps between guides that lie close together.
+- Presentations: the slide no longer shifts when something is selected in a narrow window, and a chart can be selected by a click anywhere on it.
+- Presentations: a font, size or colour chosen for the letters typed next no longer leaves out a part of the text that is changed afterwards, holds when typing goes on after a pause, and is given up when the caret goes elsewhere.
+- Drop-down lists look and work like the other menus everywhere, in light and dark: the current value is marked, and typing finds a row.
+- In menus with icons, all words begin at the same place.
+- Ctrl+Z and Ctrl+Y work on the cells of a spreadsheet that is open in a window of its own.
+
 ## 1.1.0
 
 - Files can be opened straight from your computer: a double click opens a small window of its own, without the editor. Choose the kinds of files in the ☰ menu of any open file, or with **Open Files from the System with Breezell Office…**.

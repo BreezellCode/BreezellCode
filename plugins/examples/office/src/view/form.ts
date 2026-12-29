@@ -42,19 +42,6 @@ export function numberInput(
 	});
 	return field;
 }
-export function select(
-	label: string,
-	list: readonly (readonly [string, string])[],
-	value: string,
-	set: (v: string) => void,
-): HTMLSelectElement {
-	const box = el(
-		'select',
-		{ class: 'pick', 'aria-label': label, onchange: () => set(box.value) },
-		...list.map(([id, name]) => el('option', { value: id, selected: id === value }, name)),
-	);
-	return box;
-}
 export function checkRow(label: string, checked: boolean, set: (on: boolean) => void): HTMLElement {
 	const box = el('input', { type: 'checkbox', checked: checked, onchange: () => set(box.checked) });
 	return el('label', { class: 'check' }, box, el('span', {}, label));

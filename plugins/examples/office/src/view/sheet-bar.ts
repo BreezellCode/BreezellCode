@@ -1,5 +1,5 @@
 import type { Grid } from './sheet';
-import { askTool, colors, command, el, keyText, menu, divider, t, tool } from './kit';
+import { askTool, colors, command, el, keyText, menu, divider, t, tool, picker, Picker } from './kit';
 import { panelMenus } from './sheet-panels';
 import { openFind } from './sheet-find';
 import { changeDecimals, formatMenu } from './sheet-formats';
@@ -73,15 +73,12 @@ function editButtons(grid: Grid): HTMLElement[] {
 /** What cells look like: font, colours, borders, alignment and the format of numbers. */
 function lookButtons(grid: Grid): HTMLElement[] {
 	const buttons = grid.buttons;
-	const size = el(
-		'select',
-		{
-			class: 'pick',
-			title: t('ui.fontSize'),
-			'aria-label': t('ui.fontSize'),
-			onchange: () => setLook(grid, { size: Number(size.value) }),
-		},
-		...[8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72].map(points => el('option', { value: String(points) }, String(points))),
+	const size = picker(
+		t('ui.fontSize'),
+		[8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72].map(points => [String(points), String(points)] as const),
+		'',
+		points => setLook(grid, { size: Number(points) }),
+		{ title: t('ui.fontSize'), back: () => focusCells(grid) },
 	);
 	keepButton(grid, 'size', size);
 	return [
@@ -225,10 +222,5 @@ export function updateToolbar(grid: Grid): void {
 	setPressed('merge', grid.mergeAt(grid.active.r, grid.active.c));
 	(buttons.color.lastElementChild as HTMLElement).style.background = look.color ?? 'currentColor';
 	(buttons.fill.lastElementChild as HTMLElement).style.background = look.fill ?? 'transparent';
-	const field = buttons.size as HTMLSelectElement;
-	const size = String(look.size);
-	if (![...field.options].some(option => option.value === size)) {
-		field.append(el('option', { value: size }, size));
-	}
-	field.value = size;
+	(buttons.size as Picker).show(String(look.size));
 }

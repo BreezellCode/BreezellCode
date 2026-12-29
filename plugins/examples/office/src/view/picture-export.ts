@@ -1,6 +1,6 @@
 import type { State } from '../picture/edits';
 import type { Type } from '../picture/look';
-import { ask, call, el, reportProblem, openFloating, PrintJob, t } from './kit';
+import { ask, call, el, reportProblem, openFloating, PrintJob, t, picker } from './kit';
 import { sizeText } from './picture-about';
 import { canWrite } from './picture-draw';
 
@@ -55,19 +55,14 @@ export function exportPanel(anchor: HTMLElement, copy: Copy): void {
 		},
 	});
 	const qualityText = el('output', {});
-	const sizes = el(
-		'select',
-		{
-			class: 'pick',
-			'aria-label': t('picture.sizeOf'),
-			onchange: () => {
-				scale = +sizes.value;
-				update();
-			},
+	const sizes = picker(
+		t('picture.sizeOf'),
+		[1, 0.75, 0.5, 0.25].map(factor => [String(factor), `${Math.round(state.w * factor)} × ${Math.round(state.h * factor)}`] as const),
+		'1',
+		factor => {
+			scale = +factor;
+			update();
 		},
-		...[1, 0.75, 0.5, 0.25].map(factor =>
-			el('option', { value: String(factor) }, `${Math.round(state.w * factor)} × ${Math.round(state.h * factor)}`),
-		),
 	);
 	const about = el('span', { class: 'about' });
 	const qualityRow = el('label', { class: 'slide' }, el('span', {}, t('picture.quality')), qualitySlider, qualityText);

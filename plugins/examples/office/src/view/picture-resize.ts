@@ -1,4 +1,4 @@
-import { el, openFloating, keepTypingInField, t, tool } from './kit';
+import { el, openFloating, keepTypingInField, t, tool, picker } from './kit';
 import { onPhone } from './touch';
 
 /** Asks for another size, in pixels or percent. */
@@ -27,21 +27,20 @@ export function resizePanel(anchor: HTMLElement, width: number, height: number, 
 		);
 		about.textContent = okButton.disabled ? '' : `${newWidth} × ${newHeight}`;
 	};
-	const unit = el(
-		'select',
-		{
-			class: 'pick',
-			'aria-label': t('picture.unit'),
-			onchange: () => {
-				const [newWidth, newHeight] = size();
-				inPercent = unit.value === '%';
-				widthField.value = inPercent ? round((newWidth / width) * 100) : String(newWidth || width);
-				heightField.value = inPercent ? round((newHeight / height) * 100) : String(newHeight || height);
-				check();
-			},
+	const unit = picker(
+		t('picture.unit'),
+		[
+			['px', 'px'],
+			['%', '%'],
+		],
+		'px',
+		value => {
+			const [newWidth, newHeight] = size();
+			inPercent = value === '%';
+			widthField.value = inPercent ? round((newWidth / width) * 100) : String(newWidth || width);
+			heightField.value = inPercent ? round((newHeight / height) * 100) : String(newHeight || height);
+			check();
 		},
-		el('option', { value: 'px' }, 'px'),
-		el('option', { value: '%' }, '%'),
 	);
 	const tieButton = tool(
 		'link',

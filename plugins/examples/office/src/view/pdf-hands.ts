@@ -1,8 +1,8 @@
-import { askInChat, can, command, el, onBack, t, tool } from './kit';
+import { askInChat, can, command, el, onBack, t, tool, FIELDS } from './kit';
 import type { View } from './pdf';
 import { Letters } from './pdf-letters';
 import { clamp, Detail, dragged, dropDrag, Fit, holdsSomething, isDragging, KINDS_WITH_WIDTH, MARKUP_KINDS, Mode, placeAt, SHAPE_KINDS, Sheet } from './pdf-sheet';
-import { widthSelect } from './pdf-card';
+import { widthPicker } from './pdf-card';
 import { onPinch, onTwoTaps, Point, pressForMenu, TAP_ROOM } from './touch';
 
 /** Letters are typed no smaller than this on the screen. */
@@ -15,7 +15,7 @@ const MOST_PART_PIXELS = 7e6;
 const REST_MS = 130;
 /** Later than the browser selects a word by itself. */
 const WORD_MS = 750;
-const WRITES = '.fill:not(.tick):not(select), .typing, .retype';
+const WRITES = '.fill:is(input, textarea):not(.tick), .typing, .retype';
 
 /** How the pages stand while they are pulled: larger by this, their upper left moved to there in the window. */
 interface Pose {
@@ -75,11 +75,11 @@ export class Hands {
 			},
 		});
 		/* two quick taps into a field are for the field, and on a chosen mark for the mark */
-		onTwoTaps(roll, (at, target) => this.twoTaps(at, target as HTMLElement), target => !target.closest('input, textarea, select, .hold'));
+		onTwoTaps(roll, (at, target) => this.twoTaps(at, target as HTMLElement), target => !target.closest(`${FIELDS}, .hold`));
 		/* a finger on a mark takes the mark along, and one on the text selects a word */
 		pressForMenu(
 			roll,
-			target => !this.view.marks.mode && !isDragging() && !this.isOnText(target) && !target.closest('input, textarea, select, .pull'),
+			target => !this.view.marks.mode && !isDragging() && !this.isOnText(target) && !target.closest(`${FIELDS}, .pull`),
 		);
 		this.listenForWords();
 		roll.addEventListener('scroll', () => this.waitForRest(), { passive: true });
@@ -608,7 +608,7 @@ export class Hands {
 			el('span', { class: 'hint' }, t(`pdf.finger.${hint}`)),
 			!!marks.colorOfKind[mode] && tools.get('color'),
 			hasWidth &&
-				widthSelect(marks.penWidth, width => {
+				widthPicker(marks.penWidth, width => {
 					marks.penWidth = width;
 					this.view.keep();
 				}),

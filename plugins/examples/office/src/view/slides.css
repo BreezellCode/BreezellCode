@@ -14,13 +14,13 @@
 .thumbs .drop { position: absolute; left: 30px; width: 142px; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .desk { position: relative; flex: 1; min-height: 0; background: color-mix(in srgb, var(--vscode-editor-background) 88%, #808080); }
-.roll { position: absolute; inset: 0; overflow: auto; outline: none; display: grid; }
-.sheet { position: relative; margin: auto; }
+.roll { position: absolute; inset: 0; padding: 20px; overflow: auto; outline: none; display: grid; }
+.sheet { position: relative; margin: auto; contain: layout; /* guides, handles and what lies beside the slide never bring scroll bars */ }
 .sheet > .slide { position: absolute; left: 0; top: 0; transform-origin: 0 0; box-shadow: 0 1px 6px #0005; }
 .speak { flex: none; height: 104px; border-top: 1px solid var(--vscode-panel-border, #8884); display: flex; }
 .speak textarea { flex: 1; resize: none; border: 0; padding: 8px 12px; background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); outline-offset: -2px; user-select: text; }
 .sheet .item:not(.fixed) > .out path { pointer-events: visiblePainted; cursor: move; }
-.sheet .item:not(.fixed) > :is(.pic, .stand), .sheet .item:not(.fixed) > .tx .body, .sheet .item:not(.fixed) > table { pointer-events: auto; cursor: move; }
+.sheet .item:not(.fixed) > :is(.pic, .stand, .graph), .sheet .item:not(.fixed) > .tx .body, .sheet .item:not(.fixed) > table { pointer-events: auto; cursor: move; }
 .sheet .fixed * { pointer-events: none !important; }
 .sheet .item:not(.fixed) .body { cursor: text !important; }
 .editing .p.void::before { visibility: visible; opacity: .4; }
@@ -51,7 +51,8 @@
 .sorting > :not(.side) { display: none !important; }
 .sorting > .side { flex: 1; width: auto; border: 0; }
 .bar.two { min-height: 33px; }
-.bar.two.off { visibility: hidden; }
+.bar.two.off, .bar.two.spacer { visibility: hidden; }
+.bars { flex: none; display: grid; } .bars > .bar { grid-area: 1 / 1; min-width: 0; align-content: center; }
 .tool.font { width: 124px; justify-content: space-between; }
 .tool.font .name { overflow: hidden; text-overflow: ellipsis; }
 .nest { position: absolute; }

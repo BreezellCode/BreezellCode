@@ -33,9 +33,9 @@ import {
 } from '../word/table';
 import { attribute, childNamed } from '../core/xml';
 import type { Page } from './document';
-import { formButton, checkRow, buttonLine, numberInput, panel, row, select } from './form';
+import { formButton, checkRow, buttonLine, numberInput, panel, row } from './form';
 import { colorRow, PIXELS_PER_CM } from './doc-panels';
-import { el, openFloating, icons, Item, t, tool } from './kit';
+import { el, openFloating, icons, Item, t, tool, picker } from './kit';
 
 const BORDER_PLACES = ['all', 'outside', 'inside', 'none', 'top', 'bottom', 'left', 'right'] as const;
 const EDGE_PATHS: Record<string, string> = {
@@ -161,7 +161,7 @@ function lookPanel(page: Page, button: HTMLElement): void {
 		styles.length > 1 &&
 			row(
 				t('document.tableStyle'),
-				select(
+				picker(
 					t('document.tableStyle'),
 					[...(ownStyle ? [] : ([['', '']] as [string, string][])), ...styles.map(style => [style.id, style.name] as const)],
 					ownStyle,
@@ -173,7 +173,7 @@ function lookPanel(page: Page, button: HTMLElement): void {
 			),
 		row(
 			t('document.line'),
-			select(
+			picker(
 				t('document.line'),
 				(['single', 'double', 'dashed', 'dotted', 'thick'] as const).map(
 					style => [style, t(`document.under.${style === 'dashed' ? 'dash' : style}`)] as const,
@@ -186,7 +186,7 @@ function lookPanel(page: Page, button: HTMLElement): void {
 		),
 		row(
 			t('document.lineWidth'),
-			select(
+			picker(
 				t('document.lineWidth'),
 				['0.25', '0.5', '0.75', '1', '1.5', '2.25', '3', '4.5', '6'].map(width => [width, width] as const),
 				'0.5',
@@ -212,7 +212,7 @@ function lookPanel(page: Page, button: HTMLElement): void {
 		),
 		row(
 			t('document.cellAlign'),
-			select(
+			picker(
 				t('document.cellAlign'),
 				(['top', 'center', 'bottom'] as const).map(align => [align, t(`document.cell.${align}`)] as const),
 				attribute(childNamed(cellProps, 'vAlign'), 'val') ?? 'top',
@@ -260,7 +260,7 @@ function sizePanel(page: Page, button: HTMLElement): void {
 		row(t('document.rowHigh'), heightField),
 		row(
 			t('document.side'),
-			select(
+			picker(
 				t('document.side'),
 				(['left', 'center', 'right'] as const).map(align => [align, t(`ui.align.${align}`)] as const),
 				align === 'end' ? 'right' : align === 'start' ? 'left' : align,
@@ -346,7 +346,7 @@ function sortPanel(page: Page, button: HTMLElement): void {
 		t('document.sort'),
 		row(
 			t('document.sortBy'),
-			select(
+			picker(
 				t('document.sortBy'),
 				names.map((name, index) => [String(index), name] as const),
 				String(col),
@@ -357,7 +357,7 @@ function sortPanel(page: Page, button: HTMLElement): void {
 		),
 		row(
 			t('document.sortOrder'),
-			select(
+			picker(
 				t('document.sortOrder'),
 				[
 					['', t('document.sortUp')],

@@ -1,7 +1,7 @@
 import type { Scene } from '../slides/deck';
-import { can, ask, call, el, reportProblem, keepTypingInField, Item as Entry, pdfOf, print, PrintJob, t } from './kit';
+import { can, ask, call, el, reportProblem, keepTypingInField, Item as Entry, pdfOf, print, PrintJob, t, picker } from './kit';
 import { drawSlide } from './slide-draw';
-import { checkRow, panel, parsePages, row, select } from './form';
+import { checkRow, panel, parsePages, row } from './form';
 import type { View } from './slides';
 import drawing from './slide.css';
 
@@ -53,7 +53,7 @@ export class Paper {
 		let withHidden = false;
 		const ownRange = el('input', { class: 'field', placeholder: '1-3, 5', 'aria-label': t('slides.printThese'), disabled: true });
 		ownRange.addEventListener('keydown', keepTypingInField);
-		const paperSelect = select(
+		const paperSelect = picker(
 			t('slides.paper'),
 			[
 				['a4', 'A4'],
@@ -89,7 +89,7 @@ export class Paper {
 			t('slides.print'),
 			row(
 				t('slides.printWhat'),
-				select(
+				picker(
 					t('slides.printWhat'),
 					[
 						['slides', t('slides.side')],
@@ -105,7 +105,7 @@ export class Paper {
 			),
 			row(
 				t('slides.side'),
-				select(
+				picker(
 					t('slides.side'),
 					[
 						['all', t('slides.printAll')],

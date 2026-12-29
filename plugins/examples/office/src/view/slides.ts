@@ -40,7 +40,7 @@ import { Phone } from './slide-phone';
 import { Paper } from './slide-print';
 import { Show } from './slide-show';
 import { Side } from './slide-side';
-import { Caret, caretOf, readBody, setCaret, setInks, markAsWritten } from './slide-text';
+import { Caret, caretOf, dropWaiting, keepingCaret, readBody, setCaret, setInks, markAsWritten } from './slide-text';
 import drawing from './slide.css';
 import showing from './slide-show.css';
 import css from './slides.css';
@@ -206,6 +206,14 @@ export class View {
 		const [scene, look] = this.overview.slides.length
 			? await Promise.all([ask<Scene>('slide', { id }), ask<Look>('style', { id }).catch(() => undefined)])
 			: [];
+		if (this.hands.holding) {
+			/* what is under the mouse is not drawn anew at its old place; an edit made with it brings the slide again */
+			const { line } = this;
+			await this.hands.letGo;
+			if (line !== this.line) {
+				return;
+			}
+		}
 		if (request !== this.drawn) {
 			return;
 		}
@@ -350,6 +358,9 @@ export class View {
 		this.side.see();
 	}
 	turn(by: number): void {
+		if (this.hands.holding) {
+			return;
+		}
 		const slide = this.overview.slides[clamp(this.indexOf() + by, 0, this.overview.slides.length - 1)];
 		if (slide && slide.id !== this.slideId) {
 			void this.show(slide.id);
@@ -546,14 +557,10 @@ export class View {
 		if (!fileBody) {
 			return;
 		}
-		const caretBefore = caretOf(edit.body);
 		edit.fileBody = fileBody;
-		edit.body.replaceChildren(...drawParagraphs(fileBody));
+		keepingCaret(edit.body, () => edit.body.replaceChildren(...drawParagraphs(fileBody)));
 		edit.base = JSON.stringify(readBody(edit.body));
 		this.mark(edit);
-		if (caretBefore) {
-			setCaret(edit.body, caretBefore);
-		}
 	}
 	find(scene: Scene | undefined, at: string): { it: Item; b?: Body } | undefined {
 		const [id, cell] = at.split('/');
@@ -973,11 +980,16 @@ export class View {
 				this.format.emptyCells();
 			} else if (/^format|^history|^insertFromDrop/.test(event.inputType)) {
 				event.preventDefault();
+			} else if (this.edit && !event.isComposing && event.inputType.startsWith('delete')) {
+				dropWaiting(this.edit.body, true);
 			}
 		});
 		let timer = 0;
 		document.addEventListener('selectionchange', () => {
 			if (this.edit) {
+				if (!this.composing) {
+					dropWaiting(this.edit.body);
+				}
 				clearTimeout(timer);
 				timer = window.setTimeout(() => this.updateBar(), 120);
 			}

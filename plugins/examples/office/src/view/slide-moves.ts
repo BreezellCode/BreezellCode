@@ -1,5 +1,5 @@
 import type { EffectEdit, EffectInfo, Start } from '../slides/stage';
-import { el, keepTypingInField, Item as Entry, menu, t, tool } from './kit';
+import { el, keepTypingInField, Item as Entry, menu, t, tool, picker } from './kit';
 import type { View } from './slides';
 
 type Class = 'entr' | 'emph' | 'exit' | 'path';
@@ -103,20 +103,17 @@ export class Moves {
 	/** What can be set for the effect that is open. */
 	private settings(effect: EffectInfo, index: number): HTMLElement {
 		const { view: view, list } = this;
-		const startSelect = el(
-			'select',
-			{
-				class: 'pick',
-				'aria-label': t('slides.fx.start'),
-				disabled: view.readOnly,
-				onchange: () => this.change(index, { start: startSelect.value as Start }),
-			},
-			...STARTS.map(start => el('option', { value: start, selected: start === effect.start }, t(`slides.fx.${start}`))),
+		const startPicker = picker(
+			t('slides.fx.start'),
+			STARTS.map(start => [start, t(`slides.fx.${start}`)] as const),
+			effect.start,
+			start => this.change(index, { start: start as Start }),
+			{ disabled: view.readOnly },
 		);
 		return el(
 			'div',
 			{ class: 'more' },
-			el('label', { class: 'row' }, el('span', {}, t('slides.fx.start')), startSelect),
+			el('label', { class: 'row' }, el('span', {}, t('slides.fx.start')), startPicker),
 			effect.kind !== 'appear' &&
 				this.seconds(t('slides.fx.ms'), effect.ms, duration => this.change(index, { ms: Math.max(1, duration) })),
 			this.seconds(t('slides.fx.delay'), effect.delay, delay => this.change(index, { delay })),

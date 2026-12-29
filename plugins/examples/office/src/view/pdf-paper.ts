@@ -1,7 +1,7 @@
 import { AnnotationMode, PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { Leaf, isTouched } from '../pdf/model';
-import { formButton, checkRow, buttonLine, numberInput, panel, parsePages, row, select } from './form';
-import { ask, call, el, reportProblem, keepTypingInField, print, PrintJob, t } from './kit';
+import { formButton, checkRow, buttonLine, numberInput, panel, parsePages, row } from './form';
+import { ask, call, el, reportProblem, keepTypingInField, print, PrintJob, t, picker } from './kit';
 import type { View } from './pdf';
 import { bytesOf, openOnce, closeLater } from './pdf-files';
 import { MOST_PIXELS } from './pdf-sheet';
@@ -62,7 +62,7 @@ export class Paper {
 			rows: [
 				row(
 					t('pdf.tab.pages'),
-					select(
+					picker(
 						t('pdf.tab.pages'),
 						[
 							['all', t('pdf.allPages')],
@@ -106,7 +106,7 @@ export class Paper {
 		}
 		const { rows, ids } = this.pages();
 		const plan: Omit<Plan, 'ids'> = { paper: 'own', fit: 'fit', notes: true };
-		const scaleSelect = select(
+		const scaleSelect = picker(
 			t('pdf.scale'),
 			[
 				['fit', t('pdf.scaleFit')],
@@ -126,7 +126,7 @@ export class Paper {
 			...rows,
 			row(
 				t('pdf.paper'),
-				select(
+				picker(
 					t('pdf.paper'),
 					[
 						['own', t('pdf.paperOwn')],
@@ -316,7 +316,7 @@ export class Paper {
 			t('pdf.savePictures'),
 			row(
 				t('pdf.sharpness'),
-				select(
+				picker(
 					t('pdf.sharpness'),
 					[
 						['96', '96 dpi'],
@@ -373,7 +373,7 @@ export class Paper {
 			t('pdf.split'),
 			row(
 				t('pdf.splitHow'),
-				select(
+				picker(
 					t('pdf.splitHow'),
 					[
 						['every', t('pdf.splitEvery')],

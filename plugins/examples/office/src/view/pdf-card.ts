@@ -1,5 +1,5 @@
 import type { Mark } from '../pdf/model';
-import { el, openFloating, keepTypingInField, icon, hasMainKey, t } from './kit';
+import { el, openFloating, keepTypingInField, icon, hasMainKey, t, picker, Picker } from './kit';
 import { COLORS, measureText } from './pdf-files';
 import type { Marks } from './pdf-marks';
 import { KINDS_WITH_WIDTH, Note, resizedRect, SHAPE_KINDS, Sheet } from './pdf-sheet';
@@ -11,18 +11,13 @@ export const colorDot = (color: string, isOn: boolean, choose: (dot: HTMLButtonE
 	dot.style.background = color;
 	return dot;
 };
-export function widthSelect(current: number, apply: (n: number) => void): HTMLSelectElement {
-	return el(
-		'select',
-		{
-			class: 'pick',
-			'aria-label': t('pdf.penWidth'),
-			title: t('pdf.penWidth'),
-			onchange: (event: Event) => apply(+(event.target as HTMLSelectElement).value),
-		},
-		...[...new Set([1, 2, 3, 5, 8, 12, current])]
-			.sort((a, b) => a - b)
-			.map(width => el('option', { value: String(width), selected: width === current }, `${width} pt`)),
+export function widthPicker(current: number, apply: (n: number) => void): Picker {
+	return picker(
+		t('pdf.penWidth'),
+		[...new Set([1, 2, 3, 5, 8, 12, current])].sort((a, b) => a - b).map(width => [String(width), `${width} pt`] as const),
+		String(current),
+		width => apply(+width),
+		{ title: t('pdf.penWidth') },
 	);
 }
 
@@ -134,8 +129,8 @@ export class Card {
 	private looks(mark: Mark): (HTMLElement | false)[] {
 		const dots = mark.kind !== 'image' && this.colorDots(mark);
 		const fillRow = (mark.kind === 'rect' || mark.kind === 'ellipse') && this.fillRow(mark);
-		const width = KINDS_WITH_WIDTH.includes(mark.kind) && widthSelect(mark.width ?? 2, width => this.apply({ width }));
-		const size = mark.kind === 'text' && this.sizeSelect(mark);
+		const width = KINDS_WITH_WIDTH.includes(mark.kind) && widthPicker(mark.width ?? 2, width => this.apply({ width }));
+		const size = mark.kind === 'text' && this.sizePicker(mark);
 		return [el('div', { class: 'row' }, dots, size, width), fillRow];
 	}
 	private colorDots(mark: Mark): HTMLElement {
@@ -178,30 +173,25 @@ export class Card {
 			),
 		);
 	}
-	private sizeSelect(mark: Mark): HTMLSelectElement {
-		return el(
-			'select',
-			{
-				class: 'pick',
-				'aria-label': t('pdf.size'),
-				onchange: (event: Event) => {
-					const size = +(event.target as HTMLSelectElement).value;
-					const textSize = measureText(mark.text ?? '', size);
-					const rect = resizedRect(mark, textSize);
-					this.finish();
-					void (async () =>
-						this.save({
-							...mark,
-							size,
-							rect,
-							look: undefined,
-							...(await this.marks.look(mark.text ?? '', textSize.w, textSize.h, size, mark.color)),
-						}))();
-				},
+	private sizePicker(mark: Mark): Picker {
+		return picker(
+			t('pdf.size'),
+			[8, 9, 10, 11, 12, 14, 16, 18, 24, 32, 48].map(size => [String(size), String(size)] as const),
+			String(Math.round(mark.size ?? 12)),
+			value => {
+				const size = +value;
+				const textSize = measureText(mark.text ?? '', size);
+				const rect = resizedRect(mark, textSize);
+				this.finish();
+				void (async () =>
+					this.save({
+						...mark,
+						size,
+						rect,
+						look: undefined,
+						...(await this.marks.look(mark.text ?? '', textSize.w, textSize.h, size, mark.color)),
+					}))();
 			},
-			...[8, 9, 10, 11, 12, 14, 16, 18, 24, 32, 48].map(size =>
-				el('option', { value: String(size), selected: size === Math.round(mark.size ?? 12) }, String(size)),
-			),
 		);
 	}
 	private buttons(): HTMLElement {

@@ -2,6 +2,7 @@ import { boundsOf, Box, carry, endsOf, sites } from '../slides/box';
 import type { Item } from '../slides/deck';
 import type { SlideOp } from '../slides/edit';
 import { el, floating, hasMainKey } from './kit';
+import { placeOnSlide } from './slide-draw';
 import { inOneStep } from './slide-format';
 import type { View } from './slides';
 import { followMouse } from './drag';
@@ -11,6 +12,15 @@ type Point = [number, number];
 const ROOM_FOR_CORNERS = 44;
 const ROOM_FOR_SIDES = 110;
 const TURNER_ABOVE = 46;
+/** In pixels of the screen: an edge as near as this goes to a line, and stays there until it is as far away as the other. */
+const CATCHES = 4;
+const HOLDS = 6;
+/** In pixels a millisecond: a mouse that goes faster passes the lines by until it is slow again, so that what it moves does not jump from one to the next. */
+const FAST = 0.15;
+const SLOW = 0.08;
+/** In milliseconds: over how long the pace is told, and after how long without a move the mouse rests. */
+const PACE_OVER = 50;
+const RESTS_AFTER = 80;
 const GRIPS: [string, number, number][] = [
 	['nw', -1, -1],
 	['n', 0, -1],
@@ -34,6 +44,9 @@ const placeAt = (element: HTMLElement, box: Box, scale: number) =>
 	});
 export const normalAngle = (degrees: number): number => ((degrees % 360) + 360) % 360;
 
+/** How far edges have to go to be on a line, and where that is. */
+type Sticker = (edges: number[]) => { by: number; at?: number };
+
 /** What was drawn with the mouse; a line also says how it runs and what its ends hold on to. */
 interface Drawn {
 	x: number;
@@ -49,6 +62,10 @@ interface Drawn {
 export class Hands {
 	readonly overlay = el('div', { class: 'over' });
 	holding = false;
+	/** What is held has been let go, and what was done with it is on its way to the file. */
+	letGo = Promise.resolve();
+	/** The mouse goes too fast for the lines. */
+	private passes = false;
 	private pushed = 0;
 	private readonly guides: HTMLElement[] = [];
 	/** The handle under a finger: what a finger does is told to it alone, so it stays while the others are made anew. */
@@ -240,22 +257,44 @@ export class Hands {
 		end: (moved: boolean, event?: MouseEvent) => void,
 	): void {
 		let hasMoved = false;
+		let last = start;
+		let pace = 0;
+		let resting = 0;
+		let free = () => {};
 		this.holding = true;
+		this.letGo = new Promise(resolve => (free = resolve));
 		const handle = start.target as HTMLElement;
 		if (this.view.phone && this.overlay.contains(handle)) {
 			this.held = handle;
 		}
+		/* by whole pixels of the screen: letters and edges look the same at every step, also where Windows makes everything larger */
+		const onSlide = (way: number) => Math.round(way * devicePixelRatio) / devicePixelRatio / this.view.scale;
+		const follow = (event: MouseEvent) => move(onSlide(event.clientX - start.clientX), onSlide(event.clientY - start.clientY), event);
 		const onMove = (event: MouseEvent) => {
-			const dx = event.clientX - start.clientX;
-			const dy = event.clientY - start.clientY;
-			if ((!hasMoved && Math.hypot(dx, dy) < 4) || (this.view.phone && floating())) {
+			const isNear = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 4;
+			if ((!hasMoved && isNear) || (this.view.phone && floating())) {
 				return; /* a finger that stayed has opened the menu */
 			}
 			hasMoved = true;
 			this.held?.classList.add('held');
-			move(dx / this.view.scale, dy / this.view.scale, event);
+			const time = Math.max(event.timeStamp - last.timeStamp, 1);
+			const way = Math.hypot(event.clientX - last.clientX, event.clientY - last.clientY);
+			pace += (way / time - pace) * Math.min(time / PACE_OVER, 1);
+			this.passes = pace > (this.passes ? SLOW : FAST);
+			last = event;
+			clearTimeout(resting);
+			if (this.passes) {
+				resting = window.setTimeout(() => {
+					pace = 0;
+					this.passes = false;
+					follow(event);
+				}, RESTS_AFTER);
+			}
+			follow(event);
 		};
 		const onEnd = (event: Event) => {
+			clearTimeout(resting);
+			this.passes = false;
 			this.holding = false;
 			if (this.held) {
 				this.held = undefined;
@@ -265,15 +304,14 @@ export class Hands {
 			}
 			this.guide();
 			end(hasMoved, event instanceof MouseEvent ? event : undefined);
+			free();
 		};
 		followMouse(onMove, onEnd);
 	}
 	private put(item: Item): void {
 		const box = this.view.box(item.id);
 		if (box) {
-			box.style.left = `${item.x}px`;
-			box.style.top = `${item.y}px`;
-			box.style.transform = item.r ? `rotate(${item.r}deg)` : '';
+			placeOnSlide(box, item);
 		}
 	}
 	/** What a shape looks like at another size, until the file says how it is exactly. */
@@ -285,23 +323,18 @@ export class Hands {
 		this.put(item);
 		box.style.width = `${item.w}px`;
 		box.style.height = `${item.h}px`;
-		const outline = box.querySelector<SVGElement>(':scope > .out');
-		if (outline) {
-			outline.setAttribute('width', String(item.w));
-			outline.setAttribute('height', String(item.h));
-			outline.setAttribute('preserveAspectRatio', 'none');
-		}
 		const textBox = box.querySelector<HTMLElement>(':scope > .tx');
 		if (textBox && item.tr) {
 			textBox.style.width = `${Math.max(1, item.tr[2] - item.tr[0] + item.w - oldWidth)}px`;
 			textBox.style.height = `${Math.max(1, item.tr[3] - item.tr[1] + item.h - oldHeight)}px`;
 		}
-		const children = box.querySelector<HTMLElement>(':scope > .kids');
-		if (children) {
-			children.style.width = `${oldWidth}px`;
-			children.style.height = `${oldHeight}px`;
-			children.style.transformOrigin = '0 0';
-			children.style.transform = `scale(${item.w / Math.max(oldWidth, 0.01)},${item.h / Math.max(oldHeight, 0.01)})${item.fx || item.fy ? ` translate(${item.fx ? oldWidth : 0}px,${item.fy ? oldHeight : 0}px) scale(${item.fx ? -1 : 1},${item.fy ? -1 : 1})` : ''}`;
+		for (const drawn of box.querySelectorAll<HTMLElement | SVGElement>(':scope > :is(.out, .pic, .graph, .kids)')) {
+			if (!drawn.matches('.out')) {
+				drawn.style.width = `${oldWidth}px`;
+				drawn.style.height = `${oldHeight}px`;
+			}
+			drawn.style.transformOrigin = '0 0';
+			drawn.style.transform = `scale(${item.w / Math.max(oldWidth, 0.01)},${item.h / Math.max(oldHeight, 0.01)})${item.fx || item.fy ? ` translate(${item.fx ? oldWidth : 0}px,${item.fy ? oldHeight : 0}px) scale(${item.fx ? -1 : 1},${item.fy ? -1 : 1})` : ''}`;
 		}
 	}
 	private placed(item: Item): SlideOp {
@@ -338,12 +371,12 @@ export class Hands {
 		}
 	}
 	/** The lines that edges and middles stick to: those of the slide and of what else is on it. */
-	private marks(moving: Item[]): { x: number[]; y: number[] } {
+	private lines(moving: Item[]): { x: Sticker; y: Sticker } {
 		const { overview: overview, scene } = this.view;
 		const x = [0, overview.w / 2, overview.w];
 		const y = [0, overview.h / 2, overview.h];
 		if (moving[0]?.id.includes('.')) {
-			return { x: [], y: [] };
+			return { x: this.sticker([]), y: this.sticker([]) };
 		}
 		for (const item of scene?.items ?? []) {
 			if (item.fixed || moving.includes(item) || item.cx) {
@@ -353,22 +386,29 @@ export class Hands {
 			x.push(bounds.x, bounds.x + bounds.w / 2, bounds.x + bounds.w);
 			y.push(bounds.y, bounds.y + bounds.h / 2, bounds.y + bounds.h);
 		}
-		return { x, y };
+		return { x: this.sticker(x), y: this.sticker(y) };
 	}
-	private stick(edges: number[], targets: number[]): { by: number; at?: number } {
-		let nearest = 5 / this.view.scale;
-		let shift = 0;
-		let target: number | undefined;
-		for (const edge of edges) {
-			for (const candidate of targets) {
-				if (Math.abs(candidate - edge) < nearest) {
-					nearest = Math.abs(candidate - edge);
-					shift = candidate - edge;
-					target = candidate;
+	/** Brings an edge to the nearest of these lines. What it holds on to is not left for another that is a little nearer. */
+	private sticker(lines: number[]): Sticker {
+		let held: { index: number; line: number } | undefined;
+		return edges => {
+			const { scale } = this.view;
+			if (held && (this.passes || Math.abs(held.line - edges[held.index]) * scale > HOLDS)) {
+				held = undefined;
+			}
+			if (!held && !this.passes) {
+				let nearest = CATCHES / scale;
+				for (const [index, edge] of edges.entries()) {
+					for (const line of lines) {
+						if (Math.abs(line - edge) < nearest) {
+							nearest = Math.abs(line - edge);
+							held = { index, line };
+						}
+					}
 				}
 			}
-		}
-		return { by: shift, at: target };
+			return held ? { by: held.line - edges[held.index], at: held.line } : { by: 0 };
+		};
 	}
 
 	// --- moving ---
@@ -382,7 +422,7 @@ export class Hands {
 		this.nudged();
 		const moving = [...view.selected];
 		const startPoints = moving.map(item => ({ x: item.x, y: item.y }));
-		const marks = this.marks(moving);
+		const lines = this.lines(moving);
 		const startBounds = boundsOf(moving.map(item => this.size(item)));
 		const isChild = !!moving[0]?.id.includes('.');
 		this.followMouse(
@@ -401,13 +441,11 @@ export class Hands {
 				if (isChild) {
 					[dx, dy] = this.inside(moving[0].id, dx, dy);
 				} else if (!mouse.altKey) {
-					const snapX = this.stick(
+					const snapX = lines.x(
 						[startBounds.x, startBounds.x + startBounds.w / 2, startBounds.x + startBounds.w].map(edge => edge + dx),
-						marks.x,
 					);
-					const snapY = this.stick(
+					const snapY = lines.y(
 						[startBounds.y, startBounds.y + startBounds.h / 2, startBounds.y + startBounds.h].map(edge => edge + dy),
-						marks.y,
 					);
 					if (!mouse.shiftKey || dx) {
 						dx += snapX.by;
@@ -533,7 +571,7 @@ export class Hands {
 		this.view.commit();
 		this.nudged();
 		const start = boxOf(item);
-		const marks = this.marks([item]);
+		const lines = this.lines([item]);
 		const canSnap = !start.r && !item.id.includes('.');
 		this.followMouse(
 			event,
@@ -541,12 +579,8 @@ export class Hands {
 				[dx, dy] = this.inside(item.id, dx, dy);
 				const keepRatio = mouse.shiftKey !== (item.k === 'picture' || item.k === 'media');
 				if (canSnap && !mouse.altKey && !(keepRatio && gripX && gripY)) {
-					const snapX = gripX
-						? this.stick([gripX > 0 ? start.x + start.w + dx : start.x + dx], marks.x)
-						: { by: 0, at: undefined };
-					const snapY = gripY
-						? this.stick([gripY > 0 ? start.y + start.h + dy : start.y + dy], marks.y)
-						: { by: 0, at: undefined };
+					const snapX = lines.x(gripX ? [gripX > 0 ? start.x + start.w + dx : start.x + dx] : []);
+					const snapY = lines.y(gripY ? [gripY > 0 ? start.y + start.h + dy : start.y + dy] : []);
 					dx += snapX.by;
 					dy += snapY.by;
 					this.guide(snapX.at, snapY.at);
@@ -891,9 +925,6 @@ export class Hands {
 		item.fy = to[1] < from[1] || undefined;
 		this.put(item);
 		if (outline && path) {
-			outline.setAttribute('viewBox', `0 0 ${Math.max(item.w, 1)} ${Math.max(item.h, 1)}`);
-			outline.setAttribute('width', String(Math.max(item.w, 1)));
-			outline.setAttribute('height', String(Math.max(item.h, 1)));
 			outline.style.transform = '';
 			path.setAttribute('d', `M${from[0] - item.x} ${from[1] - item.y}L${to[0] - item.x} ${to[1] - item.y}`);
 		}
@@ -967,12 +998,12 @@ export class Hands {
 				from = { i: held.i, n: held.n };
 			}
 		}
-		const marks = this.marks([]);
+		const lines = this.lines([]);
 		const ghost = el('div', { class: 'ghost' });
 		const scale = view.scale;
 		if (!isLine) {
-			const snapX = this.stick([start[0]], marks.x);
-			const snapY = this.stick([start[1]], marks.y);
+			const snapX = lines.x([start[0]]);
+			const snapY = lines.y([start[1]]);
 			start = [start[0] + snapX.by, start[1] + snapY.by];
 		}
 		this.overlay.append(ghost);
@@ -995,8 +1026,8 @@ export class Hands {
 					return;
 				}
 				if (!mouse.altKey) {
-					const snapX = this.stick([end[0]], marks.x);
-					const snapY = this.stick([end[1]], marks.y);
+					const snapX = lines.x([end[0]]);
+					const snapY = lines.y([end[1]]);
 					end = [end[0] + snapX.by, end[1] + snapY.by];
 					this.guide(snapX.at, snapY.at);
 				}
@@ -1217,7 +1248,13 @@ export class Hands {
 			box.style.height = `${item.h}px`;
 		}
 		if (image) {
-			Object.assign(image.style, { left: `${full.x}px`, top: `${full.y}px`, width: `${full.w}px`, height: `${full.h}px` });
+			Object.assign(image.style, {
+				left: '0',
+				top: '0',
+				width: `${full.w}px`,
+				height: `${full.h}px`,
+				transform: `translate(${full.x}px,${full.y}px)`,
+			});
 		}
 		this.frame();
 	}

@@ -1,5 +1,6 @@
-import { command, floating, keepTypingInField, hasMainKey } from './kit';
+import { command, floating, keepTypingInField, hasMainKey, FIELDS } from './kit';
 import type { Edit, View } from './slides';
+import { dropWaiting } from './slide-text';
 
 const stop = (event: KeyboardEvent): void => {
 	event.preventDefault();
@@ -17,12 +18,15 @@ export class Keys {
 		const { view } = this;
 		const key = event.key.toLowerCase();
 		const target = event.target as HTMLElement;
-		const field = target.closest?.('input, textarea, select');
+		const field = target.closest?.(FIELDS);
 		if (event.isComposing || view.currentShow) {
 			return;
 		}
 		if (target.closest?.('.menu, .panel')) {
 			return;
+		}
+		if (view.edit && /^(?:arrow|home|end)/.test(key)) {
+			dropWaiting(view.edit.body, true);
 		}
 		if (key === 'f5') {
 			stop(event);

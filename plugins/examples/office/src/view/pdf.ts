@@ -34,7 +34,7 @@ import {
 	style,
 	t,
 	tell,
-	tool,
+	tool, FIELDS,
 } from './kit';
 import css from './pdf.css';
 import phoneCss from './pdf-phone.css';
@@ -408,7 +408,7 @@ export class View {
 	}
 	async flush(): Promise<void> {
 		const active = document.activeElement;
-		if (active instanceof HTMLElement && active.matches('.fill:not(.tick):not(select)')) {
+		if (active instanceof HTMLElement && active.matches('.fill:is(input, textarea):not(.tick)')) {
 			active.dispatchEvent(new Event('change'));
 		}
 		this.commit();
@@ -1330,7 +1330,7 @@ export class View {
 	}
 	private press(event: KeyboardEvent): void {
 		const key = event.key.toLowerCase();
-		const field = (event.target as HTMLElement).closest?.('input, textarea, select');
+		const field = (event.target as HTMLElement).closest?.(FIELDS);
 		const inPage = (event.target as HTMLElement).closest?.('.over, .parts');
 		const consume = () => {
 			event.preventDefault();

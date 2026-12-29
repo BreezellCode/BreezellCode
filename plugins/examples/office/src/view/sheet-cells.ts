@@ -1,6 +1,6 @@
 import type { Edge, Look, LookPatch } from '../engine/styles';
 import type { Grid } from './sheet';
-import { el, t, tool } from './kit';
+import { el, t, tool, menu } from './kit';
 import { checkbox, choiceField, colorField, labelled, section, textField } from './sheet-side';
 import { formatMenu } from './sheet-formats';
 import { setBorders, setLook } from './sheet-edits';
@@ -70,17 +70,21 @@ function numberSection(grid: Grid, look: Look, change: Change): HTMLElement {
 	);
 }
 function fontSection(grid: Grid, look: Look, change: Change): HTMLElement {
+	const fontField = textField(look.font, typed => change({ font: typed.trim() || null }));
+	const fontList = () =>
+		menu(
+			[...new Set([...grid.looks.map(look => look.font), ...FONTS])].map(font => ({
+				text: font,
+				on: font === look.font,
+				act: () => change({ font }),
+			})),
+			fontField,
+			() => fontField.focus(),
+			t('sheet.fontName'),
+		);
 	return section(
 		t('sheet.fontPart'),
-		labelled(
-			t('sheet.fontName'),
-			textField(look.font, typed => change({ font: typed.trim() || null }), { list: 'fonts' }),
-		),
-		el(
-			'datalist',
-			{ id: 'fonts' },
-			...[...new Set([...grid.looks.map(look => look.font), ...FONTS])].map(font => el('option', { value: font })),
-		),
+		labelled(t('sheet.fontName'), el('div', { class: 'typed-or-taken' }, fontField, tool('', t('sheet.fontName'), fontList, { menu: true }))),
 		labelled(
 			t('ui.fontSize'),
 			textField(String(look.size), typed => change({ size: Math.min(409, Math.max(1, Number(typed))) || null })),
