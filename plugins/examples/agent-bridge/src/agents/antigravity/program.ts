@@ -179,6 +179,10 @@ export function agyNetworkError(text: string): boolean {
 		/dial (?:tcp|udp)|proxyconnect|connectex:|connection[ _](?:refused|reset|closed|aborted|failed|timed_out)|(?:network|host) (?:is )?(?:unreachable|unavailable)|network error|no route to host|no such host|name resolution|DNS (?:lookup|error)|TLS handshake|certificate verify failed|x509:|deadline exceeded|timed? ?out|no answer within|bad gateway|proxy authentication required|socket hang up|failed to (?:connect|dial)|\b(?:EOF|407|502|504|ETIMEDOUT|ECONN\w+|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN)\b/i.test(text);
 }
 
+/** A check that names no sign-in problem: `agy models` also ends with an error when it cannot reach Google or is told to wait. */
+export const agyUnsure = (check: AgyCheck): boolean => check.kind === 'networkError' || check.kind === 'failed' ||
+	(check.kind === 'notSignedIn' && !!check.message && !/\b(?:401|403|unauthenticated|invalid_grant|permission_denied|expired)\b|(?:sign|log)(?:ed)?[ -]?(?:in|out)\b|permission denied|credentials?|invalid token/i.test(check.message));
+
 /** Never echo a proxy URL, embedded credentials or an account address to the tile or shared checks. */
 function diagnostic(text: string): string {
 	return text.replace(/\S+/g, word => word.includes('://') || word.includes('@') ? '…' : word).slice(0, 200);

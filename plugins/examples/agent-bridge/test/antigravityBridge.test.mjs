@@ -483,12 +483,61 @@ test('quiet checks reuse a fresh fallback, expire it, recover the original and p
 	assert.equal(commands('-p /usage'), 2);
 });
 
-test('a failed quiet check tries each candidate only once and reports network failure without a sign-in prompt', async t => {
+test('coming back to Breezell while Google is not reached: the models and the reply under way stay; signed out, they go', async t => {
+	for (const auto of [false, true]) {
+		let said = goodModels;
+		const p = await withProxy(t, { auto, list: () => said });
+		await p.bridge.check(true);
+		const turn = p.invoke();
+		await waitFor(() => p.started[0]?.child.sent.length);
+		for (const failure of [offline, { code: null, stdout: '', stderr: '' }, { code: 1, stdout: '', stderr: 'error 429: too many requests' }]) {
+			said = failure;
+			p.advance(31_000);
+			await p.bridge.check(false);
+			assert.ok(p.agent(), `still offered after: ${failure.stderr || 'no answer in time'}`);
+			assert.equal(p.show().connected, true);
+		}
+		const { child } = p.started[0];
+		child.say({ event: 'result', result: { conversation_id: 's', status: 'SUCCESS' } });
+		child.end(0);
+		assert.equal((await turn).error, undefined);
+		said = { code: 1, stdout: '', stderr: 'You are not signed in. Please sign in.' };
+		await p.bridge.check(false);
+		assert.equal(p.agent(), undefined);
+		assert.equal(p.show().connected, false);
+	}
+});
+
+test('Breezell opened before the network is up: asked again by itself, the page still finding out meanwhile', async t => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	let said = offline;
+	const p = await withProxy(t, { auto: false, list: () => said });
+	const checks = () => p.calls.filter(c => c.cmd === 'models').length;
+	await p.bridge.check(true);
+	assert.deepEqual([p.agent(), p.show().busy, checks()], [undefined, true, 1]);
+	said = goodModels;
+	t.mock.timers.tick(4_000);
+	await p.bridge.check(false);
+	assert.ok(p.agent());
+	assert.deepEqual([p.show().connected, p.show().busy], [true, undefined]);
+	const q = await withProxy(t, { auto: false, list: () => offline });
+	await q.bridge.check(true);
+	for (const wait of [4_000, 15_000, 600_000]) {
+		t.mock.timers.tick(wait);
+		await q.bridge.check(false);
+	}
+	assert.equal(q.show().busy, undefined, 'not for ever');
+	const r = await withProxy(t, { auto: false, list: () => ({ code: 1, stdout: '', stderr: 'Please sign in' }) });
+	await r.bridge.check(true);
+	assert.equal(r.show().busy, undefined, 'signed out: nothing to wait for');
+});
+
+test('a failed check tries each candidate only once and reports network failure without a sign-in prompt', async t => {
 	let broken = false;
 	const p = await withProxy(t, { list: () => broken ? offline : goodModels });
 	await p.bridge.check(true);
 	broken = true;
-	await p.bridge.check(false);
+	await p.bridge.check(true);
 	assert.equal(p.calls.filter(c => c.cmd === 'models').length, 3);
 	assert.equal(p.agent(), undefined);
 	assert.equal(p.show().connected, false);

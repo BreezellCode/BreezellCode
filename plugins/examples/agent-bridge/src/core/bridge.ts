@@ -34,6 +34,8 @@ export const FOCUS_RECHECK_MS = 30_000;
  * at most this often, by any of Breezell's windows; "Check again" always does.
  */
 export const LIMITS_REFRESH_MS = 5 * 60_000;
+/** After a check that could not tell, while no agent is offered: asked again by itself. Breezell often opens before the network or its proxy is up. */
+const ASK_AGAIN_MS: readonly number[] = [4_000, 15_000];
 
 export interface BridgeDeps {
 	readonly run: Runner;
@@ -135,6 +137,9 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	/** Programs of turns that ended for a new message with subagents still at work in them, for their conversations' next turns (handOver.ts). */
 	protected readonly handedOver = new HandedOverProcesses({ log: line => console.log(line) });
 	protected disposed = false;
+	/** Checks asked again by themselves (ASK_AGAIN_MS) since the last one that told, and the next. */
+	private askedAgain = 0;
+	private nextAsk: NodeJS.Timeout | undefined;
 
 	constructor(protected readonly deps: BridgeDeps, protected readonly tile: string, private readonly enabledKey: string, private readonly ownFolderName: string) {
 		this.hosts = new SameMachineHosts(
@@ -166,6 +171,8 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	protected get shareSignIn(): boolean { return true; }
 	/** An option changed while a check was running. Discard the old result even if the CLI finishes late. */
 	protected invalidateCheck(): void { this.checking?.abort(); }
+	/** The check could not find out (no answer in time, no connection): it says nothing of whether the user is signed in. */
+	protected unsure(check: C): boolean { return check.kind === 'failed'; }
 	/** What a check says when the agent is nowhere to be found. */
 	protected abstract notInstalled(): C;
 	protected abstract isSignedIn(check: C): boolean;
@@ -255,6 +262,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 					this.target = undefined;
 					this.located = undefined;
 					this.limits = undefined;
+					clearTimeout(this.nextAsk);
 					this.forgetTarget();
 					this.dropAgent();
 					this.report(undefined);
@@ -309,7 +317,10 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	private async runChecks(first: CheckAsked): Promise<void> {
 		for (let next: CheckAsked | undefined = first; next && !this.disposed && this.enabled(); next = this.takeQueued()) {
 			this.lastCheckAt = this.now();
+			clearTimeout(this.nextAsk);
+			this.nextAsk = undefined;
 			if (next.loud) {
+				this.askedAgain = 0;
 				this.report({ connected: false, busy: true });
 			}
 			const wslWindow = wslWindowOf(vscode.env.remoteName, vscode.workspace.workspaceFolders);
@@ -326,10 +337,16 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 			if (this.disposed || !this.enabled()) {
 				return;
 			}
-			if (!shared && this.shareSignIn) {
+			const unsure = this.unsure(check);
+			if (!shared && this.shareSignIn && !unsure) {
 				this.publish(window, found);
 			}
 			const key = target ? installKey(target) : undefined;
+			// Signed in before, and now only not reached: its models stay, and so do the replies under way. A message sent
+			// meanwhile goes to the agent, which says itself what is wrong.
+			if (unsure && !next.loud && this.target && key === this.lastTargetKey) {
+				continue;
+			}
 			const signedIn = this.isSignedIn(check);
 			if (key !== this.lastTargetKey || !signedIn) {
 				this.limits = undefined;
@@ -344,6 +361,12 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 			this.lastTargetKey = key;
 			this.lastCheck = check;
 			this.located = target ? { window, target, stamp, version: versionOf(check), signedIn } : undefined;
+			if (unsure && this.askedAgain < ASK_AGAIN_MS.length) {
+				this.nextAsk = setTimeout(() => void this.check(false), ASK_AGAIN_MS[this.askedAgain++]);
+				this.nextAsk.unref?.();
+			} else if (!unsure) {
+				this.askedAgain = 0;
+			}
 			this.show();
 			// Signed in, it answers conversations; otherwise its models leave the picker.
 			this.target = signedIn ? target : undefined;
@@ -629,7 +652,8 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 	/** The page as things are: what the agent's check found, and while connected whether its programs are kept. */
 	protected show(): void {
 		if (this.lastCheck) {
-			const status = this.statusOf(this.lastCheck);
+			// About to be asked again: the page says it is still finding out, and a message sent now waits for the answer.
+			const status = { ...this.statusOf(this.lastCheck), ...(this.nextAsk ? { busy: true } : {}) };
 			this.report(status.connected ? { ...status, account: [...status.account ?? [], keepAliveRow(this.keepAliveMinutes(), this.kept.size, this.language())] } : status);
 		}
 	}
@@ -655,6 +679,7 @@ export abstract class AgentBridge<C extends { readonly kind: string }> implement
 
 	dispose(): void {
 		this.disposed = true;
+		clearTimeout(this.nextAsk);
 		this.invalidateCheck();
 		this.dropAgent();
 		this.kept.dispose();

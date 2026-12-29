@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.18
+
+- Gemini and Claude Code models stay available when a check in the background gets no answer, for example while your network or proxy drops for a moment. Before, one missed check took the models away: the next message failed with “is not running or not allowed now”, and a reply under way was cut off.
+- Opened before your network or proxy is ready, the plugin checks again by itself instead of waiting for you to press Check again.
+
 ## 1.2.17
 
 - Gemini sees the pictures you send, and the screenshots its tools take, at any size. Antigravity CLI only shows its model a picture of up to about 10 KB directly, so larger ones could be described by guesswork. Start a new conversation for this: one begun with an earlier version tells you when it cannot see a picture.

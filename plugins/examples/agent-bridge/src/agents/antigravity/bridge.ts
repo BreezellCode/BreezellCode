@@ -18,7 +18,7 @@ import { processSystemOf, type Turn, type TurnControls, type TurnFiles, type Tur
 import { AGY_HOOK_SCRIPT, agyHookCommand } from './approvals';
 import { deleteAgyConversations } from './conversations';
 import { agyDatabasePath, agyLiveSteps } from './liveSteps';
-import { AGY_COMPACT_SINCE, AGY_PROGRAM, agyConfigDir, agyModelId, agyNetworkError, agyNotInstalled, fetchAgyUsage, forgetAgyConversation, groupAgyModels, inspectAgy, type AgyCheck, type AgyModel } from './program';
+import { AGY_COMPACT_SINCE, AGY_PROGRAM, agyConfigDir, agyModelId, agyNetworkError, agyNotInstalled, agyUnsure, fetchAgyUsage, forgetAgyConversation, groupAgyModels, inspectAgy, type AgyCheck, type AgyModel } from './program';
 import { discoverProxies } from './proxySources';
 import { AGY_TEXTS, agyStatusOf } from './texts';
 import { agyTranscriptPath } from './transcript';
@@ -137,6 +137,8 @@ export class AntigravityBridge extends AgentBridge<AgyCheck> {
 	protected notInstalled(): AgyCheck {
 		return agyNotInstalled(this.deps.platform);
 	}
+
+	protected unsure(check: AgyCheck): boolean { return agyUnsure(check); }
 
 	protected isSignedIn(check: AgyCheck): boolean {
 		return check.kind === 'signedIn';
