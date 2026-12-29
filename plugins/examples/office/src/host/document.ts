@@ -23,10 +23,12 @@ interface Stamp {
 	mtime: number;
 	size: number;
 }
+export const markOf = ({ mtime, size }: Stamp): string => `${mtime}:${size}`;
 /** One reading of the file from disk with the edits done on it since. */
 interface Era {
 	bytes: Uint8Array;
 	log: Edit[];
+	/** The state on disk that these bytes are; nothing where they came from a backup. */ from?: Stamp;
 }
 const REST = 90_000;
 const MAX_BYTES = 400 * 1024 * 1024;
@@ -76,7 +78,7 @@ export class OfficeDocument implements vscode.CustomDocument {
 
 	static async load(uri: vscode.Uri, kind: Kind, root: string): Promise<OfficeDocument> {
 		const doc = new OfficeDocument(uri, kind, root, new Uint8Array());
-		doc.eras = [{ bytes: await doc.fetch(), log: [] }];
+		doc.eras = [await doc.fetch()];
 		return doc;
 	}
 	get name(): string {
@@ -99,16 +101,16 @@ export class OfficeDocument implements vscode.CustomDocument {
 		this.saved = -1;
 		void this.check().catch(() => {});
 	}
-	private async fetch(): Promise<Uint8Array> {
+	private async fetch(): Promise<Era> {
 		if (this.uri.scheme === 'untitled') {
-			return new Uint8Array();
+			return { bytes: new Uint8Array(), log: [] };
 		}
 		const stat = await vscode.workspace.fs.stat(this.uri);
 		if (stat.size > MAX_BYTES) {
 			throw new Problem('tooLarge');
 		}
-		this.stamp = { mtime: stat.mtime, size: stat.size };
-		return vscode.workspace.fs.readFile(this.uri);
+		const from = (this.stamp = { mtime: stat.mtime, size: stat.size });
+		return { bytes: await vscode.workspace.fs.readFile(this.uri), log: [], from };
 	}
 
 	// --- the worker ---
@@ -273,6 +275,10 @@ export class OfficeDocument implements vscode.CustomDocument {
 			await this.reload(tries);
 		});
 	}
+	/** Which state of the file on disk the edits are done on: after saving, the one from before. */
+	get mark(): string {
+		return this.era.from ? markOf(this.era.from) : '';
+	}
 	async changedOnDisk(): Promise<boolean> {
 		if (!this.stamp) {
 			return false;
@@ -286,16 +292,16 @@ export class OfficeDocument implements vscode.CustomDocument {
 	}
 	private async reload(tries: number): Promise<void> {
 		const before = this.stamp;
-		const bytes = await this.fetch();
+		const next = await this.fetch();
 		const current = this.era;
-		const next: Era = { bytes, log: [] };
-		if (Buffer.compare(bytes, current.bytes) === 0 && !current.log.length) {
+		if (Buffer.compare(next.bytes, current.bytes) === 0 && !current.log.length) {
+			current.from = next.from;
 			return;
 		}
 		// a program may still be writing: the old state stays until the file can be read
 		if (this.link) {
 			try {
-				await this.link.call('reload', bytes, this.name, this.password);
+				await this.link.call('reload', next.bytes, this.name, this.password);
 			} catch {
 				if (tries < 8) {
 					this.stamp = before;
@@ -320,9 +326,9 @@ export class OfficeDocument implements vscode.CustomDocument {
 	/** Throws the edits away and reads the file again. */
 	revert(): Promise<void> {
 		return this.turn(async () => {
-			const bytes = await this.fetch();
+			const era = await this.fetch();
 			this.drop();
-			this.eras = [{ bytes, log: [] }];
+			this.eras = [era];
 			this.saved = 0;
 			this.savedEra = 0;
 			this.conflict = this.cameBack = false;

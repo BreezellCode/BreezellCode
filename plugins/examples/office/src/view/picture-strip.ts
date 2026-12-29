@@ -1,6 +1,6 @@
 import { factsOf } from '../picture/look';
 import { thumbnail } from './picture-draw';
-import { el } from './kit';
+import { el, reducedMotion } from './kit';
 
 const SLOT_WIDTH = 78;
 const PICTURE_SIDE = 52;
@@ -15,6 +15,7 @@ export class Strip {
 	private readonly small = new Map<string, string>();
 	private busy = 0;
 	private stopped = false;
+	private folder = 0;
 	constructor(
 		private readonly peek: (name: string) => Promise<Uint8Array>,
 		pick: (i: number) => void,
@@ -40,17 +41,27 @@ export class Strip {
 	}
 	show(names: readonly string[], current: number): void {
 		if (names !== this.names) {
+			/* those that stay are only moved */
 			this.names = names;
-			this.made.forEach(shot => shot.remove());
-			this.made.clear();
 			this.row.style.width = `${names.length * SLOT_WIDTH}px`;
 		}
 		if (current !== this.at) {
+			const isFirst = this.at < 0;
 			this.at = current;
-			this.see();
+			this.see(!isFirst);
 		} else {
 			this.draw();
 		}
+	}
+	/** Another folder: the same name is another picture there. */
+	clear(): void {
+		this.names = [];
+		this.at = -1;
+		this.made.forEach(shot => shot.remove());
+		this.made.clear();
+		this.small.forEach(url => url && URL.revokeObjectURL(url));
+		this.small.clear();
+		this.folder++;
 	}
 	/** Off while other things are more urgent, or nobody sees it. */
 	stop(isStopped: boolean): void {
@@ -70,9 +81,12 @@ export class Strip {
 			this.draw();
 		}
 	}
-	private see(): void {
+	/** Brings the picture into the middle, gliding there where its place can already be seen. */
+	private see(isGliding = false): void {
 		const { box } = this;
-		box.scrollLeft = this.at * SLOT_WIDTH - (box.clientWidth - SLOT_WIDTH) / 2;
+		const left = this.at * SLOT_WIDTH - (box.clientWidth - SLOT_WIDTH) / 2;
+		const isNear = Math.abs(left - box.scrollLeft) < box.clientWidth;
+		box.scrollTo({ left, behavior: isGliding && isNear && !reducedMotion.matches ? 'smooth' : 'auto' });
 		this.draw();
 	}
 	private get range(): [number, number] {
@@ -97,12 +111,13 @@ export class Strip {
 			const name = this.names[i];
 			let shot = this.made.get(name);
 			if (!shot) {
-				shot = el('button', { class: 'shot', title: name, 'aria-label': name, role: 'option', tabIndex: -1, 'data-i': String(i) });
-				shot.style.left = `${i * SLOT_WIDTH}px`;
+				shot = el('button', { class: 'shot', title: name, 'aria-label': name, role: 'option', tabIndex: -1 });
 				this.made.set(name, shot);
 				this.row.append(shot);
 				this.fill(name, shot);
 			}
+			shot.dataset.i = String(i);
+			shot.style.left = `${i * SLOT_WIDTH}px`;
 			shot.classList.toggle('on', i === this.at);
 			shot.setAttribute('aria-selected', String(i === this.at));
 		}
@@ -138,6 +153,7 @@ export class Strip {
 				return;
 			}
 			const wanted = name;
+			const { folder } = this;
 			this.busy++;
 			this.small.set(wanted, '');
 			void (async () => {
@@ -150,6 +166,13 @@ export class Strip {
 				.catch(() => '')
 				.then(url => {
 					this.busy--;
+					if (folder !== this.folder) {
+						if (url) {
+							URL.revokeObjectURL(url);
+						}
+						this.next();
+						return;
+					}
 					this.small.set(wanted, url);
 					for (const [otherName, otherUrl] of this.small) {
 						if (this.small.size <= MOST_KEPT) {

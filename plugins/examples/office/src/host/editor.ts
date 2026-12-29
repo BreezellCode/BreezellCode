@@ -190,10 +190,16 @@ class InEditor implements Around {
 class Provider implements vscode.CustomEditorProvider<OfficeDocument> {
 	private readonly edits = new vscode.EventEmitter<vscode.CustomDocumentEditEvent<OfficeDocument>>();
 	readonly onDidChangeCustomDocument = this.edits.event;
+	/** The next picture comes to the page of the last one: nothing goes dark in between. An older Breezell does not ask for this. */
+	readonly showCustomDocument?: (doc: OfficeDocument, panel: vscode.WebviewPanel) => void;
 	constructor(
 		private readonly all: Editors,
 		private readonly kind: Kind,
-	) {}
+	) {
+		if (kind === 'picture') {
+			this.showCustomDocument = (doc, panel) => this.connect(doc, panel).post({ m: 'again' });
+		}
+	}
 
 	async openCustomDocument(uri: vscode.Uri, open: vscode.CustomDocumentOpenContext): Promise<OfficeDocument> {
 		let doc: OfficeDocument | undefined;
@@ -284,19 +290,16 @@ class Provider implements vscode.CustomEditorProvider<OfficeDocument> {
 
 	/** Came back from a backup: the editor would take it for saved once the edits since then are undone, so it is told otherwise. */
 	private readonly unsaved = new WeakSet<OfficeDocument>();
-	async resolveCustomEditor(doc: OfficeDocument, panel: vscode.WebviewPanel): Promise<void> {
+	private readonly disconnects = new WeakMap<vscode.WebviewPanel, () => void>();
+	/** From here on the page of this panel is the one of this file. */
+	private connect(doc: OfficeDocument, panel: vscode.WebviewPanel): Shown {
+		this.disconnects.get(panel)?.();
 		const { all } = this;
-		const dist = vscode.Uri.joinPath(all.context.extensionUri, 'dist');
-		const view = panel.webview;
 		const page = new Shown(all.number(), doc, panel);
 		const around = new InEditor(all, this, doc, page);
 		const visibility = { visible: panel.visible };
 		all.pages.add(page);
 		doc.shown.add(visibility);
-		view.options = { enableScripts: true, localResourceRoots: [dist] };
-		const nonce = randomBytes(18).toString('base64');
-		const script = view.asWebviewUri(vscode.Uri.joinPath(dist, 'view', `${this.kind}.js`));
-		const isPdf = this.kind === 'pdf';
 		const tellChange = (change: Change) => {
 			if (panel.visible) {
 				page.post(changeFor(change, page));
@@ -317,12 +320,13 @@ class Provider implements vscode.CustomEditorProvider<OfficeDocument> {
 					all.front = undefined;
 				}
 			}),
-			view.onDidReceiveMessage((message: { id?: number; m: string; a?: unknown; q?: string }) => hear(page, message, around)),
+			panel.webview.onDidReceiveMessage((message: { id?: number; m: string; a?: unknown; q?: string }) => hear(page, message, around)),
 		];
 		if (this.unsaved.delete(doc)) {
 			this.edits.fire({ document: doc } as vscode.CustomDocumentEditEvent<OfficeDocument>);
 		}
-		panel.onDidDispose(() => {
+		this.disconnects.set(panel, () => {
+			this.disconnects.delete(panel);
 			listeners.forEach(listener => listener.dispose());
 			all.pages.delete(page);
 			page.gone();
@@ -335,6 +339,17 @@ class Provider implements vscode.CustomEditorProvider<OfficeDocument> {
 		if (panel.active) {
 			all.front = page;
 		}
+		return page;
+	}
+	async resolveCustomEditor(doc: OfficeDocument, panel: vscode.WebviewPanel): Promise<void> {
+		const view = panel.webview;
+		const dist = vscode.Uri.joinPath(this.all.context.extensionUri, 'dist');
+		view.options = { enableScripts: true, localResourceRoots: [dist] };
+		this.connect(doc, panel);
+		panel.onDidDispose(() => this.disconnects.get(panel)?.());
+		const nonce = randomBytes(18).toString('base64');
+		const script = view.asWebviewUri(vscode.Uri.joinPath(dist, 'view', `${this.kind}.js`));
+		const isPdf = this.kind === 'pdf';
 		const csp = `default-src 'none'; script-src 'nonce-${nonce}'${isPdf ? ` ${view.cspSource} 'wasm-unsafe-eval'` : ''}; style-src 'nonce-${nonce}' ${view.cspSource}; style-src-attr 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data: ${view.cspSource}; worker-src blob:; connect-src ${isPdf ? view.cspSource : "'none'"};`;
 		view.html = `<!DOCTYPE html><html lang="${vscode.env.language}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width"><title></title></head><body data-nonce="${nonce}"${isPdf ? ` data-pdf="${view.asWebviewUri(vscode.Uri.joinPath(dist, 'pdf'))}"` : ''}><script nonce="${nonce}" src="${script}"${isPdf ? ' type="module"' : ''}></script></body></html>`;
 	}

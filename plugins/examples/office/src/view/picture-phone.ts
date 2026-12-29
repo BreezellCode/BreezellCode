@@ -1,14 +1,14 @@
 import { fold, Matrix, untouched } from '../picture/edits';
 import type { Overview } from '../worker/picture';
 import { clamp } from './geometry';
-import { askItems, askTool, call, el, icon, icons, Item, menu, onBack, reportProblem, Start, style, t, tool } from './kit';
+import { askItems, askTool, call, el, icon, icons, Item, menu, onBack, reducedMotion, reportProblem, Start, style, t, tool } from './kit';
 import { isUnsaved, keepPressed, noteUnsaved, pressedFor } from './picture-between';
 import { CannotWrite, Place, Shown, Source } from './picture-draw';
 import { Fingers, Touchable } from './picture-fingers';
 import css from './picture-phone.css';
 import { Pull } from './picture-pull';
 import { resizePanel } from './picture-resize';
-import { CLOSEST, NO_ROOM, reducedMotion, remembered, Room, View } from './picture-view';
+import { CLOSEST, NO_ROOM, remembered, Room, View } from './picture-view';
 
 icons({
 	flipV: 'M2 8h12M4.500 6h7V2zM4.500 10h7v4z',

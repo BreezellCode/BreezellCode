@@ -5,6 +5,8 @@ import { onHold, onPhone, type Point } from './touch';
 
 declare function acquireVsCodeApi(): { postMessage(m: unknown): void; getState(): unknown; setState(s: unknown): void };
 export const hostApi = acquireVsCodeApi();
+/** The file that this page has: said with everything, because the host may have the next one already. */
+let ownUri: string | undefined;
 const pendingCalls = new Map<number, { ok(v: unknown): void; no(e: Failed): void }>();
 let next = 1;
 const nonce = document.body.dataset.nonce ?? '';
@@ -24,7 +26,7 @@ export function call<T>(method: string, argument?: unknown, question?: string): 
 	const id = next++;
 	const answer = new Promise<T>((resolve, reject) => {
 		pendingCalls.set(id, { ok: resolve as (value: unknown) => void, no: reject });
-		hostApi.postMessage({ id, m: method, a: argument, q: question });
+		hostApi.postMessage({ id, m: method, a: argument, q: question, of: ownUri });
 	});
 	if (method === 'run') {
 		sentEdits.add(answer);
@@ -34,7 +36,7 @@ export function call<T>(method: string, argument?: unknown, question?: string): 
 	return answer;
 }
 export const ask = <T>(question: string, argument?: unknown): Promise<T> => call<T>('ask', argument, question);
-export const tell = (method: string, argument?: unknown): void => hostApi.postMessage({ m: method, a: argument });
+export const tell = (method: string, argument?: unknown): void => hostApi.postMessage({ m: method, a: argument, of: ownUri });
 export const command = (...args: unknown[]): void => tell('command', args);
 export interface Changed {
 	m: 'changed';
@@ -67,6 +69,9 @@ window.addEventListener('message', event => {
 		}
 	} else if (message.m === 'changed') {
 		changeListener(message as Changed);
+	} else if (message.m === 'again') {
+		/* the editor has the next file for this page; a window of its own says it in `alone/page.ts` */
+		dispatchEvent(new Event('office-again', { cancelable: true }));
 	} else if (message.m === 'refer') {
 		askInChat();
 	} else if (message.m === 'print') {
@@ -174,6 +179,7 @@ export interface Start<T> {
 	mac: boolean;
 	key: string;
 	uri: string;
+	/** Which state of the file on disk it is. */ mark: string;
 }
 let words: Record<string, string> = {};
 let alone = false;
@@ -187,6 +193,7 @@ export function style(text: string): void {
 	styleElement.textContent = (window as { officeCss?: (css: string) => string }).officeCss?.(text) ?? text;
 	document.head.append(styleElement);
 }
+export const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 type Child = Node | string | undefined | false;
 /** Where the keyboard goes in this page. Only when the person is in the page, or once they come to it: a file that the agent opens must not take what is being typed elsewhere. */
 export function focusOnEntry(focusTarget: () => void): void {
@@ -264,6 +271,7 @@ export async function start<T>(kind: string, build: (s: Start<T>) => void | Prom
 	}, 400);
 	try {
 		const startInfo = await call<Start<T>>('start');
+		ownUri = startInfo.uri;
 		words = startInfo.words;
 		mac = startInfo.mac;
 		alone = startInfo.alone;

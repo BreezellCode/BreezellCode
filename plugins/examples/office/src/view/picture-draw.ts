@@ -1,12 +1,13 @@
 import {
 	colorTransform,
-	isCover,
 	inverse,
+	isCover,
 	isPlain,
 	Light,
 	Mark,
 	Matrix,
 	multiply,
+	Op,
 	Placed,
 	scaleOf,
 	State,
@@ -561,6 +562,9 @@ function drawMark(
 export interface Shown {
 	name: string;
 	bytes: number;
+	/** The state of the file on disk that was read. */
+	mark: string;
+	/** The edits it was left with, where its file stays open. */ edits?: Op[];
 	facts: Facts;
 	source?: Source;
 	/** Why there is nothing to see. */

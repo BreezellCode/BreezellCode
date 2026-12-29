@@ -22,6 +22,8 @@ import {
 	print,
 	PrintJob,
 	divider,
+	reducedMotion,
+	sentEditsDone,
 	Start,
 	style,
 	t,
@@ -42,7 +44,13 @@ export const CLOSEST = 40;
 const FOLLOW = 160;
 const REST = 450;
 const SLIDE = 4000;
-export const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+/** Another picture of the folder. */
+interface Peeked {
+	bytes: Uint8Array;
+	mark: string;
+}
+/** The folder that a file is in. */
+const folderOf = (uri: string): string => uri.slice(0, uri.lastIndexOf('/'));
 export const remembered = {
 	get(key: string): string | null {
 		try {
@@ -136,7 +144,7 @@ export class View implements Desk, Page {
 
 	constructor() {
 		this.film = new Strip(
-			name => call('peek', name),
+			async name => (await call<Peeked>('peek', name)).bytes,
 			index => void this.go(index),
 		);
 		this.film.box.hidden = true;
@@ -213,9 +221,23 @@ export class View implements Desk, Page {
 	/** The host has a file for this page: the first one, or the next one in the same place. */
 	begin(file: Start<Overview>, bytes?: Promise<Uint8Array>): void {
 		this.build();
+		if (this.file && this.file.uri !== file.uri) {
+			/* what is still pending was for the last file; leaving the page has sent it (`blur`) */
+			clearTimeout(this.pending?.at);
+			this.pending = undefined;
+		}
 		this.flush();
-		const releaseOld = this.written ? this.forget(this.file.name) : undefined;
+		const isElsewhere = !!this.file && folderOf(this.file.uri) !== folderOf(file.uri);
+		const old = (isElsewhere ? [...this.ahead.keys()] : this.written ? [this.file.name] : []).map(name => this.forget(name));
+		const releaseOld = () => old.forEach(release => release());
+		if (isElsewhere) {
+			/* the same name is another picture there */
+			this.names = [];
+			this.target = -1;
+			this.film.clear();
+		}
 		this.written = false;
+		this.keepEdits();
 		this.file = file;
 		this.overview = file.overview;
 		this.newer = file.newer;
@@ -225,7 +247,9 @@ export class View implements Desk, Page {
 		this.undone = 0;
 		const isAhead =
 			this.shown && this.shown.name !== file.name && this.names[this.target] === this.shown.name && this.follow !== undefined;
-		this.edits = isAhead ? [] : file.overview.edits;
+		if (!isAhead) {
+			this.edits = file.overview.edits;
+		}
 		this.editsOfFile = file.overview.edits;
 		if (!isAhead) {
 			this.page = 0;
@@ -241,20 +265,25 @@ export class View implements Desk, Page {
 			this.warn();
 		}
 		if (!isAhead) {
-			const unchanged = !releaseOld && this.shown?.name === file.name && this.shown.bytes === file.overview.bytes && this.shown;
+			const unchanged = !isElsewhere && !old.length && this.shown?.name === file.name && this.isStill(this.shown, file) && this.shown;
 			if (unchanged) {
 				unchanged.facts = { ...file.overview.facts, clear: unchanged.facts.clear };
 				this.settle();
 				this.half();
 				this.tell();
 				this.draw();
+				void this.refresh();
 			} else {
 				this.loading = this.first(bytes).then(releaseOld);
 			}
 		} else {
-			releaseOld?.();
+			releaseOld();
 		}
 		this.arrived.splice(0).forEach(arrive => arrive());
+	}
+	/** Whether the file is as it was when this was read of it. */
+	private isStill(shown: Shown, file: Start<Overview>): boolean {
+		return !!file.mark && shown.mark === file.mark;
 	}
 	/** What was read of a file is no longer what is in it; the answer lets go of it, once something else is on the screen. */
 	private forget(name: string): () => void {
@@ -272,8 +301,11 @@ export class View implements Desk, Page {
 		const { file: file, overview: overview } = this;
 		const reading = this.ahead.get(file.name);
 		let shown = reading && overview.facts.type !== 'tif' ? await reading : undefined;
-		if (shown?.bytes !== overview.bytes) {
-			shown = await this.open(file.name, overview.facts, overview.bytes, bytes ?? ask<Uint8Array>('bytes', { page: this.page }));
+		if (!shown || !this.isStill(shown, file)) {
+			if (shown) {
+				this.film.forget(file.name);
+			}
+			shown = await this.open(file.name, overview.facts, overview.bytes, file.mark, bytes ?? ask<Uint8Array>('bytes', { page: this.page }));
 		}
 		if (this.file !== file) {
 			if (shown !== (await reading)) {
@@ -305,7 +337,7 @@ export class View implements Desk, Page {
 			);
 		}
 	}
-	private async open(name: string, facts: Facts | undefined, size: number, bytes: Promise<Uint8Array>): Promise<Shown> {
+	private async open(name: string, facts: Facts | undefined, size: number, mark: string, bytes: Promise<Uint8Array>): Promise<Shown> {
 		let content: Uint8Array | undefined;
 		try {
 			content = await bytes;
@@ -313,12 +345,13 @@ export class View implements Desk, Page {
 			return {
 				name,
 				bytes: size,
+				mark,
 				facts: facts ?? { w: 0, h: 0, turned: 1 },
 				why: error instanceof Error ? error.message : String(error),
 			};
 		}
 		const found = facts?.type === 'tif' ? { ...facts, clear: factsOf(content).clear } : (facts ?? factsOf(content));
-		const shown: Shown = { name, bytes: size || content.length, facts: found };
+		const shown: Shown = { name, bytes: size || content.length, mark, facts: found };
 		if (found.unshownReason) {
 			return { ...shown, why: t(`picture.not.${found.unshownReason}`) };
 		}
@@ -868,12 +901,7 @@ export class View implements Desk, Page {
 		this.stage.classList.toggle('far', this.aim.scale > this.smallest * 1.001);
 		const index = this.names.indexOf(shown.name);
 		this.count.textContent = this.names.length > 1 && index >= 0 ? `${index + 1} / ${this.names.length}` : '';
-		this.name.textContent =
-			shown.name === this.file.name && this.made && shown.source
-				? `${this.made.w} × ${this.made.h}`
-				: shown.source
-					? `${shown.source.w} × ${shown.source.h}`
-					: '';
+		this.name.textContent = shown.source && this.made ? `${this.made.w} × ${this.made.h}` : '';
 		this.name.title = shown.name;
 		document.title = shown.name;
 		const pageCount = shown.name === this.file.name ? this.overview.pages : 1;
@@ -905,6 +933,7 @@ export class View implements Desk, Page {
 			file.name,
 			{ ...this.overview.facts, ...(await ask<{ w: number; h: number }>('size', { page })) },
 			this.overview.bytes,
+			file.mark,
 			ask<Uint8Array>('bytes', { page }),
 		);
 		if (this.file !== file || this.page !== page) {
@@ -937,8 +966,12 @@ export class View implements Desk, Page {
 		this.flush();
 		this.leave();
 		if (this.edits.length && !this.clean && !this.isShowInEditor) {
-			/* the host asks what becomes of them */
-			call('go', this.names[wanted]).catch(error => this.stayed(error));
+			/* the host asks what becomes of them, or keeps them in their tab: it has to know of the last one first */
+			const name = this.names[wanted];
+			void (async () => {
+				await sentEditsDone();
+				await call('go', name);
+			})().catch(error => this.stayed(error));
 			return;
 		}
 		this.target = wanted;
@@ -957,10 +990,8 @@ export class View implements Desk, Page {
 				if (shown.facts.type === 'tif' && !shown.source) {
 					continue;
 				}
-				if (this.shown?.name === this.file.name) {
-					this.editsOfFile = this.edits;
-				}
-				this.edits = name === this.file.name ? this.editsOfFile : [];
+				this.keepEdits();
+				this.edits = name === this.file.name ? this.editsOfFile : (shown.edits ?? []);
 				this.page = 0;
 				this.show(shown);
 			}
@@ -969,6 +1000,14 @@ export class View implements Desk, Page {
 		}
 		this.followOn();
 		this.ready();
+	}
+	/** For when it is on the screen again, before the host has said anything. */
+	private keepEdits(): void {
+		if (this.shown && this.shown.name === this.file?.name) {
+			this.editsOfFile = this.edits;
+			/* a window of its own has asked what becomes of them */
+			this.shown.edits = this.file.alone ? undefined : this.edits;
+		}
 	}
 	/** The way to another picture did not work. */
 	protected stayed(error: unknown): void {
@@ -985,11 +1024,26 @@ export class View implements Desk, Page {
 		if (!reading) {
 			reading =
 				name === this.file.name
-					? this.open(name, this.overview.facts, this.overview.bytes, ask<Uint8Array>('bytes'))
-					: this.open(name, undefined, 0, call<Uint8Array>('peek', name));
+					? this.open(name, this.overview.facts, this.overview.bytes, this.file.mark, ask<Uint8Array>('bytes'))
+					: this.peek(name);
 			this.ahead.set(name, reading);
 		}
 		return reading;
+	}
+	private async peek(name: string): Promise<Shown> {
+		const peeked = call<Peeked>('peek', name);
+		const shown = await this.open(
+			name,
+			undefined,
+			0,
+			'',
+			peeked.then(({ bytes }) => bytes),
+		);
+		shown.mark = await peeked.then(
+			({ mark }) => mark,
+			() => '',
+		);
+		return shown;
 	}
 	/** Has the host open what is shown. */
 	protected trail(after: number): void {
@@ -1387,6 +1441,7 @@ export class View implements Desk, Page {
 			this.draw();
 		});
 		addEventListener('pagehide', () => this.flush());
+		addEventListener('blur', () => this.flush());
 		document.addEventListener('fullscreenchange', () => {
 			if (!document.fullscreenElement && this.full) {
 				this.cover(false);

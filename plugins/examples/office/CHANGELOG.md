@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2
+
+- Pictures: going to another picture of the folder no longer makes the page flash. The picture changes in place, and the row of small pictures stays and glides to the chosen one. In a tab of the editor this needs a Breezell newer than 1.4.777; a window of its own has it with any version.
+- Pictures: an edit made right before going to another picture is always kept.
+- Pictures: a picture that was changed by another program while you looked at its neighbour is shown as it is now.
+
 ## 1.1.1
 
 - Presentations: the slide stays still while something on it is moved, resized or turned, and what is moved follows the mouse steadily. It no longer jumps between guides that lie close together.

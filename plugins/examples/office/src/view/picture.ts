@@ -27,7 +27,7 @@ onMake('picture', async ending => {
 onPrint(() => view?.print());
 onAsk(() => view?.asked());
 onSettle(() => view?.flush());
-/** In a window of its own the next picture comes to the same page: nothing goes dark in between. */
+/** The next picture comes to the same page: nothing goes dark in between. */
 addEventListener('office-again', event => {
 	event.preventDefault();
 	void begin();

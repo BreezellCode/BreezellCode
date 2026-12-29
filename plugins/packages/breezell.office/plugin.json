@@ -70,6 +70,21 @@
 	},
 	"versions": [
 		{
+			"version": "1.1.2",
+			"path": "packages/breezell.office/1.1.2/breezell.office-1.1.2.vsix",
+			"sha256": "3c0f9429ac74bb50be0d3c0d02619c1fc0ce6ad6b19936990db1524cd569b160",
+			"size": 6535276,
+			"apiVersion": 1,
+			"permissions": [
+				"ui.contribute",
+				"agent.tools"
+			],
+			"breezellVersions": [
+				">=1.4.775"
+			],
+			"publishedAt": "2026-12-29T11:15:43.693Z"
+		},
+		{
 			"version": "1.1.1",
 			"path": "packages/breezell.office/1.1.1/breezell.office-1.1.1.vsix",
 			"sha256": "128bce4b3d0e628f582278b8e93af20d2b9064896b8c2ffa30bf57fbae17f4d1",

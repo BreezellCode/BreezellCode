@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { extensionOf, ENDINGS, kindOf, newerName } from '../core/kinds';
 import { Problem } from '../core/problem';
 import type { Picked } from './chat';
-import type { Change, Edit, OfficeDocument } from './document';
+import { type Change, type Edit, markOf, type OfficeDocument } from './document';
 import { say, wordsFor } from './words';
 import { Memory } from './memory';
 
@@ -109,6 +109,11 @@ export const problemText = (error: unknown): string =>
 			: String(error);
 /** A file's bytes as a page can get them: a Node buffer would arrive there as a list of numbers. */
 const bytesOf = async (uri: vscode.Uri): Promise<Uint8Array> => new Uint8Array(await vscode.workspace.fs.readFile(uri));
+/** Another file as it is now, and which state of it that is. */
+const peek = async (uri: vscode.Uri): Promise<{ bytes: Uint8Array; mark: string }> => {
+	const mark = markOf(await vscode.workspace.fs.stat(uri));
+	return { bytes: await bytesOf(uri), mark };
+};
 const fileName = (uri: vscode.Uri): string => path.posix.basename(uri.path);
 const beside = (uri: vscode.Uri, name: string): vscode.Uri => vscode.Uri.joinPath(uri, '..', path.posix.basename(name.replace(/\\/g, '/')));
 
@@ -129,6 +134,7 @@ async function startOf(doc: OfficeDocument, around: Around): Promise<unknown> {
 		mac: process.platform === 'darwin',
 		key: around.key,
 		uri: doc.uri.toString(),
+		mark: doc.mark,
 		alone: around.alone,
 		phone: !!around.phone,
 		person: around.person,
@@ -254,7 +260,7 @@ export async function answer(page: Page, message: { m: string; a?: unknown; q?: 
 		case 'folder':
 			return filesBeside(doc);
 		case 'peek':
-			return bytesOf(beside(doc.uri, String(message.a)));
+			return peek(beside(doc.uri, String(message.a)));
 		case 'go':
 			return around.go(beside(doc.uri, String(message.a))).then(() => undefined);
 		case 'trash':
@@ -267,10 +273,17 @@ export async function answer(page: Page, message: { m: string; a?: unknown; q?: 
 	}
 	return undefined;
 }
+/** What a page does with its own file: never with the next one, which may be here already while the page still shows the last. */
+const FOR_ITS_FILE = new Set(['run', 'trash', 'password', 'command', 'refer', 'reveal']);
 /** One message of a page, answered to it. */
-export async function hear(page: Page, message: { id?: number; m: string; a?: unknown; q?: string }, around: Around): Promise<void> {
+export async function hear(
+	page: Page,
+	message: { id?: number; m: string; a?: unknown; q?: string; of?: string },
+	around: Around,
+): Promise<void> {
 	try {
-		const result = await answer(page, message, around);
+		const isForLastFile = !!message.of && message.of !== page.doc.uri.toString() && FOR_ITS_FILE.has(message.m);
+		const result = isForLastFile ? undefined : await answer(page, message, around);
 		if (message.id !== undefined) {
 			page.post({ id: message.id, v: result });
 		}
