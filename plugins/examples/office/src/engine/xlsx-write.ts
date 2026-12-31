@@ -28,7 +28,7 @@ export class XlsxFile {
 			sheets: source ? book.sheets.map(sheet => ({ s: sheet, name: sheet.name, meta: sheet.meta, state: sheet.state })) : [],
 			names: source ? book.names : [],
 			tables: source ? book.tables : [],
-			strings: source ? book.strings.length : 0,
+			strings: book.textsInFile,
 		};
 		if (source) {
 			for (const sheet of book.sheets) {

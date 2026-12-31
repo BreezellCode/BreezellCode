@@ -1,6 +1,6 @@
 import type { Book } from './book';
 import { Area, areaOf, covers, meets, refTo, Template } from './formula';
-import { KIND, MEMBER, T_STR } from './grid';
+import { KIND, MEMBER, richValueOf, T_STR } from './grid';
 import type { SheetOp } from './ops';
 import type { Sheet } from './sheet';
 import { isDateFormat } from './styles';
@@ -12,14 +12,17 @@ export interface Taken {
 	value: One;
 	template: Template | undefined;
 	style: number;
-	text?: number;
+	/** The number of its text, or of the mark that makes it more than an error. */ text?: number;
 	/** Its formula may fill more cells. */ spill?: boolean;
 }
 export function take(book: Book, sheet: Sheet, r: number, c: number): Taken {
 	const found = book.block(sheet, r, c);
 	const formulaId = found?.[0].formulas?.[found[1]] ?? 0;
 	return {
-		text: found && (found[0].kinds[found[1]] & KIND) === T_STR ? found[0].values[found[1]] : undefined,
+		text:
+			found && ((found[0].kinds[found[1]] & KIND) === T_STR || richValueOf(found[0], found[1]) !== undefined)
+				? found[0].values[found[1]]
+				: undefined,
 		value: found ? book.decode(found[0], found[1]) : null,
 		template: formulaId && formulaId !== MEMBER ? book.templateOf(formulaId) : undefined,
 		...(formulaId < 0 && formulaId !== MEMBER ? { spill: true } : {}),
@@ -30,11 +33,13 @@ export function give(book: Book, sheet: Sheet, r: number, c: number, taken: Take
 	if (what === 'formats') {
 		const [block, i] = book.writableCell(sheet, r, c);
 		block.styles[i] = taken.style;
+		if (book.runsAt(sheet, r, c)) {
+			book.putRuns(sheet, r, c, undefined);
+		}
 		book.growUsed(sheet, r, c);
 		return;
 	}
 	book.checkWritable(sheet, r, c);
-
 	book.putCell(
 		sheet,
 		r,
@@ -42,7 +47,8 @@ export function give(book: Book, sheet: Sheet, r: number, c: number, taken: Take
 		taken.value,
 		what === 'values' ? undefined : taken.template,
 		what === 'values' || what === 'formulas' ? undefined : taken.style,
-		taken.text,
+		/* only the value: a text without the looks inside it */
+		what && taken.text !== undefined && book.rich.has(taken.text) ? undefined : taken.text,
 		taken.spill,
 	);
 	if (taken.template && what !== 'values') {
@@ -247,8 +253,10 @@ export function fill(book: Book, sheet: Sheet, from: Area, to: Area, isCopy: boo
 		for (let k = 0; k < total - length; k++) {
 			const i = isBackward ? -1 - k : length + k;
 			const cell = source[((i % length) + length) % length];
+			const value = seriesValue ? seriesValue(i) : cell.value;
 			give(book, sheet, ...cellAt(line, i), {
-				value: seriesValue ? seriesValue(i) : cell.value,
+				value,
+				text: value === cell.value ? cell.text : book.retypedText(cell.text, value),
 				template: cell.template,
 				style: cell.style,
 				spill: cell.spill,

@@ -15,7 +15,7 @@ import { escapeText } from '../core/zip';
 import type { Book } from './book';
 import type { Sheet } from './sheet';
 import { Area, areaName, cellName, parseArea } from './formula';
-import { isTrue } from './ooxml';
+import { colorXml, isTrue } from './ooxml';
 import { forFile } from './spelling';
 import { colorOf, Look } from './styles';
 import { compare, Err, general, One, toBool, toNum } from './values';
@@ -310,12 +310,11 @@ function ruleXml(rule: Rule, prefix: string, lookId: (l: Partial<Look>) => numbe
 			}),
 		)
 		.join('');
-	const colorXml = (c: string) => `<${prefix}color rgb="FF${c.slice(1).toUpperCase()}"/>`;
 	const inner =
 		rule.type === 'colorScale'
-			? `<${prefix}colorScale>${points}${rule.scale!.map(v => colorXml(v.color ?? '#FFFFFF')).join('')}</${prefix}colorScale>`
+			? `<${prefix}colorScale>${points}${rule.scale!.map(v => colorXml(prefix, v.color ?? '#FFFFFF')).join('')}</${prefix}colorScale>`
 			: rule.type === 'dataBar'
-				? `<${prefix}dataBar>${points}${colorXml(rule.bar ?? '#638EC6')}</${prefix}dataBar>`
+				? `<${prefix}dataBar>${points}${colorXml(prefix, rule.bar ?? '#638EC6')}</${prefix}dataBar>`
 				: rule.type === 'iconSet'
 					? `${withAttrs(`<${prefix}iconSet>`, { iconSet: rule.icons!.set, reverse: rule.icons!.back ? 1 : undefined, showValue: rule.icons!.bare ? 0 : undefined })}${points}</${prefix}iconSet>`
 					: rule.formulas.map(f => `<${prefix}formula>${escapeText(forFile(f))}</${prefix}formula>`).join('');

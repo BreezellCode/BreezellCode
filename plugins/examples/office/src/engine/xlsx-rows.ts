@@ -19,7 +19,8 @@ export interface RawCell {
 	textClose: number;
 }
 export interface RowsReader {
-	/** Gives false to pass over the row's cells. */ row(r: number, start: number, open: number): boolean | void;
+	/** Gives false to pass over the row's cells. `isNumbered`: it says itself which row it is. */
+	row(r: number, start: number, open: number, isNumbered: boolean): boolean | void;
 	/** The same object for every cell: who keeps it makes a copy. */ cell(rawCell: RawCell): void;
 	end?(end: number): void;
 }
@@ -122,7 +123,7 @@ class RowScanner {
 			if (r < 0 || r >= MAX_ROWS) {
 				damaged();
 			}
-			const wantsCells = reader.row(r, start, open) !== false;
+			const wantsCells = reader.row(r, start, open, !!number) !== false;
 			at = this.isEmpty(open) ? open : wantsCells ? this.scanCells(open) : this.tagEnd(this.find(this.rowClose, open));
 			reader.end?.(at);
 		}

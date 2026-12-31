@@ -1,4 +1,5 @@
 import { BUILTIN_FORMATS } from './format';
+import { colorXml } from './ooxml';
 import type { Look, LookPatch } from './styles';
 import { attribute, childNamed, childrenNamed, localName, numberAttribute, rawOf, tagOf, withAttrs, Xml } from '../core/xml';
 import { Problem } from '../core/problem';
@@ -22,6 +23,54 @@ const FONT_ORDER = [
 	'charset',
 	'scheme',
 ];
+/** The parts of a look that are its font. */
+export const FONT_PARTS = ['font', 'size', 'bold', 'italic', 'underline', 'strike', 'color'] as const;
+/** The elements of a font (`name`) or of letters inside a cell (`rFont`) after a patch, in the order Office has them. */
+export function fontChildren(
+	prefix: string,
+	look: Look,
+	patch: LookPatch,
+	old: Xml | undefined,
+	nameTag: 'name' | 'rFont' = 'name',
+): string {
+	const parts = new Map((old?.children ?? []).map(element => [localName(element), rawOf(element)]));
+	const setPart = (name: string, xml: string | undefined) => {
+		if (xml) {
+			parts.set(name, xml);
+		} else {
+			parts.delete(name);
+		}
+	};
+	if ('bold' in patch) {
+		setPart('b', look.bold ? `<${prefix}b/>` : undefined);
+	}
+	if ('italic' in patch) {
+		setPart('i', look.italic ? `<${prefix}i/>` : undefined);
+	}
+	if ('strike' in patch) {
+		setPart('strike', look.strike ? `<${prefix}strike/>` : undefined);
+	}
+	if ('underline' in patch) {
+		setPart('u', look.underline ? `<${prefix}u/>` : undefined);
+	}
+	if ('size' in patch) {
+		setPart('sz', `<${prefix}sz val="${look.size}"/>`);
+	}
+	if ('color' in patch) {
+		setPart('color', look.color ? colorXml(prefix, look.color) : undefined);
+	}
+	if ('font' in patch) {
+		setPart(nameTag, `<${prefix}${nameTag} val="${escapeAttr(look.font)}"/>`);
+		parts.delete('scheme');
+		parts.delete('family');
+		parts.delete('charset');
+	}
+	const place = (name: string) => FONT_ORDER.indexOf(name === 'rFont' ? 'name' : name);
+	return [...parts]
+		.sort((a, b) => place(a[0]) - place(b[0]))
+		.map(([, xml]) => xml)
+		.join('');
+}
 const LISTS = ['numFmts', 'fonts', 'fills', 'borders', 'cellXfs', 'dxfs'] as const;
 type List = (typeof LISTS)[number];
 type Attributes = Record<string, string | number>;
@@ -57,7 +106,7 @@ export class StylesWriter {
 			attributes.numFmtId = this.formatId(look.fmt);
 			attributes.applyNumberFormat = 1;
 		}
-		if (changes('font', 'size', 'bold', 'italic', 'underline', 'strike', 'color')) {
+		if (changes(...FONT_PARTS)) {
 			attributes.fontId = this.fontId(look, patch, this.fonts[numberAttribute(baseXf, 'fontId') ?? 0]);
 			attributes.applyFont = 1;
 		}
@@ -101,46 +150,13 @@ export class StylesWriter {
 	}
 	private fontId(look: Look, patch: LookPatch, oldFont: Xml | undefined): number {
 		const { prefix } = this;
-		const parts = new Map((oldFont?.children ?? []).map(element => [localName(element), rawOf(element)]));
-		const setPart = (name: string, xml: string | undefined) => {
-			if (xml) {
-				parts.set(name, xml);
-			} else {
-				parts.delete(name);
-			}
-		};
-		if ('bold' in patch) {
-			setPart('b', look.bold ? `<${prefix}b/>` : undefined);
-		}
-		if ('italic' in patch) {
-			setPart('i', look.italic ? `<${prefix}i/>` : undefined);
-		}
-		if ('strike' in patch) {
-			setPart('strike', look.strike ? `<${prefix}strike/>` : undefined);
-		}
-		if ('underline' in patch) {
-			setPart('u', look.underline ? `<${prefix}u/>` : undefined);
-		}
-		if ('size' in patch) {
-			setPart('sz', `<${prefix}sz val="${look.size}"/>`);
-		}
-		if ('color' in patch) {
-			setPart('color', look.color ? this.colorXml(look.color) : undefined);
-		}
-		if ('font' in patch) {
-			setPart('name', `<${prefix}name val="${escapeAttr(look.font)}"/>`);
-			parts.delete('scheme');
-			parts.delete('family');
-			parts.delete('charset');
-		}
-		const inOrder = [...parts].sort((a, b) => FONT_ORDER.indexOf(a[0]) - FONT_ORDER.indexOf(b[0]));
-		return this.indexIn('fonts', `<${prefix}font>${inOrder.map(([, xml]) => xml).join('')}</${prefix}font>`);
+		return this.indexIn('fonts', `<${prefix}font>${fontChildren(prefix, look, patch, oldFont)}</${prefix}font>`);
 	}
 	private fillId(color: string): number {
 		const { prefix } = this;
 		return this.indexIn(
 			'fills',
-			`<${prefix}fill><${prefix}patternFill patternType="solid">${this.colorXml(color, 'fgColor')}<${prefix}bgColor indexed="64"/></${prefix}patternFill></${prefix}fill>`,
+			`<${prefix}fill><${prefix}patternFill patternType="solid">${colorXml(prefix, color, 'fgColor')}<${prefix}bgColor indexed="64"/></${prefix}patternFill></${prefix}fill>`,
 		);
 	}
 	private borderId(look: Look, patch: LookPatch, oldBorder: Xml | undefined): number {
@@ -153,7 +169,7 @@ export class StylesWriter {
 				return rawOf(oldSide);
 			}
 			return edge
-				? `<${prefix}${side} style="${edge.style}">${edge.color ? this.colorXml(edge.color) : `<${prefix}color auto="1"/>`}</${prefix}${side}>`
+				? `<${prefix}${side} style="${edge.style}">${edge.color ? colorXml(prefix, edge.color) : `<${prefix}color auto="1"/>`}</${prefix}${side}>`
 				: `<${prefix}${side}/>`;
 		});
 		const others = oldBorder?.children.filter(element => !(SIDES as readonly string[]).includes(localName(element))) ?? [];
@@ -178,17 +194,17 @@ export class StylesWriter {
 			look.italic !== undefined ? `<${prefix}i${look.italic ? '' : ' val="0"'}/>` : '',
 			look.strike ? `<${prefix}strike/>` : '',
 			look.underline ? `<${prefix}u/>` : '',
-			look.color ? this.colorXml(look.color) : '',
+			look.color ? colorXml(prefix, look.color) : '',
 		].join('');
 		const sidesXml = SIDES.map(side => {
 			const edge = look[side];
-			return edge ? `<${prefix}${side} style="${edge.style}">${this.colorXml(edge.color ?? '#000000')}</${prefix}${side}>` : '';
+			return edge ? `<${prefix}${side} style="${edge.style}">${colorXml(prefix, edge.color ?? '#000000')}</${prefix}${side}>` : '';
 		}).join('');
 		const parts = [
 			fontXml && `<${prefix}font>${fontXml}</${prefix}font>`,
 			look.fmt ? this.formatXml(++this.lastFormatId, look.fmt) : '',
 			look.fill
-				? `<${prefix}fill><${prefix}patternFill>${this.colorXml(look.fill, 'bgColor')}</${prefix}patternFill></${prefix}fill>`
+				? `<${prefix}fill><${prefix}patternFill>${colorXml(prefix, look.fill, 'bgColor')}</${prefix}patternFill></${prefix}fill>`
 				: '',
 			sidesXml && `<${prefix}border>${sidesXml}</${prefix}border>`,
 		];
@@ -198,9 +214,6 @@ export class StylesWriter {
 	// --- pieces ---
 	private formatXml(id: number, format: string): string {
 		return `<${this.prefix}numFmt numFmtId="${id}" formatCode="${escapeAttr(format)}"/>`;
-	}
-	private colorXml(color: string, name = 'color'): string {
-		return `<${this.prefix}${name} rgb="FF${color.slice(1).toUpperCase()}"/>`;
 	}
 	/** The number of a piece in its list, added when it is not among those that were. */
 	private indexIn(list: List, xml: string): number {

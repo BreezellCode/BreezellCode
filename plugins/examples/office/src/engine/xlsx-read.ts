@@ -10,6 +10,8 @@ import { readFilter } from './sift';
 import { colorOf, Styles, themeColors } from './styles';
 import type { Thing } from './things';
 import { detached } from './values';
+import { runsOf } from './rich';
+import { readCellPictures } from './xlsx-cell-pictures';
 import { CellsReader } from './xlsx-cells';
 import { readThings } from './xlsx-drawing';
 import { readNotes, readTalks } from './xlsx-notes';
@@ -40,7 +42,9 @@ export function readBook(pkg: Package): Book {
 	book.styles = new Styles(styles && pkg.text(styles), themeColors(theme && pkg.text(theme)));
 	if (strings) {
 		readStrings(book, pkg.text(strings));
+		book.textsInFile = book.strings.length;
 	}
+	book.cellPictures = readCellPictures(pkg, relations);
 	book.y1904 = isTrue(childNamed(root, 'workbookPr'), 'date1904');
 	for (const element of childrenNamed(childNamed(root, 'sheets'), 'sheet')) {
 		const relation = relations.get(attribute(element, 'id') ?? '');
@@ -95,10 +99,8 @@ function readStrings(book: Book, xml: string): void {
 			book.strings.push(unescapeControls(unescapeXml(plain[1] ?? '')));
 			continue;
 		}
-		if (/<(?:[\w.-]+:)?r[\s>]/.test(inner)) {
-			book.rich.add(book.strings.length);
-		}
-		book.strings.push(itemText(parseXml(xml.slice(match.index, itemTag.lastIndex)).children[0]));
+		const item = parseXml(xml.slice(match.index, itemTag.lastIndex)).children[0];
+		book.addText(itemText(item), runsOf(item));
 	}
 }
 /** Who wrote the conversations. */

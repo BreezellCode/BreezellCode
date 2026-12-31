@@ -278,10 +278,20 @@ export class AgentTools implements vscode.Disposable {
 			const page = [...this.editors.pages].find(shown => shown.doc === doc);
 			await Promise.race([page?.make('settle'), new Promise(done => setTimeout(done, PAGE_NUMBERS_MS))]).catch(() => {});
 		}
+		const losesLooks = kind === 'sheet' && !doc.valuesAreEnough && (await doc.call<boolean>('losesLooks'));
 		try {
-			return (await vscode.workspace.save(doc.uri)) || !doc.dirty ? 'Saved.' : 'It is shown in the editor but could not be saved.';
+			/* the agent is told instead of the user being asked */
+			doc.valuesAreEnough ||= losesLooks;
+			const isSaved = (await vscode.workspace.save(doc.uri)) || !doc.dirty;
+			return isSaved
+				? `Saved.${losesLooks ? ' This is a text file: only the values are in it, without formats, merged cells and charts. To keep those, make an .xlsx file.' : ''}`
+				: 'It is shown in the editor but could not be saved.';
 		} catch (error) {
 			return `It is shown in the editor but could not be saved: ${english(error)}.`;
+		} finally {
+			if (losesLooks) {
+				doc.valuesAreEnough = false;
+			}
 		}
 	}
 

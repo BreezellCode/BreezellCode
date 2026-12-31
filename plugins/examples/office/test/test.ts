@@ -146,6 +146,94 @@ test('places follow when rows, columns and sheets change', () => {
 	assert.throws(() => b.run({ t: 'insert', s, axis: 'r', at: 7, n: 1 }), /partOfArray/);
 });
 
+/** The workbook with other cells on its first sheet, and its text. */
+const withCells = (rows: string, more: Record<string, string> = {}): XlsxFile => {
+	const p = new Package(workbook());
+	p.set('xl/worksheets/sheet1.xml', `<worksheet xmlns="${S}"><sheetData>${rows}</sheetData></worksheet>`);
+	for (const [name, xml] of Object.entries(more)) {
+		p.set(name, xml);
+	}
+	return XlsxFile.open(p.build());
+};
+const cellXml = (x: XlsxFile, a: string) =>
+	new RegExp(`<c r="${a}"(?:[^>]*/>|.*?</c>)`).exec(new Package(x.save()).text('xl/worksheets/sheet1.xml'))?.[0];
+
+test('looks inside a text stay through every edit, and a new text never names one the file does not have', () => {
+	const own = '<c r="A2" t="inlineStr"><is><r><t>own </t></r><r><rPr><i/></rPr><t>look 1</t></r></is></c>';
+	const x = withCells(`<row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2">${own}</row>`);
+	const b = x.book;
+	const s = b.sheets[0].id;
+	const a = (t: string) => parseArea(t)!;
+	const rich = (...runs: [string, string?][]) =>
+		`t="inlineStr"><is>${runs.map(([text, look]) => `<r>${look ? `<rPr>${look}</rPr>` : ''}<t xml:space="preserve">${text}</t></r>`).join('')}</is></c>`;
+	b.run(set(b, { A1: 'two new looks' }));
+	assert.equal(cellXml(x, 'A1'), `<c r="A1" ${rich(['two new '], ['looks', '<b/>'])}`);
+	b.run({ t: 'replace', s, find: 'look', put: 'face' });
+	assert.equal(cellXml(x, 'A1'), `<c r="A1" ${rich(['two new '], ['faces', '<b/>'])}`);
+	b.run({ t: 'fill', s, from: a('A2'), to: a('A2:A3') });
+	assert.equal(cellXml(x, 'A3'), `<c r="A3" ${rich(['own '], ['face 2', '<i/>'])}`);
+	b.run({ t: 'copy', from: s, area: a('A1'), s, r: 4, c: 0 });
+	b.run({ t: 'look', s, areas: [a('A5')], patch: { italic: true, color: '#FF0000' } });
+	assert.match(cellXml(x, 'A5')!, /<t [^>]*>two new <\/t><\/r><r><rPr><b\/><i\/><color rgb="FFFF0000"\/><\/rPr><t /);
+	b.run({ t: 'clear', s, areas: [a('A5')], what: 'formats' });
+	b.run(set(b, { A1: 'other', B1: 'own face 1' }));
+	for (const [cell, text] of [
+		['A5', 'two new faces'],
+		['A1', 'other'],
+		['B1', 'own face 1'],
+	]) {
+		assert.equal(cellXml(x, cell), `<c r="${cell}" t="inlineStr"><is><t xml:space="preserve">${text}</t></is></c>`);
+	}
+});
+
+test('a picture in a cell goes where the cell goes', () => {
+	const data = 'http://schemas.microsoft.com/office/spreadsheetml/2017/richdata';
+	const p = new Package(workbook());
+	for (const [type, part] of [
+		['sheetMetadata', 'xl/metadata.xml'],
+		['rdRichValue', 'xl/richData/rdrichvalue.xml'],
+		['rdRichValueStructure', 'xl/richData/rdrichvaluestructure.xml'],
+		['richValueRel', 'xl/richData/richValueRel.xml'],
+	]) {
+		p.relate('xl/workbook.xml', type, part);
+	}
+	p.set(
+		'xl/metadata.xml',
+		`<metadata xmlns="${S}"><metadataTypes><metadataType name="XLRICHVALUE"/></metadataTypes><futureMetadata name="XLRICHVALUE"><bk><extLst><ext><x:rvb xmlns:x="${data}" i="0"/></ext></extLst></bk></futureMetadata><valueMetadata><bk><rc t="1" v="0"/></bk></valueMetadata></metadata>`,
+	);
+	p.set('xl/richData/rdrichvalue.xml', `<rvData xmlns="${data}"><rv s="0"><v>0</v><v>5</v></rv></rvData>`);
+	p.set(
+		'xl/richData/rdrichvaluestructure.xml',
+		`<rvStructures xmlns="${data}"><s t="_localImage"><k n="_rvRel:LocalImageIdentifier" t="i"/><k n="CalcOrigin" t="i"/></s></rvStructures>`,
+	);
+	p.set('xl/media/image1.png', Buffer.from([137, 80]));
+	p.set(
+		'xl/richData/richValueRel.xml',
+		`<richValueRels xmlns:r="r"><rel r:id="${p.relate('xl/richData/richValueRel.xml', 'image', 'xl/media/image1.png')}"/></richValueRels>`,
+	);
+	p.set(
+		'xl/worksheets/sheet1.xml',
+		`<worksheet xmlns="${S}"><sheetData><row r="1"><c r="A1" t="e" vm="1"><v>#VALUE!</v></c><c r="B1"><v>1</v></c></row><row r="2"><c r="A2"><v>7</v></c><c r="B2"><v>2</v></c></row></sheetData></worksheet>`,
+	);
+	const x = XlsxFile.open(p.build());
+	const b = x.book;
+	assert.equal(b.pictureAt(b.sheets[0], 0, 0), 'xl/media/image1.png');
+	b.run({ t: 'sort', s: b.sheets[0].id, area: parseArea('A1:B2')!, keys: [{ c: 1, down: true }] });
+	assert.equal(cellXml(x, 'A2'), '<c r="A2" vm="1" t="e"><v>#VALUE!</v></c>');
+	assert.equal(b.pictureAt(b.sheets[0], 0, 0), undefined);
+});
+
+test('rows without numbers, and what a file does not say, stay right when something is put in', () => {
+	const x = withCells('<row><c><v>1</v></c></row><row><c><v>2</v></c></row>');
+	const b = x.book;
+	const s = b.sheets[0].id;
+	b.run({ t: 'insert', s, axis: 'r', at: 1, n: 1 });
+	b.run({ t: 'sheet', do: 'add', name: 'More' });
+	const y = XlsxFile.open(x.save()).book;
+	assert.deepEqual([val(y, 'A1'), val(y, 'A2'), val(y, 'A3'), y.sheets.length], [1, null, 2, 3]);
+	assert.doesNotMatch(new Package(x.save()).text('xl/worksheets/sheet1.xml'), /pageSetup/);
+});
+
 test('undo gives back the very same file, redo the edited one', () => {
 	const src = workbook();
 	const x = XlsxFile.open(src);
@@ -272,6 +360,11 @@ test('csv keeps lines and fields nobody touched', () => {
 	assert.equal(f.save().toString(), src.replace('8;x;2,5', '8;x;3').replace('"q""q"', '"n;1"'));
 	b.run({ t: 'delete', s, axis: 'r', at: 0, n: 1 });
 	assert.ok(f.save().toString().startsWith('007;"a;b" ;1.50\r\n8;x;3'));
+	assert.equal(f.hasLooks(), false);
+	b.run({ t: 'look', s, areas: [parseArea('A1')!], patch: { bold: true } });
+	assert.equal(f.hasLooks(), true);
+	b.undo();
+	assert.equal(f.hasLooks(), false);
 	const gbk = Buffer.from([0xd0, 0xd5, 0xc3, 0xfb, 0x2c, 0xb5, 0xd8, 0xd6, 0xb7, 0x0a, 0x31, 0x2c, 0x32, 0x0a]);
 	const g = CsvFile.open(gbk, 'g.csv');
 	assert.equal(val(g.book, 'A1'), '姓名');

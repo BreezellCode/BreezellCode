@@ -19,6 +19,7 @@ import {
 	T_NUM,
 	T_STR,
 	WAITS,
+	richValueOf,
 } from './grid';
 import { growTables } from './tables';
 import { followHeadings } from './names';
@@ -29,13 +30,17 @@ import { spills } from './spill';
 import { changedCells, noteBefore, Step, swapStep } from './steps';
 import { Styles } from './styles';
 import { editedText, readTyped, Typed, typedFormula } from './typing';
-import { ERRORS, isMany, Many, One } from './values';
+import { ERRORS, isMany, Many, One, VALUE } from './values';
+import { retypedRuns, Runs } from './rich';
 
 export class Book implements Names {
 	sheets: Sheet[] = [];
 	strings: string[] = [];
 	private pool?: Map<string, number>;
-	/** Texts of the file with more than one look inside; never taken for typed text. */ readonly rich = new Set<number>();
+	/** How many of them the file has in its own list; cells may name those by their number. */ textsInFile = 0;
+	/** The texts with looks of their own inside; never taken for typed text. */ readonly rich = new Map<number, Runs>();
+	/** The parts of the pictures that fill cells: by the name a formula of WPS gives (`DISPIMG`), or by the number of Excel (`#1`). */
+	cellPictures: ReadonlyMap<string, string> = new Map();
 	names: readonly Named[] = [];
 	tables: readonly Table[] = [];
 	styles = new Styles();
@@ -92,7 +97,7 @@ export class Book implements Names {
 			case T_BOOL:
 				return block.values[i] === 1;
 			case T_ERR:
-				return ERRORS[block.values[i]];
+				return ERRORS[block.values[i]] ?? VALUE;
 			default:
 				return null;
 		}
@@ -256,6 +261,48 @@ export class Book implements Names {
 		}
 		this.tables = tables;
 	}
+	/** Puts a text into the list even when it is there already; `runs`: the looks inside. */
+	addText(text: string, runs?: Runs): number {
+		if (runs) {
+			this.rich.set(this.strings.length, runs);
+		}
+		return this.strings.push(text) - 1;
+	}
+	/** The number of a new text that keeps the looks an older one has inside; undefined when none are left. */
+	retypedText(old: number | undefined, text: One): number | undefined {
+		const oldRuns = old === undefined ? undefined : this.rich.get(old);
+		const runs = oldRuns && typeof text === 'string' ? retypedRuns(oldRuns, this.strings[old!], text) : undefined;
+		return runs && this.addText(text as string, runs);
+	}
+	/** The looks inside a cell's text, when it has any. */
+	runsAt(sheet: Sheet, r: number, c: number): Runs | undefined {
+		const found = this.rich.size ? this.block(sheet, r, c) : undefined;
+		return found && (found[0].kinds[found[1]] & KIND) === T_STR && !found[0].formulas?.[found[1]]
+			? this.rich.get(found[0].values[found[1]])
+			: undefined;
+	}
+	/** Gives a cell's text other looks inside, or none; the text stays. */
+	putRuns(sheet: Sheet, r: number, c: number, runs: Runs | undefined): void {
+		const [block, i] = this.writableCell(sheet, r, c);
+		const text = this.strings[block.values[i]];
+		block.values[i] = runs ? this.addText(text, runs) : this.intern(text);
+		block.kinds[i] |= SET;
+	}
+	/** The picture that fills a cell in place of its value: its part of the file. */
+	pictureAt(sheet: Sheet, r: number, c: number): string | undefined {
+		const found = this.cellPictures.size ? this.block(sheet, r, c) : undefined;
+		if (!found) {
+			return undefined;
+		}
+		const [block, i] = found;
+		const number = richValueOf(block, i);
+		if (number !== undefined) {
+			return this.cellPictures.get(`#${number}`);
+		}
+		const text = (block.kinds[i] & KIND) === T_STR ? this.strings[block.values[i]] : '';
+		const name = /^=(?:_xlfn\.)?DISPIMG\("([^"]+)"/i.exec(text)?.[1];
+		return name === undefined ? undefined : this.cellPictures.get(name);
+	}
 	intern(text: string): number {
 		if (!this.pool) {
 			this.pool = new Map();
@@ -400,8 +447,8 @@ export class Book implements Names {
 			block.formulas[i] = 0;
 		}
 	}
-	/** Puts in what was typed or given; a number stays a number, text is read as Excel reads typing. */
-	enter(sheet: Sheet, r: number, c: number, value: string | number | boolean | null, all?: Area): void {
+	/** Puts in what was typed or given; a number stays a number, text is read as Excel reads typing. `looks`: those inside the new text, where they are known; otherwise what stays of the old text keeps its own. */
+	enter(sheet: Sheet, r: number, c: number, value: string | number | boolean | null, all?: Area, looks?: Runs): void {
 		this.checkWritable(sheet, r, c, all);
 		const style = this.styleAt(sheet, r, c);
 		const format = this.styles.looks[style]?.fmt ?? 'General';
@@ -421,6 +468,8 @@ export class Book implements Names {
 		}
 		const parsed: Typed =
 			typeof value !== 'string' ? { v: value } : format === '@' ? { v: value === '' ? null : value } : this.read(value);
+		const oldRuns = typeof parsed.v === 'string' ? (looks ?? this.runsAt(sheet, r, c)) : undefined;
+		const runs = oldRuns && (looks ?? retypedRuns(oldRuns, this.value(sheet, r, c) as string, parsed.v as string));
 		this.putCell(
 			sheet,
 			r,
@@ -428,6 +477,7 @@ export class Book implements Names {
 			parsed.v,
 			undefined,
 			parsed.fmt && format === 'General' ? this.styles.with(style, { fmt: parsed.fmt }) : undefined,
+			runs && this.addText(parsed.v as string, runs),
 		);
 		this.calculation.changed(sheet, area);
 	}

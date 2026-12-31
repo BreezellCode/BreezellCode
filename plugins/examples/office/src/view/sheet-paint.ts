@@ -6,6 +6,7 @@ import { iconOf } from '../engine/icons';
 import type { Area } from '../engine/formula';
 import { listButtonBox } from './sheet-list';
 import type { Look } from '../engine/styles';
+import { LettersLine, linesOfLetters } from './sheet-letters';
 
 /** A cell while it is drawn. */
 interface Painted extends Box {
@@ -203,6 +204,9 @@ export class Painter {
 			if (cell.shown.extra?.icon) {
 				this.drawIcon(cell.shown.extra.icon, cell);
 			}
+			if (cell.shown.extra?.picture) {
+				this.drawPicture(cell.shown.extra.picture, cell);
+			}
 		}
 		ctx.restore();
 		for (const cell of painted) {
@@ -389,6 +393,18 @@ export class Painter {
 		}
 		ctx.restore();
 	}
+	/** A picture that fills its cell as far as it keeps its shape. */
+	private drawPicture(part: string, { x, y, w, h, look }: Painted): void {
+		const image = this.grid.things.picture(part, { part });
+		if (!image || w < 4 || h < 4) {
+			return;
+		}
+		const scale = Math.min((w - 3) / image.width, (h - 3) / image.height);
+		const width = image.width * scale;
+		const height = image.height * scale;
+		const left = look.h === 'left' ? x + 1 : look.h === 'right' ? x + w - 2 - width : x + (w - 1 - width) / 2;
+		this.ctx.drawImage(image, left, y + (h - 1 - height) / 2, width, height);
+	}
 	private drawText(place: Painted, lastCol: number): void {
 		const { ctx } = this;
 		const { look, shown, h: height } = place;
@@ -405,7 +421,11 @@ export class Painter {
 		ctx.fillStyle = color;
 		let lines = [text];
 		const turned = look.turn && look.turn !== 255 ? (look.turn > 90 ? look.turn - 90 : -look.turn) : 0;
-		if ((look.wrap && kind === 2) || look.turn === 255) {
+		const runs = turned || look.turn === 255 ? undefined : shown.extra?.runs;
+		const letters = runs && linesOfLetters(this.grid.measure, text, runs, look, look.wrap ? width - padding - 3 : undefined);
+		if (letters) {
+			lines = [];
+		} else if ((look.wrap && kind === 2) || look.turn === 255) {
 			lines = look.turn === 255 ? [...text] : this.grid.measure.wrapText(font, text, width - padding - 3);
 		} else if (
 			kind === 1 &&
@@ -420,10 +440,12 @@ export class Painter {
 		} else if (text.includes('\n')) {
 			lines = [text.replace(/\n/g, ' ')];
 		}
-		const overflow = kind === 2 && !look.wrap && !turned ? this.grid.measure.textWidth(font, lines[0]) + padding : 0;
+		const overflow =
+			kind === 2 && !look.wrap && !turned ? (letters ? letters[0].width : this.grid.measure.textWidth(font, lines[0])) + padding : 0;
 		const { left, right } = this.textRoom(place, align, overflow, lastCol);
 		/* on a phone zoomed out there are thousands of them: only what may run over its cell is cut */
-		const isWithin = !!this.grid.fingers && !turned && step < height && (kind === 1 || (kind === 2 && !look.wrap && overflow < width - 2));
+		const isWithin =
+			!!this.grid.fingers && !turned && step < height && (kind === 1 || (kind === 2 && !look.wrap && overflow < width - 2));
 		if (!isWithin) {
 			ctx.save();
 			ctx.beginPath();
@@ -435,9 +457,9 @@ export class Painter {
 			ctx.fillStyle = color;
 		}
 		ctx.font = font;
-		const textHeight = lines.length * step;
+		const textHeight = letters ? letters.reduce((sum, line) => sum + line.height, 0) : lines.length * step;
 		const top =
-			look.v === 'top' || (lines.length > 1 && textHeight > height)
+			look.v === 'top' || ((letters ?? lines).length > 1 && textHeight > height)
 				? place.y + 1
 				: look.v === 'center' || look.v === 'distributed'
 					? place.y + (height - textHeight) / 2
@@ -450,8 +472,11 @@ export class Painter {
 			ctx.restore();
 			return;
 		}
-		ctx.textAlign = align;
 		const textX = align === 'left' ? x + padding : align === 'right' ? x + width - padding : x + width / 2;
+		if (letters) {
+			this.drawLetters(letters, place, align, textX, top);
+		}
+		ctx.textAlign = align;
 		lines.forEach((line, index) => {
 			const y = top + index * step + size * 0.98;
 			if (y < place.y || y - size > place.y + height) {
@@ -471,6 +496,32 @@ export class Painter {
 		});
 		if (!isWithin) {
 			ctx.restore();
+		}
+	}
+	/** Lines whose letters have looks of their own. */
+	private drawLetters(lines: LettersLine[], place: Painted, align: Align, textX: number, top: number): void {
+		const { ctx } = this;
+		ctx.textAlign = 'left';
+		let lineTop = top;
+		for (const line of lines) {
+			let left = align === 'left' ? textX : align === 'right' ? textX - line.width : textX - line.width / 2;
+			const y = lineTop + (line.height / 1.25) * 0.98;
+			lineTop += line.height;
+			if (y < place.y || lineTop - line.height > place.y + place.h) {
+				continue;
+			}
+			for (const { text, look, font, size, width, lift } of line.pieces) {
+				ctx.font = font;
+				ctx.fillStyle = this.textColor({ ...place, look });
+				ctx.fillText(text, left, y - lift);
+				if (look.underline) {
+					ctx.fillRect(left, y + 2, width, 1);
+				}
+				if (look.strike) {
+					ctx.fillRect(left, y - lift - size * 0.3, width, 1);
+				}
+				left += width;
+			}
 		}
 	}
 	private textColor({ look, shown, fill }: Painted): string {

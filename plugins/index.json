@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-29T17:52:16.000Z",
+	"updatedAt": "2026-12-30T09:46:37.000Z",
 	"plugins": [
 		{
 			"id": "breezell.agent-bridge",
@@ -727,7 +727,7 @@
 			"id": "breezell.office",
 			"displayName": "Breezell Office",
 			"description": "Spreadsheets, Word documents, presentations, PDF and pictures: open them in Breezell or straight from your computer, edit them by hand, and talk about them in the chat.",
-			"version": "1.1.2",
+			"version": "1.1.3",
 			"apiVersion": 1,
 			"categories": [
 				"Data Science",
@@ -800,11 +800,11 @@
 				}
 			},
 			"package": {
-				"path": "packages/breezell.office/1.1.2/breezell.office-1.1.2.vsix",
-				"sha256": "3c0f9429ac74bb50be0d3c0d02619c1fc0ce6ad6b19936990db1524cd569b160",
-				"size": 6535276
+				"path": "packages/breezell.office/1.1.3/breezell.office-1.1.3.vsix",
+				"sha256": "e15c93b6b3ddcc9510250248ddf64a2c658deb93187fc0e2b6efc44a38e455cc",
+				"size": 6555779
 			},
-			"updatedAt": "2026-12-29T11:15:43.693Z",
+			"updatedAt": "2026-12-30T09:46:37.000Z",
 			"breezellVersions": [
 				">=1.4.775"
 			]

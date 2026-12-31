@@ -32,6 +32,8 @@ export interface Look {
 	/** May be changed on a protected sheet. */ readonly open?: boolean;
 	readonly fmt: string;
 }
+/** How some letters inside a cell look; the rest is the cell's. */
+export type RunLook = Partial<Look> & { readonly raised?: 'superscript' | 'subscript' };
 /** What an edit changes of a look; null takes a part away. */
 export type LookPatch = { [K in keyof Look]?: Look[K] | null };
 
@@ -181,6 +183,26 @@ export class Styles {
 			...(color ? { color } : {}),
 		};
 	}
+	/** How letters inside a cell look that say it themselves; what they leave out is plain, whatever the cell is. */
+	runLook(font: string): RunLook {
+		let look = this.runLooks.get(font);
+		if (!look) {
+			const element = parseXml(`<rPr>${font}</rPr>`).children[0];
+			const raised = attribute(childNamed(element, 'vertAlign'), 'val');
+			look = {
+				bold: false,
+				italic: false,
+				underline: false,
+				strike: false,
+				color: undefined,
+				...this.font(element),
+				...(raised === 'superscript' || raised === 'subscript' ? { raised } : {}),
+			};
+			this.runLooks.set(font, look);
+		}
+		return look;
+	}
+	private readonly runLooks = new Map<string, RunLook>();
 	private fill(fill: Xml | undefined, rule: boolean): string | undefined {
 		const pattern = childNamed(fill, 'patternFill');
 		if (pattern) {

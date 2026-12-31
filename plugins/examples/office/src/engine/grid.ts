@@ -36,6 +36,12 @@ export class Block {
 		return copy;
 	}
 }
+/** An error cell whose file marks it (`vm`) as something more, such as a picture, has this and the mark's number as its value. */
+const RICH_VALUE = 1000;
+export const richValue = (mark: number): number => RICH_VALUE + mark;
+/** The mark of a cell that is something more than its error, when it has one. */
+export const richValueOf = (block: Block, i: number): number | undefined =>
+	(block.kinds[i] & KIND) === T_ERR && block.values[i] > RICH_VALUE ? block.values[i] - RICH_VALUE : undefined;
 export const blockKey = (r: number, c: number): number => (r >> 6) * 2048 + (c >> 3);
 export const slotOf = (r: number, c: number): number => (r & 63) * 8 + (c & 7);
 

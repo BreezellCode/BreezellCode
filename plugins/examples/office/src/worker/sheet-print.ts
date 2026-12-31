@@ -24,7 +24,7 @@ export interface PrintAsk {
 export interface PrintFrom {
 	sizes(sheet: Sheet): { rows: Track; cols: Track };
 	dress(sheet: Sheet, row: number, col: number, style: number): Dress | undefined;
-	bytes(thing: Thing): Buffer | undefined;
+	bytes(thing: Pick<Thing, 'data' | 'part'>): Buffer | undefined;
 }
 /** The cells of one page, with the rows and columns that are repeated on it. */
 interface SheetPage {

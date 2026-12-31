@@ -79,7 +79,9 @@ function sideOf(value: string | undefined): Side | undefined {
 	}
 	const width = pointsOf(match[1]) ?? 0.75;
 	const isWide = width >= 1.4;
-	const style = (isWide ? WIDE_LINES : THIN_LINES)[match[2]] ?? (width >= 2.2 ? 'thick' : isWide ? 'medium' : 'thin');
+	/* LibreOffice has several double ones: double-thin, double-wave */
+	const line = match[2].replace(/^double-.*/, 'double');
+	const style = (isWide ? WIDE_LINES : THIN_LINES)[line] ?? (width >= 2.2 ? 'thick' : isWide ? 'medium' : 'thin');
 	return { style, color: hex(match[3]) };
 }
 

@@ -306,6 +306,8 @@ export async function hear(
 const label = (op: unknown): string => say(`edit.${(op as { t?: string }).t ?? 'edit'}`) || say('edit.edit');
 
 // --- saving ---
+/** The endings of tables that are only text. */
+const PLAIN_TEXT = /^(csv|tsv|tab)$/;
 class NotSaved extends Error {
 	constructor() {
 		super(say('notSaved'));
@@ -337,14 +339,28 @@ export async function save(
 	around: Around,
 	findPage: () => Page | undefined | Promise<Page | undefined>,
 ): Promise<vscode.Uri | undefined> {
-	const newName = doc.uri.scheme === 'untitled' ? doc.name : newerName(doc.name);
-	if (newName) {
-		const target = await around.place(beside(doc.uri, newName));
+	const saveAsNew = async (name: string): Promise<vscode.Uri> => {
+		const target = await around.place(beside(doc.uri, name));
 		if (!target) {
 			throw new NotSaved();
 		}
 		await write(doc, target, findPage);
 		return target;
+	};
+	const newName = doc.uri.scheme === 'untitled' ? doc.name : newerName(doc.name);
+	if (newName) {
+		return saveAsNew(newName);
+	}
+	if (PLAIN_TEXT.test(extensionOf(doc.uri.path)) && !doc.valuesAreEnough && (await doc.call<boolean>('losesLooks'))) {
+		const [asWorkbook, asValues] = [say('saveWorkbook'), say('saveValues')];
+		const answer = await around.choose(say('loseLooks', doc.name), asWorkbook, asValues);
+		if (answer === asWorkbook) {
+			return saveAsNew(doc.name.replace(/\.[^.]*$/, '.xlsx'));
+		}
+		if (answer !== asValues) {
+			throw new NotSaved();
+		}
+		doc.valuesAreEnough = true;
 	}
 	let isOverwriting = false;
 	let encoding: string | undefined;
@@ -387,12 +403,11 @@ export async function saveAs(
 ): Promise<void> {
 	const oldEnding = extensionOf(doc.uri.path);
 	const newEnding = extensionOf(target.path);
-	const plainText = /^(csv|tsv|tab)$/;
 	if (kindOf(target.path) !== doc.kind || newerName(target.path)) {
 		throw new Problem('cannotWrite', newEnding);
 	}
 	const loss =
-		plainText.test(newEnding) && !plainText.test(oldEnding)
+		PLAIN_TEXT.test(newEnding) && !PLAIN_TEXT.test(oldEnding)
 			? 'loseSheets'
 			: oldEnding.endsWith('m') && !newEnding.endsWith('m')
 				? 'loseMacros'

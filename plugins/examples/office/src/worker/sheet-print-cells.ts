@@ -6,6 +6,8 @@ import type { Area } from '../engine/formula';
 import { iconSvg } from '../engine/icons';
 import type { Page } from '../engine/page';
 import type { Sheet } from '../engine/sheet';
+import { lettersOf, RAISED_SIZE } from '../engine/letters';
+import { Runs, shownRuns } from '../engine/rich';
 import type { Dress } from '../engine/rules';
 import type { Edge, Look } from '../engine/styles';
 import { chartOf, Corner, Thing, typeOf } from '../engine/things';
@@ -84,6 +86,9 @@ export class CellPrinter {
 	newGradientId(): string {
 		return `b${this.gradientCount++}`;
 	}
+	fontCss(look: Look): string {
+		return `font-family:"${look.font.replace(/[^\w\s\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7a3-]/g, '')}",${FALLBACK_FONTS};font-size:${round2(this.fontSize(look))}px${look.bold ? ';font-weight:bold' : ''}${look.italic ? ';font-style:italic' : ''}${look.underline || look.strike ? `;text-decoration:${look.underline ? 'underline ' : ''}${look.strike ? 'line-through' : ''}` : ''}`;
+	}
 	fontSize(look: Look): number {
 		return (look.size / POINTS_PER_PIXEL) * (look.font === 'Calibri' ? this.ask.slim : 1);
 	}
@@ -110,7 +115,7 @@ export class CellPrinter {
 		return svg;
 	}
 	/** The picture as an address of its own; empty where it cannot be shown. */
-	pictureSource(sheet: Sheet, thing: Thing): string {
+	pictureSource(sheet: Sheet, thing: Pick<Thing, 'part' | 'data' | 'ext'> & { id?: number }): string {
 		const key = thing.part ?? `${sheet.id}|${thing.id}`;
 		let source = this.pictures.get(key);
 		if (source === undefined) {
@@ -269,8 +274,21 @@ class CellBlock {
 			this.drawIcon(dress.icon, look, box);
 		}
 		this.drawEdges(look, box, merge);
-		if (painted.text && !dress?.bare) {
+		const picture = this.book.pictureAt(this.sheet, r, c);
+		if (picture !== undefined) {
+			this.drawPicture(picture, look, box);
+		} else if (painted.text && !dress?.bare) {
 			this.drawText(r, c, painted, look, box);
+		}
+	}
+	/** A picture that fills its cell as far as it keeps its shape. */
+	private drawPicture(part: string, look: Look, { x, y, w, h }: Box): void {
+		const source = this.printer.pictureSource(this.sheet, { part });
+		if (source && w > 3 && h > 3) {
+			const side = look.h === 'left' || look.h === 'right' ? look.h : 'center';
+			this.texts.push(
+				`<img style="left:${round2(x + 1)}px;top:${round2(y + 1)}px;width:${round2(w - 3)}px;height:${round2(h - 3)}px;object-fit:contain;object-position:${side} center" src="${source}">`,
+			);
 		}
 	}
 	private drawFill(look: Look, { x, y, w, h }: Box, isMerged: boolean): void {
@@ -374,20 +392,36 @@ class CellBlock {
 			clipPath = this.clipOverEmptyCells(r, c, align, neededWidth - w);
 			text = text.replace(/\n/g, ' ');
 		}
-		const style = `font-family:"${look.font.replace(/[^\w\s\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7a3-]/g, '')}",${FALLBACK_FONTS};font-size:${round2(printer.fontSize(look))}px${look.bold ? ';font-weight:bold' : ''}${look.italic ? ';font-style:italic' : ''}${look.underline || look.strike ? `;text-decoration:${look.underline ? 'underline ' : ''}${look.strike ? 'line-through' : ''}` : ''};justify-content:${align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center'};text-align:${look.h === 'justify' ? 'justify' : align}${look.v === 'top' ? '' : `;align-items:${look.v === 'center' ? 'center' : 'flex-end'}`}${look.indent ? `;padding-${align === 'right' ? 'right' : 'left'}:${padding}px` : ''}${look.wrap && !isNumber ? ';white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden' : ''}${look.turn ? ';align-items:center;justify-content:center;padding:0' : ''}`;
-		const color = painted.color ?? look.color ?? (look.fill && isDark(look.fill) ? '#fff' : '');
+		const runs = painted.kind === 2 && !angle && look.turn !== 255 ? this.book.runsAt(this.sheet, r, c) : undefined;
+		/* what the whole cell is stays off its letters: each says all of its own */
+		const style = `${printer.fontCss(runs ? { ...look, bold: false, italic: false, underline: false, strike: false } : look)};justify-content:${align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center'};text-align:${look.h === 'justify' ? 'justify' : align}${look.v === 'top' ? '' : `;align-items:${look.v === 'center' ? 'center' : 'flex-end'}`}${look.indent ? `;padding-${align === 'right' ? 'right' : 'left'}:${padding}px` : ''}${look.wrap && !isNumber ? ';white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden' : ''}${look.turn ? ';align-items:center;justify-content:center;padding:0' : ''}`;
+		const plainColor = look.fill && isDark(look.fill) ? '#fff' : '';
+		const color = painted.color ?? look.color ?? plainColor;
 		const inner = angle
 			? `<span style="transform:rotate(${angle}deg)">${escapeHtml(text.replace(/\n/g, ' '))}</span>`
-			: look.turn === 255
-				? `<span style="white-space:pre-wrap;width:1em;text-align:center;line-height:1.1">${escapeHtml([...text].join('\n'))}</span>`
-				: squeeze < 1
-					? `<span style="transform:scaleX(${round2(squeeze)});transform-origin:${align === 'right' ? '100%' : '0'} 0">${escapeHtml(text)}</span>`
-					: look.wrap && !isNumber
-						? `<span style="min-width:0;max-width:100%">${escapeHtml(text)}</span>`
-						: escapeHtml(text);
+			: runs
+				? `<span style="min-width:0;max-width:100%">${this.lettersHtml(text, runs, look, plainColor || '#000')}</span>`
+				: look.turn === 255
+					? `<span style="white-space:pre-wrap;width:1em;text-align:center;line-height:1.1">${escapeHtml([...text].join('\n'))}</span>`
+					: squeeze < 1
+						? `<span style="transform:scaleX(${round2(squeeze)});transform-origin:${align === 'right' ? '100%' : '0'} 0">${escapeHtml(text)}</span>`
+						: look.wrap && !isNumber
+							? `<span style="min-width:0;max-width:100%">${escapeHtml(text)}</span>`
+							: escapeHtml(text);
 		this.texts.push(
 			`<p class="${printer.classOf(style)}" style="left:${round2(x)}px;top:${round2(y)}px;width:${round2(w)}px;height:${round2(h)}px${color ? `;color:${color}` : ''}${clipPath}">${inner}</p>`,
 		);
+	}
+	/** A text whose letters have looks of their own. */
+	private lettersHtml(text: string, runs: Runs, look: Look, plainColor: string): string {
+		const { printer } = this;
+		return lettersOf(text, shownRuns(this.book.styles, runs), look)
+			.map(piece => {
+				const raised = piece.look.raised;
+				const css = `${printer.fontCss(raised ? { ...piece.look, size: piece.look.size * RAISED_SIZE } : piece.look)};color:${piece.look.color ?? plainColor}${raised ? `;vertical-align:${raised === 'superscript' ? 'super' : 'sub'};line-height:0` : ''}`;
+				return `<span class="${printer.classOf(css)}">${escapeHtml(piece.text)}</span>`;
+			})
+			.join('');
 	}
 	/** A number loses decimals before it becomes a row of #. */
 	private numberThatFits(numberText: string, look: Look, width: number, padding: number): string {

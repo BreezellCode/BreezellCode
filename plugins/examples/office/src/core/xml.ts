@@ -193,17 +193,26 @@ export class Patch {
 		return out + this.source.slice(pos);
 	}
 }
+/** Finds an attribute in a start tag; kept, because a large sheet asks for a few of them millions of times. */
+const attributePatterns = new Map<string, RegExp>();
+function attributePattern(name: string): RegExp {
+	let pattern = attributePatterns.get(name);
+	if (!pattern) {
+		attributePatterns.set(name, (pattern = new RegExp(`\\s+${name}\\s*=\\s*(?:"[^"]*"|'[^']*')`)));
+	}
+	return pattern;
+}
 /** A start tag with attributes set, changed or (undefined) taken away. */
 export function withAttrs(startTag: string, set: Record<string, string | number | undefined>): string {
 	for (const [name, value] of Object.entries(set)) {
-		const existing = new RegExp(`\\s+${name}\\s*=\\s*(?:"[^"]*"|'[^']*')`);
+		const existing = startTag.includes(name) ? attributePattern(name).exec(startTag) : null;
 		const text =
 			value === undefined ? '' : ` ${name}="${String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')}"`;
-		startTag = existing.test(startTag)
-			? startTag.replace(existing, () => text)
-			: text
-				? startTag.replace(/\s*(\/?>)$/, (_, end) => text + end)
-				: startTag;
+		if (existing) {
+			startTag = startTag.slice(0, existing.index) + text + startTag.slice(existing.index + existing[0].length);
+		} else if (text) {
+			startTag = startTag.replace(/\s*(\/?>)$/, (_, end) => text + end);
+		}
 	}
 	return startTag;
 }

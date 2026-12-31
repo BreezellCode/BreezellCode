@@ -23,12 +23,15 @@ import { rowFilter } from '../engine/sift';
 import { PLAIN_PAGE, printAreas, printTitles } from '../engine/page';
 import { tableLook } from '../engine/table-look';
 import type { Look } from '../engine/styles';
+import { lettersOf, ShownRuns } from '../engine/letters';
+import { Runs, shownRuns } from '../engine/rich';
 import { Doc, Outcome, sameKind, serve } from './serve';
 import { Track } from '../engine/track';
 import { sheetFacts } from './sheet-agent';
 import { plan } from './sheet-plan';
 import { Place, placeOf } from './sheet-places';
 import { PrintAsk, printout } from './sheet-print';
+import { escapeHtml } from './sheet-print-cells';
 
 /** Bits of a painted cell's `k` above its kind. */
 export const MARK = 8;
@@ -45,7 +48,10 @@ export interface Tile {
 	t: string[];
 	s: number[];
 	k: number[];
-	x: Record<number, { color?: string } & Partial<Dress>>;
+	x: Record<
+		number,
+		{ color?: string; runs?: ShownRuns; /** The part of the picture that fills the cell. */ picture?: string } & Partial<Dress>
+	>;
 }
 const TILE_ROWS = 64;
 const TILE_COLS = 16;
@@ -65,6 +71,7 @@ interface Query {
 	whole?: boolean;
 	all?: boolean;
 	id: number;
+	part?: string;
 	w: number;
 	h: number;
 	ink: string;
@@ -268,7 +275,7 @@ class SheetDoc implements Doc {
 		}
 		return found;
 	}
-	private picture(thing: Thing): Buffer | undefined {
+	private picture(thing: Pick<Thing, 'data' | 'part'>): Buffer | undefined {
 		if (thing.data) {
 			return Buffer.from(thing.data, 'base64');
 		}
@@ -351,7 +358,8 @@ class SheetDoc implements Doc {
 				return undefined;
 			}
 			case 'picture': {
-				const thing = this.thing(query.s, query.id);
+				const inCell = query.part !== undefined && [...book.cellPictures.values()].includes(query.part);
+				const thing = inCell ? { part: query.part } : this.thing(query.s, query.id);
 				const bytes = this.picture(thing);
 				if (!bytes) {
 					return undefined;
@@ -388,6 +396,8 @@ class SheetDoc implements Doc {
 						.map(name => ({ name: name.name, scope: name.scope, text: forPeople(name.text) })),
 					tables: book.tables.map(table => ({ name: table.name, s: table.s, area: table.area })),
 				};
+			case 'losesLooks':
+				return !!this.csv?.hasLooks();
 			case 'nextSheet':
 				return book.nextId;
 			case 'plan':
@@ -716,8 +726,15 @@ class SheetDoc implements Doc {
 				tile.t.push(painted.text.length > 2000 ? painted.text.slice(0, 2000) : painted.text);
 				tile.s.push(painted.style);
 				tile.k.push(kind);
-				if (painted.color || dress) {
-					tile.x[index] = { color: painted.color, ...dress };
+				const runs = painted.kind === 2 ? this.book.runsAt(sheet, row, col) : undefined;
+				const picture = this.book.pictureAt(sheet, row, col);
+				if (painted.color || dress || runs || picture) {
+					tile.x[index] = {
+						color: painted.color,
+						...dress,
+						...(runs ? { runs: shownRuns(this.book.styles, runs) } : {}),
+						...(picture ? { picture, bare: true } : {}),
+					};
 				}
 			}
 		}
@@ -768,7 +785,15 @@ class SheetDoc implements Doc {
 		if ((lastRow - area.r1 + 1) * (lastCol - area.c1 + 1) > 500000) {
 			throw new Problem('tooMany');
 		}
-		const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+		const fontCss = (look: Look) =>
+			`font-family:${look.font.replace(/[^\w\s-\u4e00-\u9fff]/g, '')};font-size:${look.size}pt${look.bold ? ';font-weight:bold' : ''}${look.italic ? ';font-style:italic' : ''}${look.underline ? ';text-decoration:underline' : ''}${look.color ? `;color:${look.color}` : ''}`;
+		const lettersHtml = (text: string, runs: Runs, look: Look) =>
+			lettersOf(text, shownRuns(book.styles, runs), look)
+				.map(piece => {
+					const html = `<span style="${escapeHtml(fontCss(piece.look))}">${escapeHtml(piece.text)}</span>`;
+					return piece.look.raised === 'superscript' ? `<sup>${html}</sup>` : piece.look.raised ? `<sub>${html}</sub>` : html;
+				})
+				.join('');
 		const textLines: string[] = [];
 		const htmlRows: string[] = [];
 		const styles = new Map<number, string>();
@@ -785,11 +810,12 @@ class SheetDoc implements Doc {
 				line.push(/[\t\n"]/.test(painted.text) ? `"${painted.text.replace(/"/g, '""')}"` : painted.text);
 				let style = styles.get(painted.style);
 				if (style === undefined) {
-					style = `font-family:${look.font.replace(/[^\w\s-\u4e00-\u9fff]/g, '')};font-size:${look.size}pt${look.bold ? ';font-weight:bold' : ''}${look.italic ? ';font-style:italic' : ''}${look.underline ? ';text-decoration:underline' : ''}${look.color ? `;color:${look.color}` : ''}${look.fill ? `;background:${look.fill}` : ''}${look.h ? `;text-align:${look.h}` : ''}${look.wrap ? ';white-space:normal' : ''}${look.top ? ';border-top:.5pt solid' : ''}${look.bottom ? ';border-bottom:.5pt solid' : ''}${look.left ? ';border-left:.5pt solid' : ''}${look.right ? ';border-right:.5pt solid' : ''}${look.fmt !== 'General' ? `;mso-number-format:'${look.fmt.replace(/["';]/g, sign => `\\${sign}`)}'` : ''}`;
+					style = `${fontCss(look)}${look.fill ? `;background:${look.fill}` : ''}${look.h ? `;text-align:${look.h}` : ''}${look.wrap ? ';white-space:normal' : ''}${look.top ? ';border-top:.5pt solid' : ''}${look.bottom ? ';border-bottom:.5pt solid' : ''}${look.left ? ';border-left:.5pt solid' : ''}${look.right ? ';border-right:.5pt solid' : ''}${look.fmt !== 'General' ? `;mso-number-format:'${look.fmt.replace(/["';]/g, sign => `\\${sign}`)}'` : ''}`;
 					styles.set(painted.style, style);
 				}
+				const runs = painted.kind === 2 ? book.runsAt(sheet, row, col) : undefined;
 				htmlCells.push(
-					`<td style="${escapeHtml(style)}"${typeof value === 'number' ? ` x:num="${value}"` : typeof value === 'string' ? ' x:str' : ''}>${escapeHtml(painted.text).replace(/\n/g, '<br>')}</td>`,
+					`<td style="${escapeHtml(style)}"${typeof value === 'number' ? ` x:num="${value}"` : typeof value === 'string' ? ' x:str' : ''}>${(runs ? lettersHtml(painted.text, runs, look) : escapeHtml(painted.text)).replace(/\n/g, '<br>')}</td>`,
 				);
 			}
 			textLines.push(line.join('\t'));

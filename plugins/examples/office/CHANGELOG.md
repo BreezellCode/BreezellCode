@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.3
+
+- Spreadsheets: a cell with several looks inside, such as a few red or bold words, keeps them when its text is edited, replaced, filled, sorted or copied. Before, the whole cell took one look, which only showed after the file was opened in another program. Such looks are now also shown on the sheet, printed and copied to other programs.
+- Spreadsheets: a text typed into a file made by some other programs could be missing or be another text after saving. It is always the one that was typed.
+- Spreadsheets: rows put into files of some other programs are where they were put, and a sheet added to such a file no longer keeps it from opening.
+- Spreadsheets: putting in or taking out rows and columns no longer changes the page setup.
+- Spreadsheets: pictures that fill a cell, as Excel and WPS Office make them, are shown and printed, and go along when the cells are sorted, moved or copied.
+- Spreadsheets: saving is about twice as fast after a large table was sorted or changed as a whole.
+- Text tables (csv): before fonts, colours, merged cells or charts would be lost, you are asked whether to save an Excel workbook instead.
+- OpenDocument spreadsheets: double lines stay double.
+
 ## 1.1.2
 
 - Pictures: going to another picture of the folder no longer makes the page flash. The picture changes in place, and the row of small pictures stays and glides to the chosen one. In a tab of the editor this needs a Breezell newer than 1.4.777; a window of its own has it with any version.

@@ -4,6 +4,7 @@ import { newMeta, Sheet } from './sheet';
 import { MAX_COLS, MAX_ROWS } from './formula';
 import { Block, blockKey, slotOf, KIND, SET, T_NUM, T_STR } from './grid';
 import { show } from './format';
+import type { Look } from './styles';
 import { dateLike, detached, general, numeric } from './values';
 
 export type Encoding = 'utf-8' | 'utf-8-bom' | 'utf-16le' | 'utf-16be' | 'gb18030' | 'big5' | 'shift_jis' | 'euc-kr' | 'windows-1252';
@@ -342,6 +343,23 @@ export class CsvFile {
 	}
 	static open(source: Buffer, name: string): CsvFile {
 		return new CsvFile(source, name);
+	}
+	/** Whether something was made here that a text file has no place for: looks of cells, merged cells, charts and pictures, rules. */
+	hasLooks(): boolean {
+		const { book } = this;
+		const { merges, things, rules, rowProps, colProps } = this.sheet.meta;
+		if (merges.length || things.length || rules.length || book.sheets.length > 1) {
+			return true;
+		}
+		const [plain, ...others] = book.styles.looks;
+		const isDressed = [
+			false,
+			...others.map(look => (Object.keys(look) as (keyof Look)[]).some(part => part !== 'fmt' && look[part] !== plain[part])),
+		];
+		return (
+			[...rowProps.values(), ...colProps.values()].some(prop => isDressed[prop.style ?? 0]) ||
+			[...this.sheet.blocks.values()].some(block => block.styles.some(style => isDressed[style]))
+		);
 	}
 	private text(): string {
 		return decode(this.source, this.encoding === 'utf-8-bom' && this.source[0] !== 0xef ? detect(this.source) : this.encoding);

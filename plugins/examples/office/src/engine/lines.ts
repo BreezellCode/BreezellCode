@@ -2,6 +2,7 @@ import type { Book } from './book';
 import { Area, cellArea, cellName, MAX_COLS, MAX_ROWS, movedArea, Shift, shiftArea, shiftSpan, Template, tokens } from './formula';
 import type { Rule, Valid } from './marks';
 import { freshName } from './names';
+import type { Page } from './page';
 import type { Filter, Meta, Prop, Sheet, Table } from './sheet';
 import { Point, renameChartPlaces, shiftedThing } from './things';
 import { Problem } from '../core/problem';
@@ -112,10 +113,7 @@ class LineShift {
 			things: meta.things.map(thing => shiftedThing(thing, corner => this.shiftedPoint(corner))),
 			rules: meta.rules.map(rule => this.shiftedRule(rule)),
 			valid: meta.valid.map(valid => this.shiftedValid(valid)),
-			page: meta.page && {
-				...meta.page,
-				[this.isRows ? 'rows' : 'cols']: meta.page[this.isRows ? 'rows' : 'cols'].map(i => this.shiftedIndex(i)),
-			},
+			page: meta.page && this.shiftedPage(meta.page),
 			notes: new Map(
 				[...meta.notes].flatMap(([key, note]) => {
 					const [r, c] = key.split(',').map(Number);
@@ -142,6 +140,11 @@ class LineShift {
 	}
 	private shiftedIndex(i: number): number {
 		return shiftSpan(i, i, this.at, this.count, this.max)?.[0] ?? this.at;
+	}
+	/** The page itself where none of its breaks moves: a new one would be written over what the file says. */
+	private shiftedPage(page: Page): Page {
+		const key = this.isRows ? 'rows' : 'cols';
+		return page[key].length ? { ...page, [key]: page[key].map(i => this.shiftedIndex(i)) } : page;
 	}
 	private shiftedPoint<T extends Point>(point: T): T {
 		return this.isRows ? { ...point, r: this.shiftedIndex(point.r) } : { ...point, c: this.shiftedIndex(point.c) };

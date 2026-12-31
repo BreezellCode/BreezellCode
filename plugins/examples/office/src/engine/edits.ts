@@ -8,6 +8,7 @@ import { doMore, isMore } from './more';
 import type { SheetOp } from './ops';
 import { filterRows, sortRows } from './order';
 import { doPage } from './page';
+import { dressedRuns, Runs, splicedRuns } from './rich';
 import type { Sheet } from './sheet';
 import { editSheets } from './sheet-list';
 import type { LookPatch } from './styles';
@@ -112,6 +113,9 @@ function clearCells(book: Book, op: Op<'clear'>): void {
 			if (op.what !== 'values') {
 				const [block, i] = book.writableCell(sheet, r, c);
 				block.styles[i] = 0;
+				if (book.runsAt(sheet, r, c)) {
+					book.putRuns(sheet, r, c, undefined);
+				}
 			}
 		});
 		book.calculation.changed(sheet, area);
@@ -161,7 +165,7 @@ function replaceText(book: Book, op: Op<'replace'>): void {
 	const pattern = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), op.match ? 'g' : 'gi');
 	const isWhole = (text: string) => (op.match ? text === find : text.toLowerCase() === find.toLowerCase());
 	for (const sheet of op.s === undefined ? book.sheets : [book.sheet(op.s)]) {
-		const hits: [number, number, string][] = [];
+		const hits: [r: number, c: number, text: string, runs?: Runs][] = [];
 		book.eachKept(sheet, op.area ?? { r1: 0, c1: 0, r2: sheet.meta.usedR - 1, c2: sheet.meta.usedC - 1 }, (r, c) => {
 			const text = book.input(sheet, r, c);
 			if (!text || book.keeps(sheet, r, c)) {
@@ -174,14 +178,27 @@ function replaceText(book: Book, op: Op<'replace'>): void {
 			} else {
 				const replaced = text.replace(pattern, () => op.put);
 				if (replaced !== text) {
-					hits.push([r, c, replaced]);
+					hits.push([r, c, replaced, replacedRuns(book, sheet, r, c, text, pattern, op.put.length)]);
 				}
 			}
 		});
-		for (const [r, c, text] of hits) {
-			book.enter(sheet, r, c, text);
+		for (const [r, c, text, runs] of hits) {
+			book.enter(sheet, r, c, text, undefined, runs);
 		}
 	}
+}
+/** The looks inside a text after each hit gave way to so many letters. */
+function replacedRuns(book: Book, sheet: Sheet, r: number, c: number, text: string, pattern: RegExp, added: number): Runs | undefined {
+	let runs = book.runsAt(sheet, r, c);
+	if (!runs) {
+		return undefined;
+	}
+	/* a mark before it says that it is text */
+	const lead = text.length - (book.value(sheet, r, c) as string).length;
+	for (const hit of [...text.matchAll(pattern)].reverse()) {
+		runs = runs && hit.index >= lead ? splicedRuns(runs, hit.index - lead, hit[0].length, added) : runs;
+	}
+	return runs;
 }
 
 function setLook(book: Book, op: Op<'look'>): void {
@@ -196,6 +213,11 @@ function setLook(book: Book, op: Op<'look'>): void {
 			if (newStyle !== oldStyle || (!found?.[0].styles[found[1]] && newStyle)) {
 				const [block, i] = book.writableCell(sheet, r, c);
 				block.styles[i] = newStyle;
+			}
+			const runs = book.runsAt(sheet, r, c);
+			const newRuns = runs && dressedRuns(runs, book.styles.looks[newStyle], op.patch);
+			if (newRuns !== runs) {
+				book.putRuns(sheet, r, c, newRuns);
 			}
 		};
 		const isWholeColumns = area.r1 === 0 && area.r2 >= MAX_ROWS - 1;

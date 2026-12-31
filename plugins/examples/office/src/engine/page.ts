@@ -110,19 +110,22 @@ export function pageXml(root: Xml, page: Page, prefix: string): Map<string, stri
 			footer: page.foot,
 		}),
 	);
-	set.set(
-		'pageSetup',
-		tag('pageSetup', {
-			paperSize: page.paper,
-			orientation: page.wide ? 'landscape' : 'portrait',
-			scale: page.scale === 100 ? undefined : page.scale,
-			fitToWidth: page.fit ? page.fit.w : undefined,
-			fitToHeight: page.fit ? page.fit.h : undefined,
-			pageOrder: page.over ? 'overThenDown' : undefined,
-			useFirstPageNumber: oneIf(page.from !== undefined),
-			firstPageNumber: page.from,
-		}),
-	);
+	const oldSetup = childNamed(root, 'pageSetup');
+	/* one page is what it means when it is not said */
+	const fitPages = (name: string, pages: number | undefined) => (pages === 1 && !attribute(oldSetup, name) ? undefined : pages);
+	const pageSetup = tag('pageSetup', {
+		paperSize: page.paper,
+		orientation: page.wide ? 'landscape' : attribute(oldSetup, 'orientation') && 'portrait',
+		scale: page.scale === 100 ? undefined : page.scale,
+		fitToWidth: fitPages('fitToWidth', page.fit?.w),
+		fitToHeight: fitPages('fitToHeight', page.fit?.h),
+		pageOrder: page.over ? 'overThenDown' : undefined,
+		useFirstPageNumber: oneIf(page.from !== undefined),
+		firstPageNumber: page.from,
+	});
+	if (oldSetup || /\s\w+=/.test(pageSetup)) {
+		set.set('pageSetup', pageSetup);
+	}
 	if (page.lines || page.names || page.midH || page.midV || childNamed(root, 'printOptions')) {
 		const printOptions = tag('printOptions', {
 			gridLines: oneIf(page.lines),

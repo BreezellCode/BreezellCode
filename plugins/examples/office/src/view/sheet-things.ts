@@ -134,11 +134,14 @@ export class Things {
 		}
 	}
 	private pictureOf(thing: Thing): ImageBitmap | null | undefined {
-		const key = thing.part ?? `new ${thing.id}`;
+		return this.picture(thing.part ?? `new ${thing.id}`, { id: thing.id });
+	}
+	/** A picture of the file, once it is there; null while it is not, or when it cannot be shown. */
+	picture(key: string, which: { id: number } | { part: string }): ImageBitmap | null | undefined {
 		const known = this.pictures.get(key);
 		if (known === undefined) {
 			this.pictures.set(key, null);
-			void ask<{ bytes: Uint8Array; type?: string } | undefined>('picture', { s: this.grid.id, id: thing.id })
+			void ask<{ bytes: Uint8Array; type?: string } | undefined>('picture', { s: this.grid.id, ...which })
 				.then(async picture => {
 					if (picture) {
 						const blob = new Blob([picture.bytes as BlobPart], { type: picture.type ?? '' });

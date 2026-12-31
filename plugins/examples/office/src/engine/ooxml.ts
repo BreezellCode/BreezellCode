@@ -1,5 +1,5 @@
 import { attribute, childNamed, localName, tagOf, textOf, Xml } from '../core/xml';
-import type { Package } from '../core/zip';
+import { escapeText, Package } from '../core/zip';
 
 // what the parts of a spreadsheet file have in common
 
@@ -23,6 +23,7 @@ export const escapeControls = (raw: string): string =>
 /** Text Office wrote with `_x000D_` for what XML cannot hold. */
 export const unescapeControls = (written: string): string =>
 	written.includes('_x') ? written.replace(/_x([0-9A-Fa-f]{4})_/g, (_, code) => String.fromCharCode(parseInt(code, 16))) : written;
+export const cellText = (text: string): string => escapeText(escapeControls(text));
 /** The text of an element that has it whole (`t`) or in pieces with looks of their own (`r`). */
 function textOfRuns(element: Xml): string {
 	let text = '';
@@ -54,3 +55,5 @@ export const isTrue = (element: Xml | undefined, name: string, byDefault = false
 	const text = attribute(element, name);
 	return text === undefined ? byDefault : /^(1|true)$/.test(text);
 };
+/** A colour as the files of Excel have it. */
+export const colorXml = (prefix: string, color: string, name = 'color') => `<${prefix}${name} rgb="FF${color.slice(1).toUpperCase()}"/>`;

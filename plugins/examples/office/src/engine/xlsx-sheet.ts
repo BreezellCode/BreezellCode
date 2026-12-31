@@ -1,15 +1,16 @@
 import type { Book } from './book';
 import { spillMark } from './dynamic';
 import { areaName, cellName, covers, cellArea, MAX_COLS, movedArea, parseArea } from './formula';
-import { Block, blockKey, slotOf, KIND, MEMBER, RECALCULATED, SET, STALE, T_BOOL, T_ERR, T_NUM, T_STR } from './grid';
+import { Block, blockKey, richValueOf, slotOf, KIND, MEMBER, RECALCULATED, SET, STALE, T_BOOL, T_ERR, T_NUM, T_STR } from './grid';
 import { marksXml } from './marks';
-import { colWidth, escapeControls, RELATIONS_NS, relationsPrefixOf } from './ooxml';
+import { cellText, colWidth, RELATIONS_NS, relationsPrefixOf } from './ooxml';
+import { richXml } from './rich';
 import { pageXml, sheetPr } from './page';
 import { place } from './place';
 import type { Meta, Prop, Sheet, Spread } from './sheet';
 import { filterXml } from './sift';
 import { forFile } from './spelling';
-import { ERRORS } from './values';
+import { ERRORS, VALUE } from './values';
 import { carried, movedIndex, Moves } from './xlsx-moves';
 import { DataSpan, dataSpan, RawCell, scanRows } from './xlsx-rows';
 import { attribute, childNamed, childrenNamed, localName, numberAttribute, parseXml, rawOf, tagOf, withAttrs, Xml } from '../core/xml';
@@ -23,7 +24,6 @@ const ORDER =
 type Elements = Map<string, string>;
 type Attributes = Record<string, string | number | undefined>;
 
-const cellText = (text: string) => escapeText(escapeControls(text));
 /** Changes what is beside the cells of a sheet's part; the cells, which may be very many, are not read for it. `edit` gives the part's text without them. */
 export function editBesideCells(xml: string, edit: (root: Xml) => string, newCells?: string, span = dataSpan(xml)): string {
 	const mark = `<${span.prefix}sheetData/>`;
@@ -74,6 +74,7 @@ class OldRows {
 	private readonly starts: number[] = [];
 	private readonly ends: number[] = [];
 	private readonly indexOf: Int32Array;
+	/** Without it a row's place comes from those before it: it cannot go elsewhere, or follow a new one, as it is. */ allNumbered = true;
 	constructor(
 		private readonly xml: string,
 		span: DataSpan,
@@ -81,7 +82,8 @@ class OldRows {
 	) {
 		this.indexOf = new Int32Array(rowCount).fill(-1);
 		scanRows(xml, span.from, span.to, span.prefix, {
-			row: (r, start) => {
+			row: (r, start, _open, isNumbered) => {
+				this.allNumbered &&= isNumbered;
 				if (r < this.indexOf.length) {
 					this.indexOf[r] = this.starts.length;
 				}
@@ -213,7 +215,7 @@ export class SheetWriter {
 			if (!span && !isTouched) {
 				continue;
 			}
-			if (span && !isTouched) {
+			if (span && !isTouched && oldRows.allNumbered) {
 				const hasFormula = (isMoved || isSharedChanged) && this.hasFormula(xml.slice(...span));
 				if (
 					(rows.isPlain && cols.isPlain && !hasFormula) ||
@@ -368,9 +370,13 @@ export class SheetWriter {
 		}
 		const newTag = `<${prefix}c r="${name}"${style ? ` s="${style}"` : ''}>`;
 		const oldTag = old && rowXml.slice(old.start, old.open);
-		const openTag = oldTag ? withAttrs(oldTag.replace(/\s*\/>$/, '>'), { r: name, s: style || undefined }) : newTag;
-		if (old && !(flags & (SET | RECALCULATED)) && !rewrites) {
-			return old.open === old.end ? openTag.replace(/>$/, '/>') : openTag + rowXml.slice(old.open, old.end);
+		const isKept = !!old && !(flags & (SET | RECALCULATED)) && !rewrites;
+		if (isKept && old.style === style && oldTag!.includes(` r="${name}"`)) {
+			return rowXml.slice(old.start, old.end);
+		}
+		const openTag = () => (oldTag ? withAttrs(oldTag.replace(/\s*\/>$/, '>'), { r: name, s: style || undefined }) : newTag);
+		if (isKept) {
+			return old.open === old.end ? openTag().replace(/>$/, '/>') : openTag() + rowXml.slice(old.open, old.end);
 		}
 		const oldFormula = hadFormula ? rowXml.slice(old.formulaStart, old.formulaEnd) : undefined;
 		const oldFormulaTag = hadFormula ? rowXml.slice(old.formulaStart, old.formulaOpen).replace(/\s*\/>$/, '>') : undefined;
@@ -392,11 +398,10 @@ export class SheetWriter {
 			}
 		}
 		const { type, valueXml } = this.valueXml(block, i, !!formulaId);
-		const head = withAttrs(formulaId ? openTag : newTag, {
-			...(formulaId < 0 && !cellMetadata ? {} : { cm: cellMetadata }),
-			vm: undefined,
-			t: type,
-		});
+		const mark = richValueOf(block, i);
+		const head = formulaId
+			? withAttrs(openTag(), { ...(formulaId < 0 && !cellMetadata ? {} : { cm: cellMetadata }), vm: undefined, t: type })
+			: `${newTag.slice(0, -1)}${mark ? ` vm="${mark}"` : ''}${type ? ` t="${type}"` : ''}>`;
 		return formulaXml || valueXml ? `${head}${formulaXml}${valueXml}</${prefix}c>` : head.replace(/>$/, '/>');
 	}
 	private formulaText(formulaId: number, r: number, c: number): string {
@@ -435,7 +440,7 @@ export class SheetWriter {
 			case T_BOOL:
 				return { type: 'b', valueXml: inValue(stored) };
 			case T_ERR: {
-				const { code } = ERRORS[stored];
+				const { code } = ERRORS[stored] ?? VALUE;
 				if (code === '#CIRC!') {
 					return { valueXml: inValue(0) };
 				}
@@ -447,12 +452,16 @@ export class SheetWriter {
 				if (isFormula) {
 					return { type: 'str', valueXml: inValue(cellText(text)) };
 				}
-				return stored < this.fileStrings
-					? { type: 's', valueXml: inValue(stored) }
-					: {
-							type: 'inlineStr',
-							valueXml: `<${prefix}is><${prefix}t xml:space="preserve">${cellText(text)}</${prefix}t></${prefix}is>`,
-						};
+				if (stored < this.fileStrings) {
+					return { type: 's', valueXml: inValue(stored) };
+				}
+				const runs = this.book.rich.get(stored);
+				return {
+					type: 'inlineStr',
+					valueXml: runs
+						? richXml(text, runs, prefix)
+						: `<${prefix}is><${prefix}t xml:space="preserve">${cellText(text)}</${prefix}t></${prefix}is>`,
+				};
 			}
 			default:
 				return { valueXml: '' };

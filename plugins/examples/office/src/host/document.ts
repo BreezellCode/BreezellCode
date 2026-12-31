@@ -62,6 +62,8 @@ export class OfficeDocument implements vscode.CustomDocument {
 	disposed = false;
 	/** Its unsaved edits were brought back from a backup. */
 	cameBack = false;
+	/** It is a text file, and was made to look like more than that: it is fine that only its values are saved. */
+	valuesAreEnough = false;
 	/** What the file is opened and saved with. */
 	password?: string;
 	/** The edits of a backup that can only be read with the password. */

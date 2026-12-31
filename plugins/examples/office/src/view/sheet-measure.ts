@@ -1,6 +1,8 @@
 import { PLAIN_LOOK } from './sheet-data';
 import type { Look } from '../engine/styles';
 
+/** Where a line may turn: after a word with its spaces, or after any sign of a script without them. */
+export const WORDS = /[\u2e80-\u9fff\uac00-\ud7a3\uff00-\uffef]|[^\s\u2e80-\u9fff\uac00-\ud7a3\uff00-\uffef]+\s*|\s+/g;
 /** How wide text is in a font, and the fonts of the cells. */
 export class TextMeasure {
 	private readonly textWidths = new Map<string, number>();
@@ -55,9 +57,7 @@ export class TextMeasure {
 				continue;
 			}
 			let line = '';
-			for (const part of paragraph.match(
-				/[\u2e80-\u9fff\uac00-\ud7a3\uff00-\uffef]|[^\s\u2e80-\u9fff\uac00-\ud7a3\uff00-\uffef]+\s*|\s+/g,
-			) ?? []) {
+			for (const part of paragraph.match(WORDS) ?? []) {
 				if (line && this.textWidth(font, (line + part).trimEnd()) > width) {
 					lines.push(line);
 					line = part.trimStart();

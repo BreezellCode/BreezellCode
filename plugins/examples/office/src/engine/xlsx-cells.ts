@@ -1,7 +1,8 @@
 import type { Book } from './book';
 import { Area, cellArea, MAX_COLS, parseArea } from './formula';
-import { Block, blockKey, slotOf, MEMBER, T_BOOL, T_ERR, T_NUM, T_STR } from './grid';
+import { Block, blockKey, richValue, slotOf, MEMBER, T_BOOL, T_ERR, T_NUM, T_STR } from './grid';
 import { itemText, pixelsOf, unescapeControls } from './ooxml';
+import { runsOf } from './rich';
 import type { Prop, Sheet } from './sheet';
 import { detached, ERRORS, errorOf, serial } from './values';
 import type { RawCell, RowsReader } from './xlsx-rows';
@@ -85,8 +86,17 @@ export class CellsReader implements RowsReader {
 			this.readValue(block, i, rawCell.type, this.xml.slice(rawCell.valueOpen, rawCell.valueClose));
 		} else if (rawCell.textOpen >= 0) {
 			const item = parseXml(`<is>${this.xml.slice(rawCell.textOpen, rawCell.textClose)}</is>`).children[0];
+			const text = detached(itemText(item));
+			const runs = runsOf(item);
 			block.kinds[i] = T_STR;
-			block.values[i] = this.book.intern(detached(itemText(item)));
+			block.values[i] = runs ? this.book.addText(text, runs) : this.book.intern(text);
+		}
+		if (rawCell.type === 'e' && rawCell.formulaStart < 0) {
+			/* what an older program shows as an error is a picture, or something of a kind of its own */
+			const number = this.attributeOf(rawCell, 'vm');
+			if (number) {
+				block.values[i] = richValue(+number);
+			}
 		}
 		if (rawCell.formulaStart >= 0) {
 			const formulaId = this.readFormula(rawCell);
@@ -180,7 +190,7 @@ export class CellsReader implements RowsReader {
 		if (this.cellsInArrays > 8e6) {
 			return false;
 		}
-		const canSpill = type === 'array' && this.spillMarks.size > 0 && this.spillMarks.has(this.metadataOf(rawCell) ?? '');
+		const canSpill = type === 'array' && this.spillMarks.size > 0 && this.spillMarks.has(this.attributeOf(rawCell, 'cm') ?? '');
 		sheet.arrays.set(r * MAX_COLS + c, canSpill ? { ...cellArea(r, c), spill: { h, w } } : { ...area, table: type === 'dataTable' });
 		for (let row = area.r1; row <= area.r2; row++) {
 			for (let col = area.c1; col <= area.c2; col++) {
@@ -191,8 +201,9 @@ export class CellsReader implements RowsReader {
 		this.usedC = Math.max(this.usedC, area.c2 + 1);
 		return true;
 	}
-	private metadataOf(rawCell: RawCell): string | undefined {
-		return /\scm\s*=\s*["'](\d+)/.exec(this.xml.slice(rawCell.start, rawCell.open))?.[1];
+	/** `cm` marks a formula that fills cells, `vm` a value of another kind. */
+	private attributeOf(rawCell: RawCell, name: 'cm' | 'vm'): string | undefined {
+		return new RegExp(`\\s${name}\\s*=\\s*["'](\\d+)`).exec(this.xml.slice(rawCell.start, rawCell.open))?.[1];
 	}
 	/** The formula cells share; `own`: this is the cell that has its text. */
 	private sharedFormula(sharedId: string, c: number, own: number | undefined): number {

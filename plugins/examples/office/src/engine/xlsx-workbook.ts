@@ -1,6 +1,6 @@
 import type { Book } from './book';
 import { absoluteArea, sheetPrefix } from './formula';
-import { prefixOf, relationsPrefixOf, SHEET_TYPE } from './ooxml';
+import { prefixOf, RELATIONS_NS, relationsPrefixOf, SHEET_TYPE } from './ooxml';
 import { place } from './place';
 import type { Named, Sheet } from './sheet';
 import type { Origin } from './xlsx-moves';
@@ -75,14 +75,15 @@ export class WorkbookWriter {
 			return undefined;
 		}
 		const oldElements = childrenNamed(childNamed(root, 'sheets'), 'sheet');
-		const relPrefix = relationsPrefixOf(root) ?? 'r';
+		const relPrefix = relationsPrefixOf(root);
+		const newSheet = relPrefix ? `<${prefix}sheet` : `<${prefix}sheet xmlns:r="${RELATIONS_NS}"`;
 		let lastId = Math.max(0, ...oldElements.map(element => numberAttribute(element, 'sheetId') ?? 0));
 		const elements = book.sheets.map(sheet => {
 			const i = origin.sheets.findIndex(old => old.s === sheet);
 			const tag =
 				i >= 0
 					? tagOf(oldElements[i]).replace(/\s*\/?>$/, '/>')
-					: `<${prefix}sheet name="" sheetId="${++lastId}" ${relPrefix}:id="${this.relationIds.get(sheet)}"/>`;
+					: `${newSheet} name="" sheetId="${++lastId}" ${relPrefix ?? 'r'}:id="${this.relationIds.get(sheet)}"/>`;
 			return withAttrs(tag, { name: sheet.name, state: sheet.state === 'visible' ? undefined : sheet.state });
 		});
 		return `<${prefix}sheets>${elements.join('')}</${prefix}sheets>`;
