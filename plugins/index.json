@@ -1,7 +1,46 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-30T09:46:37.000Z",
+	"updatedAt": "2026-12-31T02:17:45.503Z",
 	"plugins": [
+		{
+			"id": "amano1992.model-fingerprint",
+			"displayName": "模型指纹",
+			"description": "用数字序列挑战检测模型指纹：选择模型和思考强度后测试，给出参考库内最可能的模型排名。",
+			"version": "0.1.0",
+			"apiVersion": 1,
+			"categories": [
+				"AI"
+			],
+			"tags": [
+				"model",
+				"fingerprint",
+				"detection",
+				"lmfpd"
+			],
+			"permissions": [
+				"models.request",
+				"models.select",
+				"providers.list",
+				"providers.read",
+				"ui.contribute"
+			],
+			"source": "open",
+			"repository": "https://github.com/Amano1992/breezell-model-fingerprint",
+			"author": {
+				"name": "Amano1992"
+			},
+			"license": "MIT",
+			"readme": "packages/amano1992.model-fingerprint/README.md",
+			"package": {
+				"path": "packages/amano1992.model-fingerprint/0.1.0/amano1992.model-fingerprint-0.1.0.vsix",
+				"sha256": "f6ffc3b2066c05a46b7c846dbbe496507e7b74ba98d3ad1fc94011410f681e1f",
+				"size": 266749
+			},
+			"updatedAt": "2026-12-31T02:17:45.503Z",
+			"breezellVersions": [
+				"all"
+			]
+		},
 		{
 			"id": "breezell.agent-bridge",
 			"displayName": "Agent Bridge",
