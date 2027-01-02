@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.19
+
+- While Claude Code writes the report of a review, the editor says so at once, instead of showing nothing until the report is whole. Requires a Breezell that shows a review's progress.
+
 ## 1.2.18
 
 - Gemini and Claude Code models stay available when a check in the background gets no answer, for example while your network or proxy drops for a moment. Before, one missed check took the models away: the next message failed with “is not running or not allowed now”, and a reply under way was cut off.

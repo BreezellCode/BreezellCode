@@ -17,7 +17,7 @@ import { addUsage, hasTokens, tokenCount } from '../../core/usage';
 import { memoriesViewOf, withUri, type ToolView } from '../../core/views';
 import { contextOfReport, contextPartsOf, contextWindowOf, rememberContextWindows, requestRows, requestUsageOf, turnUsageOf, usageSince } from './tokens';
 import { isTaskListTool, TaskList } from './taskList';
-import { BREEZELL_EDIT_TOOL, BREEZELL_SCRIPT_TOOL, BREEZELL_TERMINAL_TOOL, BREEZELL_WRITE_TOOL, isSubagentTool, NATIVE_SUBAGENT_TOOLS, partialInput, UNSHOWN_TOOLS, viewOfResult, viewOfUse as ownViewOfUse, viewOfWrite } from './views';
+import { BREEZELL_EDIT_TOOL, BREEZELL_REPORT_TOOL, BREEZELL_SCRIPT_TOOL, BREEZELL_TERMINAL_TOOL, BREEZELL_WRITE_TOOL, isSubagentTool, NATIVE_SUBAGENT_TOOLS, partialInput, UNSHOWN_TOOLS, viewOfResult, viewOfUse as ownViewOfUse, viewOfWrite } from './views';
 
 /**
  * Claude Code's own tools that Breezell's take over when offered: its shell (Bash, and Monitor, which runs commands
@@ -692,6 +692,10 @@ export async function runTurn(target: Target, turn: Turn, reply: Reply, token: C
 						writing.set(event.index, { id: event.content_block.id, name: event.content_block.name, json: '', toldAt: 0 });
 						if (!tools.has(event.content_block.id)) {
 							tools.set(event.content_block.id, { name: event.content_block.name, hidden: hiddenCall(event.content_block.name) });
+						}
+						// A review's report takes a while to write and has nothing to show before it is whole: it is told of at once.
+						if (event.content_block.name === BREEZELL_REPORT_TOOL) {
+							reply.tool({ ...told(event.content_block.id, event.content_block.name, undefined, undefined), status: 'running' });
 						}
 					} else if (event.type === 'content_block_delta' && event.delta?.type === 'input_json_delta' && typeof event.index === 'number') {
 						const call = writing.get(event.index);

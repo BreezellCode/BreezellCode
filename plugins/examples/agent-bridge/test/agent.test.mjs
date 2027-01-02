@@ -321,6 +321,23 @@ test('one subagent stopped alone: stop_task for its task (as Claude Code 2.1.330
 	assert.deepEqual([end.status, end.view.stopped], ['error', true]);
 });
 
+test('a review\'s report is told of as Claude Code begins to write it: its page shows nothing else of that while', async () => {
+	const child = fakeChild();
+	const tools = [];
+	const reply = { text() {}, reasoning() {}, session() {}, tool: t => tools.push(t), approve: async () => true };
+	const running = agent.runTurn(target(child), { model: 'opus', text: 'go', attachments: [], cwd: '/w' }, reply, token(), p => p, { uriOf: p => `file://${p}`, textOf: async () => undefined });
+	await tick();
+	const begins = (index, id, name) => child.say({ type: 'stream_event', event: { type: 'content_block_start', index, content_block: { type: 'tool_use', id, name, input: {} } } });
+	begins(1, 'r1', 'mcp__breezell__report_findings');
+	begins(2, 'w1', 'Write');
+	await tick();
+	assert.deepEqual(tools, [{ id: 'r1', name: 'mcp__breezell__report_findings', status: 'running' }], 'any other call once something of it can be read');
+	child.say({ type: 'result', subtype: 'success', session_id: 's-1' });
+	await tick();
+	child.end(0);
+	await running;
+});
+
 test('as Claude Code writes a call: shown from its first readable words, growing, at most every WRITING_TOLD_MS; then whole', async () => {
 	const child = fakeChild();
 	const tools = [];
